@@ -426,13 +426,21 @@ its marks in the temporary directory, named from a hash rather than the
 identifier. This receipt checks the module-to-command path; it is not
 authentication or evidence of provider reception.
 
-Setup installs `opening-reference-v6` and the two fallback handlers in one
+Setup installs `opening-reference-v7` and the two fallback handlers in one
 transaction, and recognizes intact earlier versions for an explicit update.
 It never installs the fallback beside an earlier bundle: a module that does
 not pass the receipt down would make the fallback deliver a second copy.
 Existing installations retain their earlier behavior until the engine and
 owned bundle are updated. Doctor checks configuration and integrity without
 claiming reception or native execution control.
+
+`opening-reference-v7` passes the session id on a subagent's opening, as the
+session's own opening already did. Without it, vivac could not find the folder
+the session started in, so a subagent started after the agent's shell had
+moved into a linked worktree opened from that worktree, and its first write
+could join the worktree as a lane. Claude Code puts `session_id` in the event
+the module receives for `SubagentStart`; when an engine does not, the payload
+goes without it and the opening resolves from the folder, as before.
 
 `opening-reference-v6` adds the receipt to the module's own openings. Each new
 child recipient is invalidated once before its opening, as the principal is,
@@ -1131,8 +1139,8 @@ An internal Rust ownership module implements inspection and pure plans for
 that boundary. Receipts must match canonical compiled definitions byte for byte;
 payload reads are limited to 1 MiB each and receipt reads to 16 KiB. The compiled
 catalog embeds the experimental manifest, hook definition and consumer with
-`include_str!` as `opening-reference-v6` and retains the exact
-`opening-reference-v1` through `opening-reference-v5` definitions for
+`include_str!` as `opening-reference-v7` and retains the exact
+`opening-reference-v1` through `opening-reference-v6` definitions for
 ownership checks. Setup can upgrade an intact previous bundle and undo any recognized
 version; edited payloads are never
 adopted as owned. Setup uses its update and undo plans;

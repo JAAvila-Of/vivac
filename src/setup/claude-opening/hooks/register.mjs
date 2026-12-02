@@ -133,8 +133,9 @@ export function register(on) {
     const state = recipient('@@VIVAC_OPENING_CHILD_REFERENCE_' + crypto.randomUUID() + '@@');
     invalidate(state);
     children.set(event.agent_id, state);
-    return open($, event, next, state,
-      { hook_event_name: 'SubagentStart', agent_id: event.agent_id }, true);
+    const payload = { hook_event_name: 'SubagentStart', agent_id: event.agent_id };
+    if (typeof event.session_id === 'string') payload.session_id = event.session_id;
+    return open($, event, next, state, payload, true);
   });
 
   on('session.end', ($, event, next) => {
