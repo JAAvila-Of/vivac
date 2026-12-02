@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.22.5](https://github.com/JAAvila-Of/vivac/compare/v0.22.4...v0.22.5) - 2026-12-02
 
+### Upgrading
+
+Re-run `vivac setup claude-code` in each project that uses Claude Code, to
+install `opening-reference-v7`. Until then the earlier bundle keeps working as
+it did, and a subagent started after the agent's shell moved into a linked
+worktree can still open from that worktree.
+
 ### Added
 
 - *(lanes)* warn when another session works in the same lane ([#343](https://github.com/JAAvila-Of/vivac/pull/343))
