@@ -835,6 +835,12 @@ pub struct Located {
     /// own identity the way the anchor's other questions correctly do
     /// (`f606`).
     pub worktree: Option<PathBuf>,
+    /// The real working directory, when resolution answered for another
+    /// folder: a session's kept folder, for a hook or a manual command
+    /// (`d4146`, `d4165`). The lane is the one of the folder resolved; this
+    /// is where the work was actually being done, and only the anchors of a
+    /// stop read it (`d4159`). `None` whenever resolution stayed put.
+    pub visited: Option<PathBuf>,
 }
 
 /// Resolves `from_dir` to the tree it belongs to and the lane it is.
@@ -913,6 +919,7 @@ fn locate_here(
             lane_dir: d,
             lane: None,
             worktree: None,
+            visited: None,
         })),
     }
 }
@@ -946,6 +953,7 @@ fn resolve_lane(
             lane_dir: lane_dir.to_path_buf(),
             lane: Some(lane),
             worktree: None,
+            visited: None,
         });
     }
     let mut up = lane_dir.to_path_buf();
@@ -956,6 +964,7 @@ fn resolve_lane(
                 lane_dir: lane_dir.to_path_buf(),
                 lane: Some(lane),
                 worktree: None,
+                visited: None,
             });
         }
     }
@@ -966,6 +975,7 @@ fn resolve_lane(
                 lane_dir: lane_dir.to_path_buf(),
                 lane: Some(lane),
                 worktree: None,
+                visited: None,
             });
         }
     }
@@ -997,6 +1007,7 @@ fn resolve_lane(
                         lane_dir: lane_dir.to_path_buf(),
                         lane: Some(lane),
                         worktree: None,
+                        visited: None,
                     });
                 }
                 if !up.pop() {

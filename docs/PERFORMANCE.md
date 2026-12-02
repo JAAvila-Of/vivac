@@ -58,6 +58,39 @@ tree read through a server that is already running.
 > open on the way to ten thousand nodes is still not measured, and saying so
 > costs less than assuming it either way.
 
+### Sites in the brief
+
+A lane lists the [sites](LANES.md#the-one-in-between) that still exist: the
+linked worktrees its stops were made in. Telling whether one still exists, and
+what branch it is on, is read from files and never starts `git`, but it is a
+few reads per site, so the brief grows with how many there are.
+
+Measured on **2 December 2026**, Windows 11 only, the same working machine as
+above. Three lanes, each with fifty worktrees and fifty stops: one where every
+stop was made in the checkout, so it has no sites; one where five were made in
+worktrees; and one where all fifty were. Each round runs `brief` once on each
+lane in a fresh process, and the order rotates every round, so a spike on the
+machine falls on all three alike. 250 rounds, p50 / p95 / p99 in milliseconds,
+and the paired difference against the lane with no sites:
+
+| | p50 | p95 | p99 | paired difference, median (p25–p75) |
+|---|---|---|---|---|
+| no sites | 13.4 | 16.9 | 51.3 | — |
+| 5 sites | 15.0 | 20.0 | 55.0 | 1.7 (0.8–2.4) |
+| 50 sites | 21.4 | 24.9 | 63.6 | 8.0 (7.1–8.9) |
+
+**A site costs about 0.16 ms, and the tail is not theirs.** The p99 is past 50
+in all three rows, the lane with no sites included: it is the cost of starting
+a process on this machine, the same tail the Windows table above names. The
+brief reads the branch of only the five sites it shows, but it checks that
+every one still exists, since a count that included deleted worktrees would be
+wrong. Two things are not
+measured yet: Linux, and a stop written from inside a site, which reads that
+worktree's `HEAD` instead of the checkout's.
+
+The benchmark is `tests/lane_sites.rs`, ignored by default:
+`cargo test --release --test lane_sites -- --ignored --nocapture`.
+
 ## Writing
 
 **A write does not grow with the tree** — the server appends against the tree

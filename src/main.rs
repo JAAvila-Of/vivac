@@ -203,6 +203,7 @@ mod repos;
 mod sanitation;
 mod session;
 mod setup;
+mod sites;
 mod store;
 mod style;
 #[cfg(test)]
@@ -1194,17 +1195,30 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
     // and the session is the folder it started in. Resolved only here, past
     // the hooks that read no tree -- `guard`, and a fallback the module
     // already covered -- because keeping that folder writes to the store.
+    //
+    // `d4165`: a command a person or an agent types answers for the folder
+    // its session started in too, when the harness says which session it
+    // is. `init`, `setup` and `doctor` have returned by now, and so has
+    // everything else that takes a folder of its own; `relocate` is the
+    // last one, its destination is relative to where it was typed and it
+    // refuses to run anywhere but the folder holding the tree. The folder
+    // the work was really in is kept as the visited one, for the anchors
+    // of the stops it writes (`d4159`).
+    let real_cwd = cwd.clone();
     let cwd = if cmd == "session" && a.has("hook") {
         session::hook_folder(cwd)
+    } else if cmd != "relocate" {
+        session::manual_folder(&cwd).unwrap_or(cwd)
     } else {
         cwd
     };
+    let visited = (!anchor::same_folder(&real_cwd, &cwd)).then_some(real_cwd);
     if cmd == "session" && a.positional(0) == Some("prompt") {
         session::prompt(&cwd, a);
         return Ok(0);
     }
 
-    let Some(located) = store::locate(&cwd)? else {
+    let Some(mut located) = store::locate(&cwd)? else {
         // The hooks stay quiet where there is no tree. One that fails in
         // every unrelated directory gets switched off within two days, and
         // the two that matter go with it.
@@ -1216,6 +1230,7 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
         }
         return Err(Failure::NoStore);
     };
+    located.visited = visited;
     let root = located.root.clone();
     // A side effect of using a project, not a step of any one command: every
     // command past this point runs once per process, so this is where the

@@ -102,6 +102,9 @@ pub struct Ctx {
     /// folder, and never asked of git. `where_to_write` is the only
     /// reader (`t594` tramo 4, task 3).
     pub lane_dir: PathBuf,
+    /// The real working directory, when this context answers for another
+    /// folder (`Located::visited`). Read only by the anchors of a stop.
+    pub visited: Option<PathBuf>,
     pub tree: Tree,
     pub anchor: Box<dyn Anchor>,
     /// The log's fingerprint taken **before** it was read: a write that
@@ -189,6 +192,7 @@ impl Ctx {
             store,
             lane: whose_lane.lane,
             lane_dir: whose_lane.lane_dir,
+            visited: whose_lane.visited,
             tree: Tree::default(),
             anchor,
             seen,
@@ -616,6 +620,8 @@ struct WhoseLane {
     caller_declared: bool,
     /// See `Ctx::lane_assumed`.
     lane_assumed: bool,
+    /// See `Ctx::visited`.
+    visited: Option<PathBuf>,
     /// See `Ctx::lane_dir`.
     lane_dir: PathBuf,
 }
@@ -660,6 +666,16 @@ struct WhoseLane {
 /// all three cases: none of them touches whether `Located` itself carried
 /// a lane file, only what a worktree underneath it is doing.
 fn resolve_whose(whose: Whose, tree: &Tree, tree_has_lanes: bool, store_root: &Path) -> WhoseLane {
+    let visited = match &whose {
+        Whose::Resolved(l) => l.visited.clone(),
+        _ => None,
+    };
+    let mut decided = decide_whose(whose, tree, tree_has_lanes, store_root);
+    decided.visited = visited;
+    decided
+}
+
+fn decide_whose(whose: Whose, tree: &Tree, tree_has_lanes: bool, store_root: &Path) -> WhoseLane {
     let located = match whose {
         // Neither has a `Located` to read a lane's own folder off.
         Whose::Founding => {
@@ -672,6 +688,7 @@ fn resolve_whose(whose: Whose, tree: &Tree, tree_has_lanes: bool, store_root: &P
                 caller_declared: false,
                 lane_assumed: true,
                 lane_dir: store_root.to_path_buf(),
+                visited: None,
             };
         }
         Whose::Declared(id, lane_dir) => {
@@ -688,6 +705,7 @@ fn resolve_whose(whose: Whose, tree: &Tree, tree_has_lanes: bool, store_root: &P
                 caller_declared: true,
                 lane_assumed: false,
                 lane_dir,
+                visited: None,
             };
         }
         Whose::Resolved(l) => l,
@@ -706,6 +724,7 @@ fn resolve_whose(whose: Whose, tree: &Tree, tree_has_lanes: bool, store_root: &P
             caller_declared: false,
             lane_assumed,
             lane_dir,
+            visited: None,
         };
     };
     let declared: &[crate::event::Repo] = tree
@@ -720,6 +739,7 @@ fn resolve_whose(whose: Whose, tree: &Tree, tree_has_lanes: bool, store_root: &P
             caller_declared: false,
             lane_assumed,
             lane_dir,
+            visited: None,
         };
     }
     if !tree_has_lanes {
@@ -729,6 +749,7 @@ fn resolve_whose(whose: Whose, tree: &Tree, tree_has_lanes: bool, store_root: &P
             caller_declared: false,
             lane_assumed,
             lane_dir,
+            visited: None,
         };
     }
     // Step 4: the root commit is whatever the lane already declared for
@@ -757,6 +778,7 @@ fn resolve_whose(whose: Whose, tree: &Tree, tree_has_lanes: bool, store_root: &P
         caller_declared: false,
         lane_assumed,
         lane_dir,
+        visited: None,
     }
 }
 
@@ -859,7 +881,18 @@ fn anchors_of(ctx: &Ctx) -> Vec<crate::event::RepoAnchor> {
         .repos
         .iter()
         .filter_map(|r| {
-            let anchor::Where::Head(h) = anchor::where_of(&ctx.lane_dir.join(&r.path)) else {
+            let repo_root = ctx.lane_dir.join(&r.path);
+            // `d4159`: work done in a linked worktree of this repository is
+            // anchored where it was done, not at the checkout the session
+            // resolved to, and says which worktree by name.
+            let site = ctx
+                .visited
+                .as_deref()
+                .and_then(|visited| anchor::site_in(visited, &repo_root));
+            let anchor::Where::Head(h) = anchor::where_of(
+                site.as_ref()
+                    .map_or(repo_root.as_path(), |s| s.root.as_path()),
+            ) else {
                 return None;
             };
             let sha = h.sha?;
@@ -871,10 +904,19 @@ fn anchors_of(ctx: &Ctx) -> Vec<crate::event::RepoAnchor> {
                 Some(b) if redact::check_field("branch", &b).is_some() => None,
                 b => b,
             };
+            // The same rule for the site's name, with a flag because the
+            // name is the only thing that says where the work was (`d600`).
+            let (site, site_withheld) = match site {
+                Some(s) if redact::check_field("site", &s.name).is_some() => (None, true),
+                Some(s) => (Some(s.name), false),
+                None => (None, false),
+            };
             Some(crate::event::RepoAnchor {
                 path: r.path.clone(),
                 branch,
                 sha,
+                site,
+                site_withheld,
             })
         })
         .collect()
@@ -3173,6 +3215,7 @@ mod tests {
                 project: String::new(),
             }),
             worktree: None,
+            visited: None,
         };
         let mut ctx = Ctx::load(store, Whose::Resolved(&located)).unwrap();
 

@@ -80,6 +80,29 @@ pub(super) fn resolve(
     folder
 }
 
+/// The variables a harness exports to the commands its agent runs, each
+/// holding the id of the session it belongs to.
+const HARNESS_VARIABLES: [&str; 2] = ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"];
+
+/// What the harness variables say, in the order of [`HARNESS_VARIABLES`]. A
+/// variable that is empty or not text says nothing.
+pub(super) fn harness_ids() -> [Option<String>; 2] {
+    HARNESS_VARIABLES.map(|name| std::env::var(name).ok().filter(|id| !id.is_empty()))
+}
+
+/// The folder kept for the session a manual command runs in (`d4165`): only
+/// when exactly one of `ids` is present, since two harnesses at once cannot
+/// say which one the command belongs to (`f4163`). Reads and nothing else:
+/// creating and refreshing the file is the hooks' job, because only their
+/// payload says reliably where a session started.
+pub(super) fn kept_for_manual(store: &Path, ids: [Option<&str>; 2]) -> Option<PathBuf> {
+    let mut present = ids.into_iter().flatten();
+    let (Some(session), None) = (present.next(), present.next()) else {
+        return None;
+    };
+    read_kept(&kept_path(store, session))
+}
+
 fn kept_path(store: &Path, session: &str) -> PathBuf {
     let digest = Sha256::digest(format!("vivac.session-folder.v1:{session}").as_bytes());
     store.join(DIR).join(format!("{digest:x}"))
@@ -354,6 +377,63 @@ mod tests {
         );
         assert!(!old.exists(), "a month-old folder was kept");
         assert!(fresh.exists(), "a fresh folder was dropped");
+        for d in [store, start] {
+            std::fs::remove_dir_all(d).ok();
+        }
+    }
+
+    #[test]
+    fn a_manual_command_reads_the_folder_kept_for_exactly_one_harness_id() {
+        let (store, start) = (temp("store"), temp("start"));
+        resolve(
+            start.clone(),
+            &hook("SessionStart", Some("startup"), "s"),
+            None,
+            Some(&store),
+            |_| true,
+        );
+        assert_eq!(
+            kept_for_manual(&store, [Some("s"), None]),
+            Some(start.clone())
+        );
+        assert_eq!(
+            kept_for_manual(&store, [None, Some("s")]),
+            Some(start.clone())
+        );
+        assert_eq!(kept_for_manual(&store, [Some("s"), Some("s")]), None);
+        assert_eq!(kept_for_manual(&store, [None, None]), None);
+        assert_eq!(kept_for_manual(&store, [Some("other"), None]), None);
+        for d in [store, start] {
+            std::fs::remove_dir_all(d).ok();
+        }
+    }
+
+    #[test]
+    fn a_manual_command_never_writes_to_the_store() {
+        let (store, start) = (temp("store"), temp("start"));
+        assert_eq!(kept_for_manual(&store, [Some("s"), None]), None);
+        assert!(!store.join(DIR).exists(), "a lookup created the directory");
+        resolve(
+            start.clone(),
+            &hook("SessionStart", Some("startup"), "s"),
+            None,
+            Some(&store),
+            |_| true,
+        );
+        let path = kept_path(&store, "s");
+        let long_ago = SystemTime::now() - Duration::from_secs(3600);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+        let before = std::fs::metadata(&path).unwrap().modified().unwrap();
+        assert!(kept_for_manual(&store, [Some("s"), None]).is_some());
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            before
+        );
         for d in [store, start] {
             std::fs::remove_dir_all(d).ok();
         }

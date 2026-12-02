@@ -95,7 +95,13 @@ fn repo_changes(
     let mut changes = Vec::new();
     let mut moved = Vec::new();
     for repo in declared {
-        let Some(entry) = since_anchors.iter().find(|r| r.path == repo.path) else {
+        // A stop written in a site anchors that worktree, not this
+        // checkout: comparing the checkout to it would read as a branch
+        // that moved (`d4159`). The site is read on its own, below.
+        let Some(entry) = since_anchors
+            .iter()
+            .find(|r| r.path == repo.path && r.site.is_none())
+        else {
             continue;
         };
         let anchor::Where::Head(h) = anchor::where_of(&lane_dir.join(&repo.path)) else {
@@ -314,18 +320,59 @@ fn other_lanes<'a>(
     out
 }
 
+/// Every alive site of this lane that changed since its own last stop there
+/// and has something to report, in the shape another lane's report has:
+/// named by the site and never by a folder. A site on another branch than
+/// the stop anchored is left out, as `d596` has it for a repository.
+fn site_reports<'a>(a: &'a Tree, lane_dir: &Path, governing: &[&'a Node]) -> Vec<OtherLane<'a>> {
+    let mut out = Vec::new();
+    for site in crate::sites::alive(a, lane_dir) {
+        let h = anchor::head_of_site(&site.live);
+        if matches!((&site.anchor.branch, &h.branch), (Some(x), Some(y)) if x != y) {
+            continue;
+        }
+        let prefix = if site.repo == "." {
+            String::new()
+        } else {
+            format!("{}/", site.repo)
+        };
+        let reference = AnchorRef {
+            kind: "git".to_string(),
+            id: site.anchor.sha.clone(),
+        };
+        let changes: Vec<Change> = anchor::detect(&site.live.folder)
+            .changed_since(&reference)
+            .into_iter()
+            .map(|c| Change {
+                file_path: format!("{prefix}{}", c.file_path),
+                times: c.times,
+            })
+            .collect();
+        let verdicts = verdicts_of(&without_store(changes), governing, a);
+        if verdicts.iter().all(|v| v.claimed_and_open()) {
+            continue;
+        }
+        out.push(OtherLane {
+            name: site.name,
+            unreadable: false,
+            verdicts,
+        });
+    }
+    out
+}
+
 /// IN OTHER LANES OF THIS PRODUCT, once for every qualifying lane
 /// `other_lanes` found: the same two sections this lane's own report
 /// prints -- NOBODY CLAIMS THESE and CLAIMED ONLY BY CLOSED WORK -- nested
 /// one level under the lane's own name. Open, claimed work is never shown
 /// here: it is not a finding, and a reassurance line per lane is exactly
 /// the noise §4.4's own rule rules out.
-fn print_other_lanes(others: &[OtherLane]) {
+fn print_other_lanes(title: &str, others: &[OtherLane]) {
     if others.is_empty() {
         return;
     }
     outln!();
-    outln!("  IN OTHER LANES OF THIS PRODUCT");
+    outln!("  {title}");
     for lane in others {
         outln!();
         if lane.unreadable {
@@ -475,6 +522,12 @@ pub fn reconcile(a: &Tree, root: &Path, lane_dir: &Path, args: &Args) -> R {
                 stale_json.extend(s.iter().map(|v| one(v, lane.name)));
                 live_json.extend(l.iter().map(|v| one(v, lane.name)));
             }
+            for site in site_reports(a, lane_dir, &governing) {
+                let (u, s, l) = split_baskets(&site.verdicts);
+                unclaimed_json.extend(u.iter().map(|v| one(v, site.name)));
+                stale_json.extend(s.iter().map(|v| one(v, site.name)));
+                live_json.extend(l.iter().map(|v| one(v, site.name)));
+            }
         }
         return print_json(json!({
             "since": since.alias(),
@@ -587,7 +640,14 @@ pub fn reconcile(a: &Tree, root: &Path, lane_dir: &Path, args: &Args) -> R {
         return Ok(());
     }
 
-    print_other_lanes(&other_lanes(a, root, here, &governing, &lanes));
+    print_other_lanes(
+        "IN OTHER LANES OF THIS PRODUCT",
+        &other_lanes(a, root, here, &governing, &lanes),
+    );
+    print_other_lanes(
+        "IN LINKED WORKTREES OF THIS LANE",
+        &site_reports(a, lane_dir, &governing),
+    );
     Ok(())
 }
 

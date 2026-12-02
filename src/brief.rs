@@ -487,6 +487,7 @@ const BRIEF_HEADINGS: &[&str] = &[
     "DO NOT TOUCH NOW",
     "STANDING DECISIONS",
     "LAST VIVAC",
+    "SITES",
     "UNTOUCHED FOR A WHILE",
     OTHER_LANES_TITLE,
     "AGENT CUSTODY",
@@ -722,6 +723,52 @@ struct Moved {
     candidate_branch: Option<String>,
     root: Option<String>,
 }
+
+/// SITES (`d4159`): the linked worktrees this lane left work in that git
+/// still has, each with the branch and commit it is on right now and the
+/// stop that last wrote there. Read off files, never through `git`, the way
+/// BRANCH MOVED is. Nothing here says whether a site has uncommitted work
+/// or an unmerged branch: that takes `git`, and `vivac reconcile` is where
+/// it runs. Shown only while the worktree exists, so removing it clears the
+/// row on its own.
+fn sites_block(a: &Tree, lane_dir: &Path) -> Vec<String> {
+    let sites = crate::sites::alive(a, lane_dir);
+    // Whether a site is alive costs two reads; where it is costs two more,
+    // so only the rows that are shown pay for them.
+    let mut rows = Vec::new();
+    let mut taken = 0;
+    for site in &sites {
+        if rows.len() == SITES_SHOWN {
+            break;
+        }
+        taken += 1;
+        let h = crate::anchor::head_of_site(&site.live);
+        let Some(sha) = h.sha.as_deref() else {
+            continue;
+        };
+        let place = match h.branch.as_deref() {
+            Some(b) if crate::redact::check_field("branch", b).is_some() => {
+                "branch withheld".to_string()
+            }
+            Some(b) => format!("on {b}"),
+            None => "detached".to_string(),
+        };
+        rows.push(format!(
+            "   {}   {place} at {}   last stop {}",
+            site.name,
+            &sha[..sha.len().min(7)],
+            site.last_stop.alias()
+        ));
+    }
+    let left_over = sites.len() - taken;
+    if left_over > 0 {
+        rows.push(format!("      ... and {left_over} more (vivac reconcile)"));
+    }
+    heading("SITES", rows)
+}
+
+/// How many sites the brief names before it counts the rest.
+const SITES_SHOWN: usize = 5;
 
 /// BRANCH MOVED (`t594` §5.2): shows only when today's `HEAD` of some
 /// repository of the lane differs from the lane's own last `where.changed`.
@@ -1627,6 +1674,9 @@ pub fn to_text(
         }
     };
     s.push(Section::loose(heading("LAST VIVAC", vv)));
+
+    // 9b. Where the lane left work outside this folder (`d4159`).
+    s.push(Section::loose(sites_block(a, lane_dir)));
 
     // 10. Freshness.
     let stale_ones: Vec<String> = lineage

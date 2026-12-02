@@ -208,7 +208,7 @@ pub(crate) fn in_working_tree(root: &Path) -> bool {
 /// (`a_submodule_is_not_a_worktree_and_answers_for_itself`). Making the
 /// shared walk look past a submodule's own `.git` would fix this one
 /// question and break all three of the others, so this question gets its
-/// own loop instead of a change to theirs.
+/// own loop instead of a change to shared.
 ///
 /// Bounded the same way the shared walk is: `d.pop()` removes one
 /// component of a path that is already in hand, so the number of times it
@@ -261,6 +261,91 @@ pub(crate) fn main_copy_of(worktree_root: &Path) -> Option<PathBuf> {
         return None;
     }
     common_gitdir.parent().map(Path::to_path_buf)
+}
+
+/// A linked worktree of a repository, named the way git names it: by the
+/// last component of its gitdir under `<commondir>/worktrees` (`d4159`).
+/// The name never carries a path, because a path carries the user's home.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Site {
+    pub name: String,
+    pub root: PathBuf,
+}
+
+/// The directory that holds the repository's refs and its `worktrees`
+/// folder: `commondir` for a linked worktree, its own gitdir otherwise. Asked
+/// once per repository by whoever lists its sites.
+pub(crate) fn commondir_of(repo_root: &Path) -> Option<PathBuf> {
+    let location = locate_cached(repo_root)?;
+    Some(common_gitdir(&location.gitdir).unwrap_or(location.gitdir))
+}
+
+/// The site `visited` sits in, when it is inside a linked worktree that
+/// shares its repository with the one at `repo_root` and is not that
+/// checkout itself. Read off files: nothing here starts `git`.
+pub(crate) fn site_in(visited: &Path, repo_root: &Path) -> Option<Site> {
+    let root = linked_worktree(visited)?;
+    let location = locate_cached(&root)?;
+    let name = location.gitdir.file_name()?.to_str()?.to_string();
+    let ours = common_gitdir(&location.gitdir)?;
+    let shared = commondir_of(repo_root)?;
+    let own_root = locate_cached(repo_root)?.root;
+    (same_folder(&ours, &shared) && !same_folder(&root, &own_root)).then_some(Site { name, root })
+}
+
+/// A site git still has: where its worktree is, and the two directories its
+/// `HEAD` and its refs are read from.
+pub(crate) struct LiveSite {
+    pub folder: PathBuf,
+    admin: PathBuf,
+    common: PathBuf,
+}
+
+/// The site `name` of the repository whose common directory is `common`,
+/// while it still exists: `<common>/worktrees/<name>/gitdir` is there and
+/// the `.git` file it points at is too. A worktree git removed takes both
+/// with it, so there is no marker to clean up.
+pub(crate) fn live_site(common: &Path, name: &str) -> Option<LiveSite> {
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
+        return None;
+    }
+    let admin = common.join("worktrees").join(name);
+    let pointer = std::fs::read_to_string(admin.join("gitdir")).ok()?;
+    let target = Path::new(pointer.trim());
+    let target = if target.is_absolute() {
+        target.to_path_buf()
+    } else {
+        normalize(&admin.join(target))
+    };
+    if !target.is_file() {
+        return None;
+    }
+    Some(LiveSite {
+        folder: target.parent()?.to_path_buf(),
+        admin,
+        common: common.to_path_buf(),
+    })
+}
+
+/// Where a live site is right now, from three small reads and no walk up the
+/// folders: its `HEAD`, the branch's ref and, only when `HEAD` is detached,
+/// the two places a rebase leaves its branch.
+pub(crate) fn head_of_site(site: &LiveSite) -> Head {
+    let text = std::fs::read_to_string(site.admin.join("HEAD")).unwrap_or_default();
+    let text = text.trim();
+    if let Some(refname) = text.strip_prefix("ref:").map(str::trim) {
+        return Head {
+            branch: Some(short_branch(refname)),
+            sha: sha_of_ref(&site.common, refname),
+            rebasing: false,
+        };
+    }
+    let rebasing = rebasing_branch(&site.admin);
+    Head {
+        rebasing: rebasing.is_some(),
+        branch: rebasing,
+        sha: is_sha(text).then(|| text.to_string()),
+    }
 }
 
 /// The gitdir a reference has to be read from. A linked worktree keeps
@@ -479,18 +564,7 @@ impl Git {
         let Some(refname) = h.strip_prefix("ref:").map(str::trim) else {
             return is_sha(h).then(|| h.to_string());
         };
-        let refs = ref_gitdir(&self.gitdir);
-        if let Ok(s) = std::fs::read_to_string(refs.join(refname)) {
-            let s = s.trim().to_string();
-            if is_sha(&s) {
-                return Some(s);
-            }
-        }
-        let packed = std::fs::read_to_string(refs.join("packed-refs")).ok()?;
-        packed.lines().find_map(|l| {
-            let (sha, name) = l.split_once(' ')?;
-            (name.trim() == refname && is_sha(sha)).then(|| sha.to_string())
-        })
+        sha_of_ref(&ref_gitdir(&self.gitdir), refname)
     }
 
     /// The branch, the sha and whether a rebase is under way. The branch
@@ -524,16 +598,7 @@ impl Git {
 
     /// The branch a rebase in progress is replaying onto its own tip.
     fn rebasing_onto(&self) -> Option<String> {
-        for dir in ["rebase-merge", "rebase-apply"] {
-            let f = self.gitdir.join(dir).join("head-name");
-            if let Ok(name) = std::fs::read_to_string(f) {
-                let name = name.trim();
-                if !name.is_empty() {
-                    return Some(short_branch(name));
-                }
-            }
-        }
-        None
+        rebasing_branch(&self.gitdir)
     }
 
     fn git(&self, args: &[&str]) -> Option<String> {
@@ -547,6 +612,36 @@ impl Git {
             .success()
             .then(|| String::from_utf8_lossy(&s.stdout).into_owned())
     }
+}
+
+/// The commit `refname` names in the repository whose refs live in `refs`:
+/// its own file, else the packed one.
+fn sha_of_ref(refs: &Path, refname: &str) -> Option<String> {
+    if let Ok(s) = std::fs::read_to_string(refs.join(refname)) {
+        let s = s.trim().to_string();
+        if is_sha(&s) {
+            return Some(s);
+        }
+    }
+    let packed = std::fs::read_to_string(refs.join("packed-refs")).ok()?;
+    packed.lines().find_map(|l| {
+        let (sha, name) = l.split_once(' ')?;
+        (name.trim() == refname && is_sha(sha)).then(|| sha.to_string())
+    })
+}
+
+/// The branch a rebase in `gitdir` is replaying onto its own tip.
+fn rebasing_branch(gitdir: &Path) -> Option<String> {
+    for dir in ["rebase-merge", "rebase-apply"] {
+        let f = gitdir.join(dir).join("head-name");
+        if let Ok(name) = std::fs::read_to_string(f) {
+            let name = name.trim();
+            if !name.is_empty() {
+                return Some(short_branch(name));
+            }
+        }
+    }
+    None
 }
 
 fn is_sha(s: &str) -> bool {

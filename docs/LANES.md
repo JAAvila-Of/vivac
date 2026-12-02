@@ -32,14 +32,23 @@ standing when you asked.
 ### The one in between
 
 A linked worktree is both at once: one repository, several folders, a branch
-checked out in each. It gets the treatment its shape deserves — **a linked
-worktree is its own lane**, because it is its own folder, even though it shares
-a repository with the lane it was made from.
+checked out in each. What it becomes depends on where the session working in it
+was born.
 
-You do not run anything to make that happen. A worktree becomes a lane the
-first time something writes from it, and not a moment earlier: a worktree an
-agent created to try something and will delete this afternoon should not leave
-a lane behind for having been looked at.
+**A worktree you open a session in is its own lane**, because that is where the
+session lives, even though it shares a repository with the lane it was made
+from. You do not run anything to make that happen: it becomes a lane the first
+time something writes from it, and not a moment earlier.
+
+**A worktree an agent creates and works in, from a session that started
+somewhere else, is a site of that session's lane** — not a lane of its own. The
+stack and the focus stay where the session started; what the tree records is
+where the work landed. Each stop anchors to the worktree's branch and commit,
+and names the worktree by its name under `.git/worktrees`, never by its path.
+The brief lists the sites that still exist, and `vivac reconcile` says what
+changed in each. Delete the worktree and the site is gone from both: a worktree
+an agent made to try something this afternoon leaves no lane and no marker
+behind.
 
 ## What a lane is
 
@@ -54,7 +63,7 @@ focus, the last stop, the session.
 
 So two people in two folders build one shared history and keep two separate
 places in it. And two sessions in the *same* folder share a lane, deliberately:
-the folder is the unit, not the process.
+the folder a session starts in is the unit, not the process.
 
 A session stays in the folder it started in. An agent's shell can `cd` into
 another worktree halfway through, and Claude Code then runs the session's hooks
@@ -64,8 +73,19 @@ session's first hook: the project folder Claude Code names, or the folder the
 session started or resumed in. It keeps the record under its own store
 directory, in a file named by a digest of the session id. Compacting a
 conversation therefore never moves the session to another lane, nor makes a lane
-of the worktree the shell wandered into. Commands the agent runs itself still
-answer for the folder they run in, as everything else on this page does.
+of the worktree the shell wandered into; if that worktree belongs to one of the
+lane's repositories, it is a site.
+
+Commands the agent runs itself answer for the session's folder too, when vivac
+can tell which session they belong to. Three things have to hold: the harness
+puts exactly one session id in their environment (`CLAUDE_CODE_SESSION_ID` in
+Claude Code, `CODEX_THREAD_ID` in Codex), the session's hooks have already
+recorded its folder, and the command runs inside the same tree. When any of them
+fails — no id, ids from two harnesses because one was started from the other, a
+folder that belongs to another product — the command answers for the folder it
+runs in, as it always did, rather than guess whose it is. `vivac init`, `vivac
+setup`, `vivac doctor` and `vivac relocate` always answer for the folder they
+run in, since that folder is what they are about.
 
 ### A lane is not a git branch
 

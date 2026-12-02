@@ -1266,6 +1266,7 @@ mod tests {
                 project: String::new(),
             }),
             worktree: None,
+            visited: None,
         };
         let mut registry = Registry::open_in(
             vec![a.clone(), b.clone()],

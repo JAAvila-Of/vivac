@@ -1231,6 +1231,7 @@ disagreeing
 disagreement
 disagrees
 disambiguates
+disappear
 disappeared
 disappearing
 disappears
@@ -1691,6 +1692,7 @@ fixtures
 flag
 flagged
 flags
+flaky
 flat
 flattened
 flattening
@@ -2364,6 +2366,7 @@ leads
 leaf
 leak
 leaked
+leaking
 leaks
 lean
 leaned
@@ -3769,6 +3772,7 @@ rooted
 roots
 roster
 rot
+rotates
 rots
 rotting
 roughly
