@@ -2672,6 +2672,7 @@ mode
 model
 modelling
 modification
+modified
 modifies
 module
 modules
@@ -3945,6 +3946,7 @@ service
 services
 serving
 session
+sessions
 sessionstart
 set
 setfl
@@ -4285,6 +4287,7 @@ stylesheet
 stylesheets
 styling
 sub
+subagent
 subcommand
 subdirectories
 subdirectory

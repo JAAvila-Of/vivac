@@ -104,8 +104,131 @@ pub(super) fn kept_for_manual(store: &Path, ids: [Option<&str>; 2]) -> Option<Pa
 }
 
 fn kept_path(store: &Path, session: &str) -> PathBuf {
+    store.join(DIR).join(digest_of(session))
+}
+
+fn digest_of(session: &str) -> String {
     let digest = Sha256::digest(format!("vivac.session-folder.v1:{session}").as_bytes());
-    store.join(DIR).join(format!("{digest:x}"))
+    format!("{digest:x}")
+}
+
+/// How recently another session must have run a hook to count as working in
+/// the lane (`d4167`). A terminal left open for hours has not touched its file.
+const ACTIVE_WITHIN: Duration = Duration::from_secs(30 * 60);
+
+/// The other sessions working in the same lane as `folder`, and how long ago
+/// the most recent of them ran a hook, in whole minutes.
+struct Others {
+    digests: Vec<String>,
+    minutes: u64,
+}
+
+/// A name a kept folder can have: the 64 hexadecimal characters of a digest,
+/// which leaves out temporary files and the files of seen others.
+fn is_digest(name: &str) -> bool {
+    name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The sessions other than `session` whose kept folder is in the same lane
+/// as `folder`, resolved the way `LANES.md` reads it: the same tree and the
+/// same lane folder, so a session that started in a subfolder counts. Only
+/// files refreshed within [`ACTIVE_WITHIN`] are read, which keeps the cost
+/// with the sessions running and not with the files kept. `None` when there
+/// are none, or when the store cannot be read: no notice, never a failure.
+fn others(store: &Path, session: &str, folder: &Path, now: SystemTime) -> Option<Others> {
+    let own = digest_of(session);
+    let here = crate::store::locate(folder).ok()??;
+    let mut digests = Vec::new();
+    let mut newest: Option<Duration> = None;
+    for entry in std::fs::read_dir(store.join(DIR)).ok()?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !is_digest(&name) || name == own || !entry.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
+        let Ok(at) = entry.metadata().and_then(|m| m.modified()) else {
+            continue;
+        };
+        let age = now.duration_since(at).unwrap_or(Duration::ZERO);
+        if age >= ACTIVE_WITHIN {
+            continue;
+        }
+        let Some(kept) = read_kept(&entry.path()) else {
+            continue;
+        };
+        let Ok(Some(there)) = crate::store::locate(&kept) else {
+            continue;
+        };
+        if crate::anchor::same_folder(&here.root, &there.root)
+            && crate::anchor::same_folder(&here.lane_dir, &there.lane_dir)
+        {
+            digests.push(name);
+            newest = Some(newest.map_or(age, |n| n.min(age)));
+        }
+    }
+    Some(Others {
+        digests,
+        minutes: newest?.as_secs() / 60,
+    })
+}
+
+fn seen_path(store: &Path, session: &str) -> PathBuf {
+    store.join(DIR).join(format!("{}.seen", digest_of(session)))
+}
+
+fn read_seen(path: &Path) -> Vec<String> {
+    std::fs::read_to_string(path)
+        .map(|text| text.lines().map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+/// Writes `seen` to `path` whole, through a sibling temporary file and a
+/// rename, like [`keep`]. Best effort.
+fn write_seen(path: &Path, seen: &[String]) {
+    let (Some(dir), true) = (path.parent(), !seen.is_empty()) else {
+        return;
+    };
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let tmp = dir.join(format!(".tmp-{}", crate::lane::new_id()));
+    let text: String = seen.iter().map(|d| format!("{d}\n")).collect();
+    if std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, path).is_err() {
+        std::fs::remove_file(&tmp).ok();
+    }
+}
+
+/// The line that tells a session another one works in its lane (`d4167`),
+/// or `None` when none does. With `only_new`, `None` too unless some of them
+/// is one this session has not been told about; either way every one of them
+/// is remembered as told. The line carries a number of minutes and nothing
+/// that names a session or a folder.
+pub(super) fn collision_notice(
+    store: &Path,
+    session: &str,
+    folder: &Path,
+    now: SystemTime,
+    only_new: bool,
+) -> Option<String> {
+    let found = others(store, session, folder, now)?;
+    let path = seen_path(store, session);
+    let mut seen = read_seen(&path);
+    let new: Vec<String> = found
+        .digests
+        .iter()
+        .filter(|d| !seen.contains(d))
+        .cloned()
+        .collect();
+    let fresh = !new.is_empty();
+    if fresh {
+        seen.extend(new);
+        write_seen(&path, &seen);
+    }
+    (fresh || !only_new).then(|| {
+        format!(
+            "  Another session is working in this lane (seen {} min ago): stack and focus are shared. Start each agent in its own worktree to keep them apart.",
+            found.minutes
+        )
+    })
 }
 
 /// The kept folder, if there is one and it is still a folder.

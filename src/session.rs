@@ -198,6 +198,11 @@ pub fn start(ctx: &mut crate::ops::Ctx, a: &Args, project: &str) -> R {
     let text = crate::brief::to_text(&ctx.tree, &ctx.store.root, &ctx.lane_dir, a, project, true)?;
     print!("{text}");
     reconciliation(&ctx.lane_dir);
+    if let Some(notice) =
+        collision_notice(HookInput::read().session.as_deref(), &ctx.lane_dir, false)
+    {
+        outln!("{notice}");
+    }
     // The brief goes out **first**, and the write cannot take it down. A
     // failure that left the agent with no brief would turn a hole in the
     // instrument into blindness in the product, which is a far worse trade: a
@@ -246,6 +251,23 @@ pub fn supports_opening_context(context: &str) -> bool {
     opening::supports_context(context)
 }
 
+/// The notice that another session works in `folder`'s lane, for the session
+/// the hook belongs to (`d4167`). `None` without a session id, without a
+/// store, or when there is nothing to say.
+fn collision_notice(
+    session: Option<&str>,
+    folder: &std::path::Path,
+    only_new: bool,
+) -> Option<String> {
+    folder::collision_notice(
+        &crate::store::store_dir()?,
+        session?,
+        folder,
+        std::time::SystemTime::now(),
+        only_new,
+    )
+}
+
 /// A `claude-fallback` run whose input already carries the module's receipt:
 /// the opening arrived, so there is nothing to do and nothing to read.
 pub fn fallback_covered(context: &str) -> bool {
@@ -283,6 +305,10 @@ fn bounded_start(ctx: &mut crate::ops::Ctx, a: &Args, project: &str) -> R {
         return Ok(());
     }
     let (source, session) = request.receipt();
+    let too_large = |text: &str| {
+        text.len() > opening::CONTEXT_BYTES
+            || (fallback && utf16_units(text) > opening::FALLBACK_UNITS)
+    };
     match record_opening(ctx, source, session, shown_focus, shown_vivac) {
         Ok(()) => {}
         Err(Failure::Busy(_)) => {
@@ -290,14 +316,20 @@ fn bounded_start(ctx: &mut crate::ops::Ctx, a: &Args, project: &str) -> R {
                 "  Session not recorded: another vivac process held the tree for {} seconds.\n",
                 crate::store::LOCK_DEADLINE.as_secs()
             ));
-            if text.len() > opening::CONTEXT_BYTES
-                || (fallback && utf16_units(&text) > opening::FALLBACK_UNITS)
-            {
+            if too_large(&text) {
                 request.profile.too_large();
                 return Ok(());
             }
         }
         Err(_) => {}
+    }
+    if let Some(notice) = collision_notice(request.session_id(), &ctx.lane_dir, false) {
+        text.push_str(&notice);
+        text.push('\n');
+        if too_large(&text) {
+            request.profile.too_large();
+            return Ok(());
+        }
     }
     request.profile.ready(text);
     if fallback {
@@ -932,6 +964,9 @@ fn prompt_text(n: i64) -> String {
 pub fn prompt(cwd: &std::path::Path, a: &Args) {
     if a.has("hook") {
         reconciliation(cwd);
+        if let Some(notice) = collision_notice(HookInput::read().session.as_deref(), cwd, true) {
+            outln!("{notice}");
+        }
     }
     let Some(text) = prompt_text_for(cwd, a) else {
         return;
