@@ -172,7 +172,7 @@ for (const name of nativeEvents) {
 }
 
 test('the reviewed opening bundle has the expected candidate bytes', () => {
-  assert.equal(candidateSha256, '411ED20E3D543DAB247F16071D2C6428BCF1C9075C6D9C399E0BDC0F7FE2676E');
+  assert.equal(candidateSha256, 'D75818FD2550D6E062305C994FE4243A30BB4B6FD62CEE9637901FECEC4902DB');
 });
 
 for (const [version, digest] of [
@@ -181,6 +181,7 @@ for (const [version, digest] of [
   ['v3-release', '7A3AFC91606D1E756BACABAEFF84B98A3415392865DCB0E6BFBED946B58C84AF'],
   ['v4', '7D064161DBB079F1584013186F7A9F6DBEAF8815E22CF5A026950D29B77E0E4A'],
   ['v5', '7AEB69086FEC67F58714DED736B05B210E06374B0C51FCEF21E22981729FA8DF'],
+  ['v6', '411ED20E3D543DAB247F16071D2C6428BCF1C9075C6D9C399E0BDC0F7FE2676E'],
 ]) {
   test(`the historical opening reference preserves the exact ${version} bytes`, async () => {
     const path = new URL(`../src/setup/claude-opening-versions/opening-reference-${version}/hooks/register.mjs`, import.meta.url);
@@ -212,6 +213,19 @@ test('one preparation per opening preserves invocation options and complete fore
   assert.equal((await attach(h, childEvent('target', reference), { text: reference, native: true })).text, '');
   assert.equal(h.producerCalls.length, 2);
   assertNativeFlow(h);
+});
+
+test('a subagent opening carries the session id only when the event has a string one', async () => {
+  const h = harness();
+  const cases = [
+    [{ agent_id: 'with-id', session_id: 'A', cwd: 'child-fixture' }, { hook_event_name: 'SubagentStart', agent_id: 'with-id', session_id: 'A' }],
+    [{ agent_id: 'without-id', cwd: 'child-fixture' }, { hook_event_name: 'SubagentStart', agent_id: 'without-id' }],
+    [{ agent_id: 'numeric-id', session_id: 7, cwd: 'child-fixture' }, { hook_event_name: 'SubagentStart', agent_id: 'numeric-id' }],
+  ];
+  for (const [event, payload] of cases) {
+    await h.invoke('classic.SubagentStart', event, nextResult({ additionalContext: [foreignA] }));
+    assert.deepEqual(JSON.parse(h.producerCalls.at(-1)[1].stdin), payload);
+  }
 });
 
 for (const recipient of ['root', 'child']) {

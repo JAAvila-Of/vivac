@@ -88,7 +88,7 @@ fn opening_bundle_installs_exact_payloads_and_a_current_run_preserves_bytes() {
     );
     let receipt: serde_json::Value = serde_json::from_slice(&read_bytes(&paths[3])).unwrap();
     assert_eq!(receipt["schema"], 1);
-    assert_eq!(receipt["version"], "opening-reference-v6");
+    assert_eq!(receipt["version"], "opening-reference-v7");
     assert_eq!(receipt["files"].as_object().unwrap().len(), 3);
     let before = paths.map(|path| read_bytes(&path));
     let settings = read_bytes(&settings_path(&c));
@@ -145,6 +145,12 @@ fn restore_previous_opening_bundle(c: &Sandbox, version: &str) {
             ("hooks/hooks.json", include_bytes!("../src/setup/claude-opening-versions/opening-reference-v5/hooks/hooks.json")),
             ("hooks/register.mjs", include_bytes!("../src/setup/claude-opening-versions/opening-reference-v5/hooks/register.mjs")),
         ]
+    } else if version == "opening-reference-v6" {
+        [
+            (".claude-plugin/plugin.json", include_bytes!("../src/setup/claude-opening-versions/opening-reference-v6/.claude-plugin/plugin.json")),
+            ("hooks/hooks.json", include_bytes!("../src/setup/claude-opening-versions/opening-reference-v6/hooks/hooks.json")),
+            ("hooks/register.mjs", include_bytes!("../src/setup/claude-opening-versions/opening-reference-v6/hooks/register.mjs")),
+        ]
     } else {
         assert_eq!(version, "opening-reference-v3");
         [
@@ -180,6 +186,7 @@ fn previous_opening_bundle_updates_and_undoes_without_adopting_edits() {
         "opening-reference-v3-release",
         "opening-reference-v4",
         "opening-reference-v5",
+        "opening-reference-v6",
     ] {
         for action in ["update", "undo", "edited"] {
             let c = Sandbox::new_seeded("setup-opening-previous");
@@ -214,7 +221,7 @@ fn previous_opening_bundle_updates_and_undoes_without_adopting_edits() {
                 );
                 let receipt: serde_json::Value =
                     serde_json::from_slice(&read_bytes(&paths[3])).unwrap();
-                assert_eq!(receipt["version"], "opening-reference-v6");
+                assert_eq!(receipt["version"], "opening-reference-v7");
                 c.ok(&["setup", "claude-code", "--undo", "--yes"]);
                 assert!(bundle_paths(&c).iter().all(|path| !path.exists()));
             }
@@ -2347,7 +2354,7 @@ fn a_fresh_install_lists_and_writes_the_opening_fallback_with_the_current_bundle
     }
     let receipt: serde_json::Value =
         serde_json::from_slice(&read_bytes(&bundle_paths(&c)[3])).unwrap();
-    assert_eq!(receipt["version"], "opening-reference-v6");
+    assert_eq!(receipt["version"], "opening-reference-v7");
     let before = read_bytes(&settings_path(&c));
     let out = c.ok(&["setup", "claude-code", "--yes"]);
     assert!(out.contains("Nothing to write"), "{out}");
@@ -2356,7 +2363,11 @@ fn a_fresh_install_lists_and_writes_the_opening_fallback_with_the_current_bundle
 
 #[test]
 fn an_older_bundle_is_upgraded_together_with_the_opening_fallback() {
-    for version in ["opening-reference-v4", "opening-reference-v5"] {
+    for version in [
+        "opening-reference-v4",
+        "opening-reference-v5",
+        "opening-reference-v6",
+    ] {
         let c = Sandbox::new_seeded("setup-fallback-upgrade");
         c.ok(&["setup", "claude-code", "--yes"]);
         restore_previous_opening_bundle(&c, version);
@@ -2387,7 +2398,7 @@ fn an_older_bundle_is_upgraded_together_with_the_opening_fallback() {
         }
         let receipt: serde_json::Value =
             serde_json::from_slice(&read_bytes(&bundle_paths(&c)[3])).unwrap();
-        assert_eq!(receipt["version"], "opening-reference-v6");
+        assert_eq!(receipt["version"], "opening-reference-v7");
     }
 }
 
