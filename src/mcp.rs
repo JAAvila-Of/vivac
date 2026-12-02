@@ -2018,6 +2018,7 @@ mod resident_write_tests {
                 project: String::new(),
             }),
             worktree: None,
+            visited: None,
         };
         let mut project = Project::open(
             root.clone(),

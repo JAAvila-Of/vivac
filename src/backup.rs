@@ -1407,6 +1407,7 @@ mod tests {
                 project: identity.into(),
             }),
             worktree: None,
+            visited: None,
         };
         let mut cut = snapshot(&root, &path, &located, &path, &Args::default()).unwrap();
         let mut options = OpenOptions::new();

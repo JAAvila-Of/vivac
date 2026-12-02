@@ -45,6 +45,25 @@ pub fn hook_folder(cwd: std::path::PathBuf) -> std::path::PathBuf {
     )
 }
 
+/// The folder a manual command answers for (`d4165`): the one its session
+/// started in, when the harness names the session in the environment, the
+/// session's folder is kept, and it is in the same tree as `cwd`. `None`
+/// means the command answers for `cwd`, as it always did. A `cd` to another
+/// project, or to a folder outside every tree, is `cwd`'s own answer and
+/// never the session's. Reads only: see [`folder::kept_for_manual`].
+pub fn manual_folder(cwd: &std::path::Path) -> Option<std::path::PathBuf> {
+    let [claude, codex] = folder::harness_ids();
+    let ids = [claude.as_deref(), codex.as_deref()];
+    ids.iter().flatten().next()?;
+    let kept = folder::kept_for_manual(crate::store::store_dir().as_deref()?, ids)?;
+    if crate::anchor::same_folder(cwd, &kept) {
+        return None;
+    }
+    let here = crate::store::locate(cwd).ok()??;
+    let there = crate::store::locate(&kept).ok()??;
+    crate::anchor::same_folder(&here.root, &there.root).then_some(kept)
+}
+
 /// What the hook is handed on stdin.
 ///
 /// Two fields are read and the rest is left where it is. `transcript_path`

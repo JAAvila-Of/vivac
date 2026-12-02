@@ -306,6 +306,12 @@ pub struct RepoAnchor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
     pub sha: String,
+    /// The linked worktree the work was in, by its name under `.git/worktrees`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
+    /// The site's name tripped the redaction guard and was kept out (`d600`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub site_withheld: bool,
 }
 
 /// One event from the log. `MODEL.md` §3.2.
@@ -1576,5 +1582,44 @@ mod tests {
         assert!(encoded.get("members").is_none());
         assert!(serde_json::from_value::<FileOnlyReceipt>(encoded.clone()).is_err());
         assert_eq!(serde_json::from_value::<Body>(encoded).unwrap(), body);
+    }
+
+    #[test]
+    fn an_anchor_without_a_site_keeps_its_old_bytes() {
+        let anchor = RepoAnchor {
+            path: ".".into(),
+            branch: Some("main".into()),
+            sha: "abc1234".into(),
+            ..RepoAnchor::default()
+        };
+        assert_eq!(
+            serde_json::to_string(&anchor).unwrap(),
+            r#"{"path":".","branch":"main","sha":"abc1234"}"#
+        );
+        let old = r#"{"path":".","sha":"abc1234"}"#;
+        let read: RepoAnchor = serde_json::from_str(old).unwrap();
+        assert_eq!(serde_json::to_string(&read).unwrap(), old);
+    }
+
+    #[test]
+    fn an_anchor_with_a_site_or_a_withheld_one_reads_back() {
+        let anchor = RepoAnchor {
+            path: ".".into(),
+            branch: None,
+            sha: "abc1234".into(),
+            site: Some("wt-one".into()),
+            site_withheld: false,
+        };
+        let text = serde_json::to_string(&anchor).unwrap();
+        assert!(text.contains(r#""site":"wt-one""#), "{text}");
+        assert_eq!(serde_json::from_str::<RepoAnchor>(&text).unwrap(), anchor);
+        let withheld = RepoAnchor {
+            site: None,
+            site_withheld: true,
+            ..anchor
+        };
+        let text = serde_json::to_string(&withheld).unwrap();
+        assert!(text.contains(r#""site_withheld":true"#), "{text}");
+        assert!(!text.contains(r#""site":"#), "{text}");
     }
 }

@@ -1083,6 +1083,7 @@ mod tests {
             lane_dir: root.to_path_buf(),
             lane: None,
             worktree: None,
+            visited: None,
         }
     }
 

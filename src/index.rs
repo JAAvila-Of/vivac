@@ -120,7 +120,11 @@ const MAGIC: u64 = u64::from_le_bytes(*b"vivacIDX");
 // is refused rather than read as a node with no notes.
 // Version 20 preserves lane-scoped agent custody history in a bounded section.
 // Version 21 adds a separate bounded section for artifact custody history.
-const FORMAT_VERSION: u32 = 22;
+// Version 23 widens each stop's repository anchor with the site it was
+// written from (`d4159`): a presence byte and a string, then the withheld
+// flag. A version-22 anchor ends where those begin, so it is refused rather
+// than read as work done at the checkout.
+const FORMAT_VERSION: u32 = 23;
 const ULID_LEN: usize = 26;
 const SPAN_LEN: usize = 8;
 const FLAG_RECORD_LEN: usize = 1 + SPAN_LEN;
@@ -1334,6 +1338,17 @@ fn write_repo_anchor(buf: &mut Vec<u8>, r: &crate::event::RepoAnchor) {
         }
     }
     write_str(buf, &r.sha);
+    match &r.site {
+        Some(site) => {
+            write_bool(buf, true);
+            write_str(buf, site);
+        }
+        None => {
+            write_bool(buf, false);
+            write_str(buf, "");
+        }
+    }
+    write_bool(buf, r.site_withheld);
 }
 
 fn parse_repo_anchor(c: &mut Cursor) -> Option<crate::event::RepoAnchor> {
@@ -1341,10 +1356,15 @@ fn parse_repo_anchor(c: &mut Cursor) -> Option<crate::event::RepoAnchor> {
     let branch_present = c.bool_()?;
     let branch_raw = c.str()?;
     let sha = c.str()?;
+    let site_present = c.bool_()?;
+    let site_raw = c.str()?;
+    let site_withheld = c.bool_()?;
     Some(crate::event::RepoAnchor {
         path,
         branch: branch_present.then_some(branch_raw),
         sha,
+        site: site_present.then_some(site_raw),
+        site_withheld,
     })
 }
 
@@ -3054,11 +3074,15 @@ mod tests {
                 path: "webapi".to_string(),
                 branch: Some("develop".to_string()),
                 sha: "abc123".to_string(),
+                site: None,
+                site_withheld: false,
             },
             crate::event::RepoAnchor {
                 path: "infra".to_string(),
                 branch: None,
                 sha: "def456".to_string(),
+                site: None,
+                site_withheld: false,
             },
         ];
         let events = vec![
@@ -3086,6 +3110,49 @@ mod tests {
         let loaded_again = load(&store, false).expect("load should succeed");
         assert_eq!(snapshot(&fresh), snapshot(&loaded_again));
 
+        std::fs::remove_dir_all(&store.root).ok();
+    }
+
+    /// `d4159`: the derived index is what a read loads, so a site that the
+    /// round trip dropped would vanish from the brief on the second read.
+    #[test]
+    fn a_stops_site_survives_the_round_trip() {
+        let a_node = fixed_id(1);
+        let mut vivac = a_vivac(2, 1, &a_node);
+        let Body::VivacCreated { anchors, .. } = &mut vivac.payload else {
+            panic!("a_vivac always writes a vivac.created");
+        };
+        *anchors = vec![
+            crate::event::RepoAnchor {
+                path: ".".to_string(),
+                branch: Some("feature".to_string()),
+                sha: "abc123".to_string(),
+                site: Some("wt-one".to_string()),
+                site_withheld: false,
+            },
+            crate::event::RepoAnchor {
+                path: "infra".to_string(),
+                branch: None,
+                sha: "def456".to_string(),
+                site: None,
+                site_withheld: true,
+            },
+        ];
+        let events = vec![
+            created(1, &a_node, 1, Kind::Goal, None, "Root", vec![], vec![]),
+            vivac,
+        ];
+        let fresh = fold(&events, 0);
+        let store = tmp_store("vivac-site-roundtrip");
+        write_raw_locked(&store, &events);
+        load(&store, true).expect("load should succeed");
+        let from_index = load(&store, false).expect("load should succeed");
+        assert_eq!(from_index.vivacs[0].anchors, fresh.vivacs[0].anchors);
+        assert_eq!(
+            from_index.vivacs[0].anchors[0].site.as_deref(),
+            Some("wt-one")
+        );
+        assert!(from_index.vivacs[0].anchors[1].site_withheld);
         std::fs::remove_dir_all(&store.root).ok();
     }
 
