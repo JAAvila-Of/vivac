@@ -111,6 +111,15 @@ impl Request {
         }
     }
 
+    /// The session this opening is for. A subagent has none of its own: the
+    /// id it carries is the agent's, and no kept folder is named after it.
+    pub fn session_id(&self) -> Option<&str> {
+        match &self.recipient {
+            Recipient::Session { id, .. } => id.as_deref(),
+            Recipient::Subagent(_) => None,
+        }
+    }
+
     pub fn receipt(&self) -> (&str, Option<String>) {
         match &self.recipient {
             Recipient::Session { source, id } => (source, id.clone()),

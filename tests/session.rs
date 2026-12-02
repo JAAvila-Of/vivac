@@ -2569,6 +2569,17 @@ fn claude_fallback_opens_a_session_without_a_valid_receipt_and_marks_it_delivere
         assert_eq!(second, serde_json::json!({"continue":true}));
         assert_eq!(directory_snapshot(&c.0), project);
         assert_eq!(directory_snapshot(c.global_home()), home);
+        // Each session here is a case of its own, not a second agent in the
+        // lane: idle it, so the next one opens with no collision notice.
+        let idle = std::time::SystemTime::now() - std::time::Duration::from_secs(60 * 60);
+        for kept in std::fs::read_dir(c.global_home().join("sessions")).unwrap() {
+            std::fs::File::options()
+                .write(true)
+                .open(kept.unwrap().path())
+                .unwrap()
+                .set_modified(idle)
+                .unwrap();
+        }
     }
 }
 

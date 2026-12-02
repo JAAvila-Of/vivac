@@ -63,7 +63,9 @@ focus, the last stop, the session.
 
 So two people in two folders build one shared history and keep two separate
 places in it. And two sessions in the *same* folder share a lane, deliberately:
-the folder a session starts in is the unit, not the process.
+the folder a session starts in is the unit, not the process. Deliberate does
+not mean unannounced: each of them is told when the other is there (see
+[What you see](#what-you-see)).
 
 A session stays in the folder it started in. An agent's shell can `cd` into
 another worktree halfway through, and Claude Code then runs the session's hooks
@@ -189,7 +191,7 @@ across the origin, destination and registry.
 
 ## What you see
 
-Four surfaces, and each one exists because something happened that you would
+Five surfaces, and each one exists because something happened that you would
 otherwise have found out about later.
 
 **The header** names the lane you are in, on every brief.
@@ -213,6 +215,17 @@ vivac stack --lanes
 
 Every lane of this tree, what each is focused on, and when. A lane whose folder
 is no longer there is marked rather than hidden.
+
+**`Another session is working in this lane`** is one line, for two agents
+opened in the same folder. They share the stack and the focus, so one of them
+can push or pop under the other, and neither would notice until its focus was
+somewhere it never went. The line comes with the opening while another session
+of this lane has run a hook in the last 30 minutes, and with the next prompt
+the first time a new one turns up, so the session that was there first hears
+about it too. It names no session and no folder, only how many minutes ago the
+other one was last seen. It counts sessions of this user on this machine,
+because that is where the files it reads live. The way out it suggests is a
+worktree for each agent: a session that starts in one has a lane of its own.
 
 **`vivac why <id>`** says where each node was born: the lane, the repository
 and the branch. When that branch is not the one you are on now, it says so.
