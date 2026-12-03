@@ -344,7 +344,15 @@ A command the agent ran resolved to the conversation's folder through
 `SessionStart` does not run on resume and that `/compact` replaces the
 history with a model-written summary, firing no event of its own. A short
 injected line survived that summary because the model copied it; a full
-opening has no such guarantee. Subagents were not exercised.
+opening has no such guarantee.
+
+A subagent's hooks carry its own `conversationId` and the starting
+conversation's as `rootConversationId`, and a subagent runs `SessionStart` too.
+When the two differ, `session start`, `session prompt` and `session end` exit
+before locating a tree and print nothing. A control on the same CLI had the
+agent start a subagent: it fired its own `SessionStart` and a first
+`PreInvocation` under the parent's root, which is the case those commands now
+leave alone.
 
 ## OpenCode opening
 

@@ -1198,6 +1198,17 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
     {
         return Ok(0);
     }
+    // `d4205`: an Antigravity subagent runs in a conversation of its own,
+    // rooted at the one that started it. It opens no vivac session, so none
+    // of the three hooks does anything for it, and they leave before any
+    // tree is looked for.
+    if cmd == "session"
+        && a.has("hook")
+        && a.opt("context") == Some("antigravity")
+        && session::antigravity_subagent()
+    {
+        return Ok(0);
+    }
     // `d935`: a rehearsal is a person looking at what the close hook
     // does, so it goes with `session end` alone and never with `--hook`.
     if cmd == "session" && a.has("dry-run") && (a.positional(0) != Some("end") || a.has("hook")) {

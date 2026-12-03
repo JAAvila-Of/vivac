@@ -1047,6 +1047,19 @@ pub fn antigravity_turn_opens() -> bool {
         == Some(0)
 }
 
+/// Whether this payload belongs to a subagent: its `rootConversationId` names
+/// another conversation, the one that started it. A payload that names no
+/// root, names itself or names no conversation is left to the usual checks.
+pub fn antigravity_subagent() -> bool {
+    let input: serde_json::Value =
+        serde_json::from_str(hook_stdin()).unwrap_or(serde_json::Value::Null);
+    let field = |key: &str| input.get(key).and_then(serde_json::Value::as_str);
+    matches!(
+        (field("rootConversationId"), field("conversationId")),
+        (Some(root), Some(own)) if root != own
+    )
+}
+
 /// [`prompt`] for Antigravity: what the other harnesses print is one message
 /// injected into the conversation, and nothing at all when there is nothing
 /// to say. The caller has already left on every call that is not the first
