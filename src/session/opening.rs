@@ -9,6 +9,9 @@ pub(super) const CLAUDE_PROTOCOL: &str = "vivac.claude.opening.v1";
 pub(super) const FALLBACK_UNITS: usize = 9_900;
 pub(super) const FALLBACK_NOTICE: &str = "The vivac opening context was not delivered. Before relying on project context, call vivac_brief (MCP) or run vivac brief.";
 const FALLBACK_CONTEXT: &str = "claude-fallback";
+/// The context of Antigravity's three hooks: the opening, and the two that
+/// run on every turn (`session prompt` and `session end`).
+pub(super) const ANTIGRAVITY_CONTEXT: &str = "antigravity";
 
 /// Whether the hook input carries a receipt the module wrote: the protocol,
 /// a prepared status that needs no fallback, and a safe positive counter.
@@ -43,13 +46,16 @@ pub(super) fn session_key(id: &str) -> String {
 }
 
 pub(super) fn supports_context(context: &str) -> bool {
-    matches!(context, "codex" | "claude-module" | FALLBACK_CONTEXT)
+    matches!(
+        context,
+        "codex" | "claude-module" | FALLBACK_CONTEXT | ANTIGRAVITY_CONTEXT
+    )
 }
 
 pub(super) fn absent(context: &str) {
     match context {
         "claude-module" => claude_absent(),
-        "codex" | FALLBACK_CONTEXT => {}
+        "codex" | FALLBACK_CONTEXT | ANTIGRAVITY_CONTEXT => {}
         _ => eprintln!("Unsupported opening context."),
     }
 }
@@ -58,6 +64,7 @@ pub(super) fn absent(context: &str) {
 pub(super) enum Profile {
     CodexSession,
     CodexSubagent,
+    AntigravitySession,
     ClaudeSession,
     ClaudeSubagent,
     FallbackSession,
@@ -98,6 +105,15 @@ impl Request {
                         .map(str::to_owned),
                 }
             }
+            // Antigravity names no source, and its conversation is the
+            // session.
+            Profile::AntigravitySession => Recipient::Session {
+                source: "unknown".to_owned(),
+                id: value
+                    .get("conversationId")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned),
+            },
         };
         Ok(Self { profile, recipient })
     }
@@ -159,6 +175,15 @@ fn agent_id(value: &serde_json::Value) -> Result<&str, ()> {
 }
 
 fn native_profile(context: &str, value: &serde_json::Value) -> Result<Profile, ()> {
+    if context == ANTIGRAVITY_CONTEXT {
+        return match value.get("hookEventName") {
+            None => Ok(Profile::AntigravitySession),
+            Some(serde_json::Value::String(event)) if event == "SessionStart" => {
+                Ok(Profile::AntigravitySession)
+            }
+            _ => Err(()),
+        };
+    }
     let child = match value.get("hook_event_name") {
         None => false,
         Some(serde_json::Value::String(event)) if event == "SessionStart" => false,
@@ -182,13 +207,16 @@ pub(super) fn invalid_input(context: &str) {
         "codex" => codex_rejection("vivac rejected this Codex opening because its event or recipient is invalid. No partial context was delivered. Native work can continue; check the hook configuration before relying on project context."),
         // No native event is known, so there is nowhere to put a notice.
         FALLBACK_CONTEXT => {}
+        ANTIGRAVITY_CONTEXT => antigravity_rejection("vivac rejected this Antigravity opening because its event is invalid. No partial context was delivered. Native work can continue; check the hook configuration before relying on project context."),
         _ => eprintln!("Unsupported opening context."),
     }
 }
 
 pub(super) fn preparation_failed(context: &str) {
     let profile = match context {
-        "codex" => native_input().and_then(|value| native_profile(context, &value)),
+        "codex" | ANTIGRAVITY_CONTEXT => {
+            native_input().and_then(|value| native_profile(context, &value))
+        }
         "claude-module" | FALLBACK_CONTEXT => Request::read(context).map(|request| request.profile),
         _ => {
             eprintln!("Unsupported opening context.");
@@ -215,6 +243,15 @@ fn codex_rejection(message: &str) {
     );
 }
 
+/// What Antigravity's hooks take to put one message in the conversation.
+pub(super) fn antigravity_message(text: &str) -> serde_json::Value {
+    serde_json::json!({"injectSteps": [{"systemMessage": {"systemMessage": text}}]})
+}
+
+fn antigravity_rejection(message: &str) {
+    outln!("{}", antigravity_message(message));
+}
+
 impl Profile {
     pub fn is_fallback(self) -> bool {
         matches!(self, Self::FallbackSession | Self::FallbackSubagent)
@@ -222,7 +259,10 @@ impl Profile {
 
     fn native_event(self) -> &'static str {
         match self {
-            Self::CodexSession | Self::ClaudeSession | Self::FallbackSession => "SessionStart",
+            Self::CodexSession
+            | Self::AntigravitySession
+            | Self::ClaudeSession
+            | Self::FallbackSession => "SessionStart",
             Self::CodexSubagent | Self::ClaudeSubagent | Self::FallbackSubagent => "SubagentStart",
         }
     }
@@ -239,6 +279,7 @@ impl Profile {
             Self::FallbackSession | Self::FallbackSubagent => self.fallback_notice(),
             Self::ClaudeSession | Self::ClaudeSubagent => outln!("{}", serde_json::json!({"protocol": CLAUDE_PROTOCOL, "status": "rejected", "reason": "too-large"})),
             Self::CodexSession => codex_rejection("vivac could not deliver the complete opening context within its 60000-byte transport limit. No partial context was delivered. Native work can continue; review vivac rules and vivac brief before relying on project context."),
+            Self::AntigravitySession => antigravity_rejection("vivac could not deliver the complete opening context within its 60000-byte transport limit. No partial context was delivered. Native work can continue; review vivac rules and vivac brief before relying on project context."),
             Self::CodexSubagent => codex_rejection("vivac rejected this Codex subagent opening because its complete context exceeds the 60000-byte transport limit. No partial context was delivered. Native work can continue; restore complete project context before relying on it."),
         }
     }
@@ -248,6 +289,7 @@ impl Profile {
             Self::FallbackSession | Self::FallbackSubagent => self.fallback_notice(),
             Self::ClaudeSession | Self::ClaudeSubagent => outln!("{}", serde_json::json!({"protocol": CLAUDE_PROTOCOL, "status": "rejected", "reason": "preparation-failed"})),
             Self::CodexSession => codex_rejection("vivac could not prepare the complete opening context. No partial context was delivered. Native work can continue; review the diagnostic and restore readable project context before relying on it."),
+            Self::AntigravitySession => antigravity_rejection("vivac could not prepare the complete opening context. No partial context was delivered. Native work can continue; review the diagnostic and restore readable project context before relying on it."),
             Self::CodexSubagent => codex_rejection("vivac rejected this Codex subagent opening because complete project context could not be prepared. No partial context was delivered. Native work can continue; restore readable project context before relying on it."),
         }
     }
@@ -258,6 +300,7 @@ impl Profile {
                 "{}",
                 serde_json::json!({"protocol": CLAUDE_PROTOCOL, "status": "ready", "context": text})
             ),
+            Self::AntigravitySession => outln!("{}", antigravity_message(&text)),
             Self::CodexSession
             | Self::CodexSubagent
             | Self::FallbackSession

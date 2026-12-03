@@ -412,6 +412,15 @@ fn detected_setup_words(dir: &Path) -> Vec<&'static str> {
     if dir.join(".codex").join("hooks.json").is_file() {
         words.push("codex");
     }
+    // Antigravity's hooks file is shared by anything that names a group, so
+    // only the group setup writes counts.
+    let antigravity = std::fs::read_to_string(dir.join(".agents").join("hooks.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .is_some_and(|hooks| hooks.get("vivac").is_some_and(serde_json::Value::is_object));
+    if antigravity {
+        words.push("antigravity");
+    }
     words
 }
 

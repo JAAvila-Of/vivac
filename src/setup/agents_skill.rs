@@ -147,6 +147,16 @@ impl Skill {
         }
     }
 
+    /// The undo line for a skill another harness still uses: it stays, and
+    /// says why.
+    pub(super) fn shared_plan(&self, reason: &str) -> PlanItem {
+        if self.ours() {
+            PlanItem::new("keep", self.label, reason)
+        } else {
+            self.undo_plan()
+        }
+    }
+
     pub(super) fn write(&self, writes: &mut Vec<super::PlannedWrite>) {
         if self.needs_write() {
             writes.push(super::PlannedWrite::write(

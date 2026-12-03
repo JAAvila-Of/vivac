@@ -794,6 +794,49 @@ fn a_codex_marker_at_the_origin_names_only_that_harness() {
     std::fs::remove_dir_all(&dest).ok();
 }
 
+/// Antigravity's hooks file is shared by anything that names a group, so
+/// only a group called `vivac` names `vivac setup antigravity`.
+#[test]
+fn an_antigravity_marker_at_the_origin_names_only_that_harness() {
+    let c = Sandbox::new_seeded("reloc-harness-antigravity");
+    c.ok(&["push", "a goal", "--why", "seed"]);
+    std::fs::create_dir_all(c.0.join(".agents")).unwrap();
+    std::fs::write(
+        c.0.join(".agents").join("hooks.json"),
+        r#"{"vivac": {"enabled": true}}"#,
+    )
+    .unwrap();
+    let dest = sibling_dir(&c, "harness-antigravity");
+
+    let (out, code) = c.run(&["relocate", dest.to_str().unwrap()]);
+    assert_eq!(code, 0, "{out}");
+    assert!(says(&out, "vivac setup antigravity"));
+    assert!(!says(&out, "vivac setup claude-code"));
+    assert!(!says(&out, "vivac setup codex"));
+
+    std::fs::remove_dir_all(&dest).ok();
+}
+
+#[test]
+fn an_agents_hooks_file_without_our_group_names_no_harness_alone() {
+    let c = Sandbox::new_seeded("reloc-harness-agents-foreign");
+    c.ok(&["push", "a goal", "--why", "seed"]);
+    std::fs::create_dir_all(c.0.join(".agents")).unwrap();
+    std::fs::write(
+        c.0.join(".agents").join("hooks.json"),
+        r#"{"theirs": {"enabled": true}}"#,
+    )
+    .unwrap();
+    let dest = sibling_dir(&c, "harness-agents-foreign");
+
+    let (out, code) = c.run(&["relocate", dest.to_str().unwrap()]);
+    assert_eq!(code, 0, "{out}");
+    assert!(says(&out, "vivac setup claude-code vivac setup codex"));
+    assert!(!says(&out, "vivac setup antigravity"));
+
+    std::fs::remove_dir_all(&dest).ok();
+}
+
 /// Both markers at the origin: both commands are named, claude-code
 /// first (`d874`'s own order).
 #[test]

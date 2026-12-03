@@ -401,7 +401,8 @@ vivac init
 vivac setup claude-code
 ```
 
-Use `vivac setup codex` for Codex. Setup also installs `vivac-artifacts` for
+Use `vivac setup codex` for Codex and `vivac setup antigravity` for
+Antigravity. Setup also installs `vivac-artifacts` for
 visual or interactive previews: self-contained HTML or a complete HTML/CSS/JS
 frontend, preferably without a backend. Each captured revision needs a brief
 description. A contained SQLite frontend also needs the installed
@@ -507,7 +508,7 @@ what the other lanes have done since you last wrote here.
 | the tree should live elsewhere | `vivac relocate <destination>` |
 | which lanes exist, and what each is on | `vivac stack --lanes` |
 
-Read `codex` for `claude-code` wherever you use it, including in the same
+Read `codex` or `antigravity` for `claude-code` wherever you use it, including in the same
 folder as the other: the harness decides which files a folder gets, and never
 anything about the tree.
 
@@ -527,6 +528,7 @@ subagent receives it; see the [delivery contract](docs/INSTRUCTION-DELIVERY.md).
 |---|---|
 | **Claude Code** | `vivac setup claude-code` writes the opening module, the hooks, the server and the skill. This is the harness used for the measurements on this page; those measurements do not benchmark the new opening module. See [instruction delivery](docs/INSTRUCTION-DELIVERY.md) for its separate native checks. |
 | **Codex** | `vivac setup codex` leaves a project just as ready, where Codex reads it. A real Codex session was walked end to end on 22 September 2026: the server resolves once the project is trusted, the skill is offered to the model, the opening hook puts the brief into the agent's context, and the closing hook leaves its stop. It merges with what is already there, runs twice without writing anything the second time, and takes itself back — the same way the Claude Code side does, and through the same three flags. The tree is neither side's: `vivac init` plants it once, and both harnesses read the one it left. |
+| **Antigravity** | `vivac setup antigravity` writes the server, the hooks and the skills into `.agents/`, which its CLI, app and IDE all read. A real CLI session was walked end to end on 3 December 2026: the opening puts the brief into a new conversation, a second conversation in the same folder is told about the first and the first is told about the second, a command the agent runs answers for the conversation's folder, the server answers, and the closing hook leaves its stop. Antigravity has no event for resuming or compacting a conversation, so neither gets a fresh brief: see [what it does not cover](docs/SETUP.md#antigravity). |
 | **Anything else** | The hooks call ordinary commands. Any harness that can run one when a session opens and put its output in the agent's context can call the same one, and any MCP client can run `vivac mcp`. Its name in the MCP Registry is `mcp-name: io.github.JAAvila-Of/vivac`. |
 
 One step of that walk is not measured and cannot be: approving each hook
@@ -544,7 +546,7 @@ Not there yet: team mode. The project is in `0.x` and
 |---|---|
 | [**When each command runs**](docs/SEAMS.md) | the moments of a session, who acts at each, and what to say if the agent skips one |
 | [**Using it**](docs/USAGE.md) | every command, grouped by who runs it |
-| [**Setting it up**](docs/SETUP.md) | what setup writes, Codex, the MCP server, where things are stored |
+| [**Setting it up**](docs/SETUP.md) | what setup writes, Codex, Antigravity, the MCP server, where things are stored |
 | [**Agent custody**](docs/AGENT-CUSTODY.md) | inventory, guided sync, web comparisons and explicit model assignments |
 | [**Bringing a project in**](docs/MIGRATING.md) | the migration, and why it is a migration and not an addition |
 | [**Lanes**](docs/LANES.md) | one product, several folders, one tree |

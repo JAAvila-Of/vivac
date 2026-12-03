@@ -275,7 +275,42 @@ preparation does not prevent the child from starting. Doctor distinguishes a
 correct handler definition from unverified reception and reports this consumer
 limit; setup does not install a tool guard or promise to stop such a child.
 
-setup takes three flags, and they read the same on both sides: `--dry-run`,
+## Antigravity
+
+```sh
+vivac setup antigravity
+```
+
+Antigravity's CLI, app and IDE read the same `.agents/` folder, so one run
+serves all three. `.agents/mcp_config.json` gets the server and
+`.agents/hooks.json` gets a hook group named `vivac`, with `SessionStart`,
+`PreInvocation` and `Stop` running the session commands with
+`--context antigravity`. `.agents/skills/` gets the same three workflows Codex
+reads from there. Nothing goes in your own configuration directory. It refuses
+where there is no tree, merges and takes itself back by the same rules as
+Codex. The skills belong to both harnesses: undoing one leaves them while the
+other is still set up.
+
+`SessionStart` puts the brief into a new conversation. `PreInvocation` runs
+before every call to the model, and only the first call of a turn does
+anything: the others exit before the tree is read. That first call injects
+what `UserPromptSubmit` gives the other harnesses, and nothing when there is
+nothing to say, because whatever a hook injects stays in the conversation.
+`Stop` closes the turn as it does in Codex. Commands the agent runs carry
+`ANTIGRAVITY_CONVERSATION_ID`, so they answer for the folder the conversation
+started in, as described in [Lanes](LANES.md).
+
+**What it does not cover.** Antigravity has no event for a resumed
+conversation or for a compaction. A resumed conversation keeps the brief it was
+opened with, which may be out of date. `/compact` replaces the history with a
+summary the model writes, which may not keep the brief whole. After either,
+ask the agent to call `vivac_brief`. Subagents are not told apart from
+sessions yet.
+
+Measured with the Antigravity CLI 1.5.23, in print mode and interactively.
+The app and the IDE read the same files, but were not part of that check.
+
+setup takes three flags, and they read the same on every side: `--dry-run`,
 `--yes` and `--undo`. The four that decide where the tree lives — `--join`,
 `--new-tree`, `--name` and `--lane-name` — are `vivac init`'s, because
 which tree a folder belongs to has the same answer wherever the agent is

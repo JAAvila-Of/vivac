@@ -14,6 +14,7 @@
 
 mod agents_notice;
 mod agents_skill;
+mod antigravity;
 mod artifacts_skill;
 mod claude_code;
 mod codex;
@@ -31,7 +32,7 @@ use crate::failure::Failure;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-const HARNESSES: &[&str] = &["claude-code", "codex"];
+const HARNESSES: &[&str] = &["claude-code", "codex", "antigravity"];
 
 /// Which harness this run was invoked as, so a command this run proposes
 /// is one the person can actually run from where they are (`f714`): the
@@ -42,6 +43,7 @@ const HARNESSES: &[&str] = &["claude-code", "codex"];
 pub(super) enum Harness {
     ClaudeCode,
     Codex,
+    Antigravity,
 }
 
 impl Harness {
@@ -50,6 +52,7 @@ impl Harness {
         match self {
             Self::ClaudeCode => "claude-code",
             Self::Codex => "codex",
+            Self::Antigravity => "antigravity",
         }
     }
 }
@@ -97,12 +100,13 @@ pub fn dispatch(cwd: &Path, a: &Args) -> Result<i32, Failure> {
     let Some(harness) = a.positional(0) else {
         return Err(Failure::usage(
             "vivac setup needs the harness to set up:  vivac setup claude-code\n  \
-             It knows claude-code and codex today.",
+             It knows claude-code, codex and antigravity today.",
         ));
     };
     let h = match harness {
         "claude-code" => Harness::ClaudeCode,
         "codex" => Harness::Codex,
+        "antigravity" => Harness::Antigravity,
         other => {
             return Err(Failure::usage(format!(
                 "vivac setup does not know \"{other}\" yet. It knows: {}",
@@ -116,8 +120,12 @@ pub fn dispatch(cwd: &Path, a: &Args) -> Result<i32, Failure> {
     let code = match h {
         Harness::ClaudeCode => claude_code::run(cwd, a),
         Harness::Codex => codex::run(cwd, a),
+        Harness::Antigravity => antigravity::run(cwd, a),
     }?;
+    // Custom agents are the ones a harness with an agents adapter keeps in
+    // its own files; Antigravity has none yet.
     if code == 0
+        && h != Harness::Antigravity
         && !a.has("undo")
         && !a.has("dry-run")
         && doctor::configured(cwd, h.word())
@@ -125,7 +133,7 @@ pub fn dispatch(cwd: &Path, a: &Args) -> Result<i32, Failure> {
             cwd,
             match h {
                 Harness::ClaudeCode => agents_skill::CLAUDE_LABEL,
-                Harness::Codex => agents_skill::CODEX_LABEL,
+                Harness::Codex | Harness::Antigravity => agents_skill::CODEX_LABEL,
             },
         )
     {
