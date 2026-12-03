@@ -115,14 +115,18 @@ fn a_clean_project_gets_the_server_the_hook_group_and_the_skills() {
 }
 
 #[test]
-fn the_summary_names_the_new_session_and_how_to_recover_the_brief() {
+fn the_summary_says_the_brief_comes_back_again() {
     let c = seeded("agy-summary");
     let out = c.ok(&["setup", "antigravity", "--yes"]);
     let said = words(&out);
     assert!(said.contains("Antigravity"), "{out}");
-    assert!(said.contains("vivac_brief"), "{out}");
-    assert!(said.contains("resum"), "{out}");
-    assert!(said.contains("/compact"), "{out}");
+    assert!(said.contains("resumed"), "{out}");
+    assert!(said.contains("compacted"), "{out}");
+    assert!(said.contains("gets the brief again"), "{out}");
+    assert!(
+        said.contains("neither its path nor its content is ever kept"),
+        "{out}"
+    );
 }
 
 #[test]

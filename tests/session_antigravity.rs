@@ -21,6 +21,27 @@ fn unique(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!("vivac-agy-{name}-{}-{n}-{ts}", std::process::id()))
 }
 
+/// The binary as a hook or a person runs it: with a home and a temporary
+/// directory of its own, so that what it leaves for the next turn stays in
+/// the test that made it.
+fn vivac(home: &Path, tmp: &Path, dir: &Path, args: &[&str]) -> Command {
+    std::fs::create_dir_all(tmp).unwrap();
+    let mut command = Command::new(BIN);
+    command
+        .current_dir(dir)
+        .env("VIVAC_HOME", home)
+        .env("TZ", "UTC")
+        .env("TMP", tmp)
+        .env("TEMP", tmp)
+        .env("TMPDIR", tmp)
+        .env_remove("CLAUDE_PROJECT_DIR")
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env_remove("CODEX_THREAD_ID")
+        .env_remove("ANTIGRAVITY_CONVERSATION_ID")
+        .args(args);
+    command
+}
+
 /// A planted workspace with its `.agents` folder, and a home of its own.
 struct Workspace {
     base: PathBuf,
@@ -47,6 +68,10 @@ impl Workspace {
         self.root.join(".agents")
     }
 
+    fn tmp(&self) -> PathBuf {
+        self.base.join("tmp")
+    }
+
     fn run(&self, dir: &Path, args: &[&str], stdin: Option<&str>) -> (String, i32) {
         let (out, err, code) = self.run_split(dir, args, stdin);
         (out + &err, code)
@@ -54,16 +79,8 @@ impl Workspace {
 
     fn run_split(&self, dir: &Path, args: &[&str], stdin: Option<&str>) -> (String, String, i32) {
         use std::io::Write;
-        let mut command = Command::new(BIN);
+        let mut command = vivac(&self.home, &self.tmp(), dir, args);
         command
-            .current_dir(dir)
-            .env("VIVAC_HOME", &self.home)
-            .env("TZ", "UTC")
-            .env_remove("CLAUDE_PROJECT_DIR")
-            .env_remove("CLAUDE_CODE_SESSION_ID")
-            .env_remove("CODEX_THREAD_ID")
-            .env_remove("ANTIGRAVITY_CONVERSATION_ID")
-            .args(args)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .stdin(if stdin.is_some() {
@@ -103,9 +120,14 @@ impl Workspace {
     }
 
     fn payload(&self, event: &str, session: &str, extra: &str) -> String {
+        self.payload_for(event, session, "/synthetic/transcript.jsonl", extra)
+    }
+
+    fn payload_for(&self, event: &str, session: &str, transcript: &str, extra: &str) -> String {
         let cwd = serde_json::to_string(&self.root.display().to_string()).unwrap();
+        let transcript = serde_json::to_string(transcript).unwrap();
         format!(
-            r#"{{"artifactDirectoryPath":"/synthetic/artifacts","conversationId":"{session}","cwd":{cwd},"hookEventName":"{event}","lastUserInput":"hello","modelName":"m","rootConversationId":"{session}","transcriptPath":"/synthetic/transcript.jsonl","workspacePaths":[{cwd}]{extra}}}"#
+            r#"{{"artifactDirectoryPath":"/synthetic/artifacts","conversationId":"{session}","cwd":{cwd},"hookEventName":"{event}","lastUserInput":"hello","modelName":"m","rootConversationId":"{session}","transcriptPath":{transcript},"workspacePaths":[{cwd}]{extra}}}"#
         )
     }
 
@@ -467,4 +489,507 @@ fn a_payload_that_names_no_root_still_opens() {
     );
     assert_eq!(code, 0, "{stdout}{stderr}");
     assert!(!injected(&stdout).is_empty(), "{stdout}");
+}
+
+// A conversation that goes on after a resume or a compact is handed its
+// opening again. Every test below owns its conversation id, because what is
+// kept between turns is keyed by it.
+
+const TURN: &str = r#","invocationNum":0,"initialNumSteps":1"#;
+
+/// An identifier of the shape Antigravity uses, new on every call.
+fn fresh_session() -> String {
+    let base = unique("conversation");
+    let digest: u64 = base
+        .to_string_lossy()
+        .bytes()
+        .fold(0xcbf29ce484222325, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+        });
+    format!("{:08x}-0000-4000-8000-{digest:012x}", std::process::id())
+}
+
+const CHECKPOINT: &str = r#"{"content":"summary","created_at":"2026-12-03T10:00:00Z","source":"SYSTEM","status":"DONE","step_index":9,"type":"CHECKPOINT"}"#;
+const USER_INPUT: &str = r#"{"content":"hello","created_at":"2026-12-03T09:00:00Z","source":"USER","status":"DONE","step_index":0,"type":"USER_INPUT"}"#;
+
+impl Workspace {
+    fn transcript(&self) -> PathBuf {
+        self.base.join("transcript.jsonl")
+    }
+
+    fn write_transcript(&self, lines: &[&str]) {
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(self.transcript(), text).unwrap();
+    }
+
+    fn append_transcript(&self, text: &str) {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(self.transcript())
+            .unwrap();
+        file.write_all(text.as_bytes()).unwrap();
+    }
+
+    fn start_in(&self, session: &str, transcript: &Path) -> (String, String, i32) {
+        let payload = self.payload_for(
+            "SessionStart",
+            session,
+            &transcript.display().to_string(),
+            "",
+        );
+        self.hook(
+            &["session", "start", "--hook", "--context", "antigravity"],
+            &payload,
+        )
+    }
+
+    fn turn_in(&self, session: &str, transcript: &Path) -> (String, String, i32) {
+        let payload = self.payload_for(
+            "PreInvocation",
+            session,
+            &transcript.display().to_string(),
+            TURN,
+        );
+        self.hook(
+            &["session", "prompt", "--hook", "--context", "antigravity"],
+            &payload,
+        )
+    }
+
+    /// The `source` of every `session.started` event, in order.
+    fn sources(&self) -> Vec<String> {
+        self.log()
+            .lines()
+            .filter(|l| l.contains("session.started"))
+            .map(|l| {
+                let event: serde_json::Value = serde_json::from_str(l).unwrap();
+                event["payload"]["source"].as_str().unwrap().to_string()
+            })
+            .collect()
+    }
+
+    /// The files this conversation's turns left in the temporary directory
+    /// of the test, with what they hold.
+    fn kept(&self) -> Vec<(String, String)> {
+        std::fs::read_dir(self.tmp().join("vivac"))
+            .map(|dir| {
+                dir.flatten()
+                    .map(|e| {
+                        (
+                            e.file_name().to_string_lossy().into_owned(),
+                            std::fs::read_to_string(e.path()).unwrap_or_default(),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
+/// Runs, in a process of its own, the commands a test wrote to a file, one
+/// after another. Run on its own it does nothing. The process that hooks hang
+/// from is `agy`, and a test that needs two of them needs two processes that
+/// are not a shell: this is the test binary, run again.
+#[test]
+fn process_that_runs_the_planned_commands() {
+    let Some(plan_file) = std::env::var_os("VIVAC_RELAY_JOBS") else {
+        return;
+    };
+    let plan: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(plan_file).unwrap()).unwrap();
+    let path = |key: &str| PathBuf::from(plan[key].as_str().unwrap());
+    for command in plan["commands"].as_array().unwrap() {
+        use std::io::Write;
+        let args: Vec<&str> = command["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a.as_str().unwrap())
+            .collect();
+        let mut child = vivac(&path("home"), &path("tmp"), &path("dir"), &args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(command["stdin"].as_str().unwrap().as_bytes())
+            .ok();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        std::fs::write(command["out"].as_str().unwrap(), &output.stdout).unwrap();
+        assert!(output.stderr.is_empty());
+    }
+}
+
+impl Workspace {
+    /// Runs `hooks` (name, event payload) from one `agy` stand-in and returns
+    /// what each printed.
+    fn run_in_one_process(&self, hooks: &[(&str, String)]) -> Vec<String> {
+        let dir = self.base.join(format!("relay-{}", fresh_session()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let commands: Vec<serde_json::Value> = hooks
+            .iter()
+            .enumerate()
+            .map(|(n, (name, payload))| {
+                serde_json::json!({
+                    "args": ["session", name, "--hook", "--context", "antigravity"],
+                    "stdin": payload,
+                    "out": dir.join(format!("out-{n}")).display().to_string(),
+                })
+            })
+            .collect();
+        let plan = dir.join("plan.json");
+        std::fs::write(
+            &plan,
+            serde_json::json!({
+                "home": self.home.display().to_string(),
+                "tmp": self.tmp().display().to_string(),
+                "dir": self.agents().display().to_string(),
+                "commands": commands,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "process_that_runs_the_planned_commands",
+                "--test-threads=1",
+            ])
+            .env("VIVAC_RELAY_JOBS", &plan)
+            .stdout(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "the relay failed");
+        (0..hooks.len())
+            .map(|n| std::fs::read_to_string(dir.join(format!("out-{n}"))).unwrap())
+            .collect()
+    }
+}
+
+#[test]
+fn a_turn_in_the_process_that_started_the_session_hands_over_nothing() {
+    let w = Workspace::new("resume-same");
+    let session = fresh_session();
+    let start = w.payload("SessionStart", &session, "");
+    let turn = w.payload("PreInvocation", &session, TURN);
+    let out = w.run_in_one_process(&[("start", start), ("prompt", turn.clone()), ("prompt", turn)]);
+    assert!(injected(&out[0]).contains("WRITE AT THESE SEAMS"));
+    assert!(out[1].is_empty(), "{}", out[1]);
+    assert!(out[2].is_empty(), "{}", out[2]);
+    assert_eq!(w.sources(), ["unknown"]);
+}
+
+#[test]
+fn a_turn_in_another_process_hands_the_opening_over_again() {
+    let w = Workspace::new("resume-other");
+    let title = "Resumed mandate: acción 🧭 stays complete";
+    w.ok(&[
+        "add",
+        title,
+        "--root",
+        "--type",
+        "constraint",
+        "--why",
+        "Keep it",
+    ]);
+    let session = fresh_session();
+    let start = w.payload("SessionStart", &session, "");
+    let turn = w.payload("PreInvocation", &session, TURN);
+    w.run_in_one_process(&[("start", start)]);
+    assert_eq!(w.sources(), ["unknown"]);
+    let out = w.run_in_one_process(&[("prompt", turn.clone()), ("prompt", turn.clone())]);
+    let text = injected(&out[0]);
+    assert!(text.contains(title), "{text}");
+    assert!(text.contains("WRITE AT THESE SEAMS"), "{text}");
+    assert_eq!(w.sources(), ["unknown", "resume"]);
+    // The process that took over is the one kept: its next turn is quiet.
+    assert!(out[1].is_empty(), "{}", out[1]);
+    assert_eq!(w.sources(), ["unknown", "resume"]);
+    // A process other than the one kept is a resume once more.
+    let (stdout, _, code) = w.hook(
+        &["session", "prompt", "--hook", "--context", "antigravity"],
+        &turn,
+    );
+    assert_eq!(code, 0);
+    assert!(injected(&stdout).contains("WRITE AT THESE SEAMS"));
+    assert_eq!(w.sources(), ["unknown", "resume", "resume"]);
+}
+
+#[test]
+fn a_turn_with_no_earlier_state_hands_the_opening_over() {
+    let w = Workspace::new("resume-no-state");
+    let (stdout, stderr, code) = w.prompt(&fresh_session(), TURN);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stderr.is_empty(), "{stderr}");
+    assert!(injected(&stdout).contains("WRITE AT THESE SEAMS"));
+    assert_eq!(w.sources(), ["resume"]);
+}
+
+#[test]
+fn a_turn_outside_a_tree_hands_nothing_over_and_keeps_nothing() {
+    let base = unique("resume-no-tree");
+    std::fs::create_dir_all(base.join("ws").join(".agents")).unwrap();
+    let w = Workspace {
+        home: base.join("home"),
+        root: base.join("ws"),
+        base,
+    };
+    let (stdout, stderr, code) = w.prompt(&fresh_session(), TURN);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(w.kept().is_empty());
+}
+
+#[test]
+fn a_later_call_of_a_turn_never_hands_the_opening_over() {
+    let w = Workspace::new("resume-later-call");
+    let (stdout, _, code) = w.prompt(
+        &fresh_session(),
+        r#","invocationNum":1,"initialNumSteps":4"#,
+    );
+    assert_eq!(code, 0);
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(w.sources().is_empty());
+}
+
+#[test]
+fn without_a_new_checkpoint_the_turn_hands_over_nothing() {
+    let w = Workspace::new("compact-none");
+    let session = fresh_session();
+    w.write_transcript(&[USER_INPUT]);
+    w.start_in(&session, &w.transcript());
+    w.append_transcript(&format!("{USER_INPUT}\n"));
+    let (stdout, stderr, code) = w.turn_in(&session, &w.transcript());
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert_eq!(w.sources(), ["unknown"]);
+}
+
+#[test]
+fn a_checkpoint_added_after_the_start_hands_the_opening_over_again() {
+    let w = Workspace::new("compact-new");
+    let title = "Compacted mandate: acción stays complete";
+    w.ok(&[
+        "add",
+        title,
+        "--root",
+        "--type",
+        "constraint",
+        "--why",
+        "Keep it",
+    ]);
+    let session = fresh_session();
+    w.write_transcript(&[USER_INPUT]);
+    w.start_in(&session, &w.transcript());
+    w.append_transcript(&format!("{CHECKPOINT}\n"));
+    let (stdout, stderr, code) = w.turn_in(&session, &w.transcript());
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stderr.is_empty(), "{stderr}");
+    assert!(injected(&stdout).contains(title), "{stdout}");
+    assert_eq!(w.sources(), ["unknown", "compact"]);
+    // The checkpoint was read: the next turn finds nothing new.
+    let (stdout, _, _) = w.turn_in(&session, &w.transcript());
+    assert!(stdout.is_empty(), "{stdout}");
+    assert_eq!(w.sources(), ["unknown", "compact"]);
+    // A second compact is a second delivery.
+    w.append_transcript(&format!("{USER_INPUT}\n{CHECKPOINT}\n"));
+    let (stdout, _, _) = w.turn_in(&session, &w.transcript());
+    assert!(injected(&stdout).contains(title), "{stdout}");
+    assert_eq!(w.sources(), ["unknown", "compact", "compact"]);
+}
+
+#[test]
+fn a_checkpoint_from_before_the_start_hands_nothing_over() {
+    let w = Workspace::new("compact-old");
+    let session = fresh_session();
+    w.write_transcript(&[USER_INPUT, CHECKPOINT, USER_INPUT]);
+    w.start_in(&session, &w.transcript());
+    let (stdout, stderr, code) = w.turn_in(&session, &w.transcript());
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert_eq!(w.sources(), ["unknown"]);
+}
+
+#[test]
+fn a_truncated_transcript_is_read_again_from_the_start() {
+    let w = Workspace::new("compact-shrank");
+    let session = fresh_session();
+    w.write_transcript(&[USER_INPUT, USER_INPUT, USER_INPUT, USER_INPUT]);
+    w.start_in(&session, &w.transcript());
+    w.write_transcript(&[CHECKPOINT]);
+    assert!(
+        std::fs::metadata(w.transcript()).unwrap().len() < (USER_INPUT.len() * 4) as u64,
+        "the transcript must be shorter than before"
+    );
+    let (stdout, stderr, code) = w.turn_in(&session, &w.transcript());
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(injected(&stdout).contains("WRITE AT THESE SEAMS"));
+    assert_eq!(w.sources(), ["unknown", "compact"]);
+}
+
+#[test]
+fn a_line_that_is_not_json_is_ignored() {
+    let w = Workspace::new("compact-garbage");
+    let session = fresh_session();
+    w.write_transcript(&[USER_INPUT]);
+    w.start_in(&session, &w.transcript());
+    w.append_transcript("this line says CHECKPOINT but is not JSON\n{\"type\":\n");
+    let (stdout, stderr, code) = w.turn_in(&session, &w.transcript());
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.is_empty(), "{stderr}");
+    // The garbage does not hide a real checkpoint behind it.
+    w.append_transcript(&format!("{CHECKPOINT}\n"));
+    let (stdout, _, _) = w.turn_in(&session, &w.transcript());
+    assert!(injected(&stdout).contains("WRITE AT THESE SEAMS"));
+}
+
+#[test]
+fn a_checkpoint_still_being_written_waits_for_its_newline() {
+    let w = Workspace::new("compact-partial");
+    let session = fresh_session();
+    w.write_transcript(&[USER_INPUT]);
+    w.start_in(&session, &w.transcript());
+    w.append_transcript(CHECKPOINT);
+    let (stdout, _, _) = w.turn_in(&session, &w.transcript());
+    assert!(stdout.is_empty(), "{stdout}");
+    w.append_transcript("\n");
+    let (stdout, _, _) = w.turn_in(&session, &w.transcript());
+    assert!(injected(&stdout).contains("WRITE AT THESE SEAMS"));
+    assert_eq!(w.sources(), ["unknown", "compact"]);
+}
+
+#[test]
+fn a_missing_transcript_hands_nothing_over() {
+    let w = Workspace::new("compact-missing");
+    let session = fresh_session();
+    let missing = w.base.join("never-written.jsonl");
+    w.start_in(&session, &missing);
+    let (stdout, stderr, code) = w.turn_in(&session, &missing);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.is_empty(), "{stderr}");
+    assert_eq!(w.sources(), ["unknown"]);
+}
+
+#[test]
+fn a_transcript_path_that_is_not_absolute_is_not_read() {
+    let w = Workspace::new("compact-relative");
+    let session = fresh_session();
+    w.write_transcript(&[USER_INPUT]);
+    w.start_in(&session, Path::new("transcript.jsonl"));
+    std::fs::write(
+        w.agents().join("transcript.jsonl"),
+        format!("{CHECKPOINT}\n"),
+    )
+    .unwrap();
+    let (stdout, stderr, code) = w.turn_in(&session, Path::new("transcript.jsonl"));
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert_eq!(w.sources(), ["unknown"]);
+}
+
+#[test]
+fn the_transcript_path_and_content_are_never_kept_or_printed() {
+    let w = Workspace::new("compact-secret");
+    let session = fresh_session();
+    let marker = "TRANSCRIPT-CONTENT-MARKER";
+    let line = format!(r#"{{"content":"{marker}","type":"USER_INPUT"}}"#);
+    let checkpoint = format!(r#"{{"content":"{marker}","type":"CHECKPOINT"}}"#);
+    w.write_transcript(&[&line]);
+    let path = w.transcript();
+    let (start_out, start_err, _) = w.start_in(&session, &path);
+    w.append_transcript(&format!("{checkpoint}\n"));
+    let (turn_out, turn_err, _) = w.turn_in(&session, &path);
+    assert!(injected(&turn_out).contains("WRITE AT THESE SEAMS"));
+    // A missing transcript and an unreadable one leave no diagnostic either.
+    let missing = w.base.join("never-written.jsonl");
+    let (a_out, a_err, _) = w.turn_in(&session, &missing);
+    let (b_out, b_err, _) = w.turn_in(&session, &w.base);
+    let mut everything = vec![
+        start_out, start_err, turn_out, turn_err, a_out, a_err, b_out, b_err,
+    ];
+    everything.push(w.log());
+    everything.extend(w.kept_folders());
+    for (name, text) in w.kept() {
+        everything.push(name);
+        everything.push(text);
+    }
+    let shown = path.display().to_string();
+    let escaped = serde_json::to_string(&shown).unwrap();
+    let escaped = escaped.trim_matches('"');
+    for text in &everything {
+        assert!(!text.contains(&shown), "the path leaked: {text}");
+        assert!(!text.contains(escaped), "the escaped path leaked: {text}");
+        assert!(!text.contains(marker), "the content leaked: {text}");
+        assert!(
+            !text.contains("transcript.jsonl"),
+            "the name leaked: {text}"
+        );
+    }
+    assert_eq!(w.sources(), ["unknown", "compact"]);
+}
+
+#[test]
+fn what_is_kept_is_one_file_named_from_a_hash_with_a_line_of_numbers() {
+    let w = Workspace::new("state-file");
+    let session = fresh_session();
+    w.write_transcript(&[USER_INPUT, USER_INPUT]);
+    w.start_in(&session, &w.transcript());
+    let size = std::fs::metadata(w.transcript()).unwrap().len();
+    let kept: Vec<_> = w
+        .kept()
+        .into_iter()
+        .filter(|(_, text)| text.starts_with("v1 "))
+        .collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let (name, text) = &kept[0];
+    assert!(!name.contains(&session), "{name}");
+    assert!(!text.contains(&session), "{text}");
+    let words: Vec<&str> = text.split(' ').collect();
+    assert_eq!(words.len(), 4, "{text}");
+    assert!(words[1].parse::<u32>().is_ok_and(|pid| pid > 0), "{text}");
+    assert!(words[2].parse::<u64>().is_ok(), "{text}");
+    assert_eq!(words[3], size.to_string(), "{text}");
+}
+
+#[test]
+fn an_unreadable_state_counts_as_no_state() {
+    let w = Workspace::new("state-garbage");
+    let session = fresh_session();
+    w.start_in(&session, &w.transcript());
+    for (name, _) in w.kept() {
+        std::fs::write(w.tmp().join("vivac").join(name), "what is this").unwrap();
+    }
+    let (stdout, _, code) = w.turn_in(&session, &w.transcript());
+    assert_eq!(code, 0);
+    assert!(injected(&stdout).contains("WRITE AT THESE SEAMS"));
+    assert_eq!(w.sources(), ["unknown", "resume"]);
+}
+
+#[test]
+fn a_subagent_is_never_handed_the_opening_again() {
+    let w = Workspace::new("subagent-reopening");
+    w.write_transcript(&[USER_INPUT, CHECKPOINT]);
+    let transcript = serde_json::to_string(&w.transcript().display().to_string()).unwrap();
+    // No state for this conversation, a checkpoint in its transcript, and a
+    // process that never started it: a root conversation would get the
+    // opening again on every count, a subagent on none.
+    let payload = w
+        .child_payload("PreInvocation", CHILD, SESSION, TURN)
+        .replace(r#""/synthetic/transcript.jsonl""#, &transcript);
+    let before = w.log();
+    let (stdout, stderr, code) = w.hook(
+        &["session", "prompt", "--hook", "--context", "antigravity"],
+        &payload,
+    );
+    assert_eq!((stdout.as_str(), stderr.as_str(), code), ("", "", 0));
+    assert_eq!(w.log(), before);
+    assert!(w.kept().is_empty(), "{:?}", w.kept());
 }

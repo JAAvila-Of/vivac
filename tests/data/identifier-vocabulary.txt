@@ -392,6 +392,7 @@ broken
 browser
 browsing
 bs
+bsdinfo
 btree
 bucket
 budget
@@ -618,6 +619,7 @@ combined
 combining
 come
 comes
+comm
 command
 commands
 comment
@@ -922,6 +924,7 @@ diagnosable
 diagnose
 diagnosis
 diagnostic
+diagnostics
 did
 died
 diff
@@ -1328,6 +1331,7 @@ files
 filesec
 filesystem
 filesystems
+filetime
 fill
 filled
 filter
@@ -2452,6 +2456,7 @@ pause
 payload
 payloads
 pb
+pbi
 pc
 pdeathsig
 peak
@@ -2494,7 +2499,9 @@ picks
 picture
 pid
 pidfd
+pidinfo
 pids
+pidtbsdinfo
 pieces
 pii
 pile
@@ -2564,6 +2571,7 @@ post
 postcommit
 power
 powers
+ppid
 pps
 pr
 pragma
@@ -2627,7 +2635,10 @@ proc
 proceed
 proceeds
 process
+process32first
+process32next
 processed
+processentry32w
 processes
 processing
 procfs
@@ -3350,6 +3361,7 @@ slow
 slug
 slugs
 small
+snapprocess
 snapshot
 snapshots
 snippet
@@ -3613,6 +3625,9 @@ tests
 text
 texts
 tfd
+th32cs
+th32parent
+th32process
 than
 that
 the
@@ -3628,6 +3643,7 @@ this
 though
 thousand
 thread
+threading
 three
 threshold
 through
@@ -3674,6 +3690,7 @@ tombstone
 toml
 too
 tool
+toolhelp32snapshot
 tools
 top
 torn
@@ -3736,6 +3753,8 @@ turn
 turned
 turns
 tv
+tvsec
+tvusec
 twelve
 twice
 twin

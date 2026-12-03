@@ -21,6 +21,8 @@ use crate::output::outln;
 
 mod folder;
 mod opening;
+mod process;
+mod reopening;
 #[cfg(test)]
 mod tests;
 
@@ -244,7 +246,14 @@ pub fn start(ctx: &mut crate::ops::Ctx, a: &Args, project: &str) -> R {
         return crate::brief::brief(&ctx.tree, &ctx.store.root, &ctx.lane_dir, a, project);
     }
     if a.opt("context").is_some_and(supports_opening_context) {
-        return bounded_start(ctx, a, project);
+        let opened = bounded_start(ctx, a, project);
+        if opened.is_ok()
+            && a.opt("context") == Some(opening::ANTIGRAVITY_CONTEXT)
+            && opening::Request::read(opening::ANTIGRAVITY_CONTEXT).is_ok()
+        {
+            reopening::keep_start();
+        }
+        return opened;
     }
     // In hook mode the brief goes straight to stdout, in plain text: Claude
     // Code's own hook reference says plain-text stdout on `SessionStart`
@@ -346,20 +355,58 @@ fn bounded_start(ctx: &mut crate::ops::Ctx, a: &Args, project: &str) -> R {
         }
     };
     let fallback = request.profile.is_fallback();
+    let (source, session) = request.receipt();
+    match build_opening(
+        ctx,
+        a,
+        project,
+        (source, session),
+        request.session_id(),
+        fallback,
+    )? {
+        Opened::TooLarge => request.profile.too_large(),
+        Opened::Ready(text) => {
+            request.profile.ready(text);
+            if fallback {
+                if let Some(key) = request.delivery_key() {
+                    write_mark(&opening_mark(FALLBACK_DELIVERED, &key));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What building one complete opening came to.
+enum Opened {
+    Ready(String),
+    TooLarge,
+}
+
+/// The complete opening text, with its session recorded and its collision
+/// notice, or the fact that it does not fit. `receipt` is what the log keeps
+/// of the session and `notice_session` the session the notice is for, which
+/// a subagent does not have.
+fn build_opening(
+    ctx: &mut crate::ops::Ctx,
+    a: &Args,
+    project: &str,
+    receipt: (&str, Option<String>),
+    notice_session: Option<&str>,
+    fallback: bool,
+) -> Result<Opened, Failure> {
     let Some(PreparedOpening {
         mut text,
         shown_focus,
         shown_vivac,
     }) = prepare_opening(ctx, a, project, crate::agents::reconcile_for_opening)?
     else {
-        request.profile.too_large();
-        return Ok(());
+        return Ok(Opened::TooLarge);
     };
     if fallback && utf16_units(&text) > opening::FALLBACK_UNITS {
-        request.profile.too_large();
-        return Ok(());
+        return Ok(Opened::TooLarge);
     }
-    let (source, session) = request.receipt();
+    let (source, session) = receipt;
     let too_large = |text: &str| {
         text.len() > opening::CONTEXT_BYTES
             || (fallback && utf16_units(text) > opening::FALLBACK_UNITS)
@@ -372,27 +419,19 @@ fn bounded_start(ctx: &mut crate::ops::Ctx, a: &Args, project: &str) -> R {
                 crate::store::LOCK_DEADLINE.as_secs()
             ));
             if too_large(&text) {
-                request.profile.too_large();
-                return Ok(());
+                return Ok(Opened::TooLarge);
             }
         }
         Err(_) => {}
     }
-    if let Some(notice) = collision_notice(request.session_id(), &ctx.lane_dir, false) {
+    if let Some(notice) = collision_notice(notice_session, &ctx.lane_dir, false) {
         text.push_str(&notice);
         text.push('\n');
         if too_large(&text) {
-            request.profile.too_large();
-            return Ok(());
+            return Ok(Opened::TooLarge);
         }
     }
-    request.profile.ready(text);
-    if fallback {
-        if let Some(key) = request.delivery_key() {
-            write_mark(&opening_mark(FALLBACK_DELIVERED, &key));
-        }
-    }
-    Ok(())
+    Ok(Opened::Ready(text))
 }
 
 fn utf16_units(text: &str) -> usize {
@@ -1063,11 +1102,18 @@ pub fn antigravity_subagent() -> bool {
 /// [`prompt`] for Antigravity: what the other harnesses print is one message
 /// injected into the conversation, and nothing at all when there is nothing
 /// to say. The caller has already left on every call that is not the first
-/// of its turn, before looking for a tree.
+/// of its turn, before looking for a tree. Unlike the others it can write:
+/// a conversation handed its opening again records that as a session start.
 fn antigravity_prompt(cwd: &std::path::Path, a: &Args) {
+    // The turn after a resume or a compact gets its opening again, ahead of
+    // everything else this turn has to say.
+    let mut messages: Vec<String> = reopening::opening_for_turn(cwd, a).into_iter().collect();
     let text = turn_text(cwd, a);
     if !text.is_empty() {
-        outln!("{}", opening::antigravity_message(&text));
+        messages.push(text);
+    }
+    if !messages.is_empty() {
+        outln!("{}", opening::antigravity_messages(&messages));
     }
 }
 

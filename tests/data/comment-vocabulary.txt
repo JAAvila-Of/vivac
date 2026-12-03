@@ -1156,6 +1156,7 @@ descriptor
 descriptors
 deserialise
 deserialising
+deserialized
 deserializer
 deserves
 design
@@ -1519,6 +1520,7 @@ exe
 exec
 execs
 executable
+executables
 execute
 executed
 execution
@@ -1571,6 +1573,7 @@ ext
 extend
 extended
 extends
+extension
 extensions
 external
 externally
@@ -2062,6 +2065,7 @@ identified
 identifier
 identifiers
 identifies
+identify
 identities
 identity
 idf
@@ -2996,6 +3000,7 @@ parameter
 parameters
 paranoia
 parent
+parentheses
 parenthesis
 parentless
 parents
@@ -3709,6 +3714,8 @@ rests
 result
 results
 resume
+resumed
+resuming
 retain
 retained
 retaining
@@ -4007,6 +4014,7 @@ shown
 shows
 shred
 shrugs
+shrunk
 shuffle
 shuffled
 shunted
