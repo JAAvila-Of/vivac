@@ -84,7 +84,8 @@ lane's repositories, it is a site.
 Commands the agent runs itself answer for the session's folder too, when vivac
 can tell which session they belong to. Three things have to hold: the harness
 puts exactly one session id in their environment (`CLAUDE_CODE_SESSION_ID` in
-Claude Code, `CODEX_THREAD_ID` in Codex), the session's hooks have already
+Claude Code, `CODEX_THREAD_ID` in Codex, `ANTIGRAVITY_CONVERSATION_ID` in
+Antigravity), the session's hooks have already
 recorded its folder, and the command runs inside the same tree. When any of them
 fails — no id, ids from two harnesses because one was started from the other, a
 folder that belongs to another product — the command answers for the folder it
@@ -149,7 +150,8 @@ vivac init --join "<project>"
 `--join` takes the project's name or the path to it. Add `--lane-name` to call
 the lane something other than the folder's name.
 
-Then run `vivac setup claude-code`, or `vivac setup codex`, in that folder.
+Then run `vivac setup claude-code`, `vivac setup codex` or `vivac setup
+antigravity` in that folder.
 Two folders of one product can take a harness each: what the harness decides
 is which files this folder gets, never anything about the tree. Running setup
 first says so and names the `init` to run, rather than writing files that

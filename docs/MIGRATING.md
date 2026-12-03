@@ -45,7 +45,7 @@ in:
 ```sh
 cargo install vivac
 vivac init
-vivac setup claude-code    # or vivac setup codex, or both
+vivac setup claude-code    # or codex, or antigravity, or more than one
 ```
 
 `init` plants the tree, `setup` gives the agent the hooks, the server and

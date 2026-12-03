@@ -10,6 +10,7 @@ use std::process::{Command, Stdio};
 const BIN: &str = env!("CARGO_BIN_EXE_vivac");
 const CLAUDE: &str = "CLAUDE_CODE_SESSION_ID";
 const CODEX: &str = "CODEX_THREAD_ID";
+const ANTIGRAVITY: &str = "ANTIGRAVITY_CONVERSATION_ID";
 
 fn unique(name: &str) -> PathBuf {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -60,6 +61,7 @@ fn run_stdin(
         .env_remove("CLAUDE_PROJECT_DIR")
         .env_remove(CLAUDE)
         .env_remove(CODEX)
+        .env_remove(ANTIGRAVITY)
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -151,6 +153,25 @@ impl Fixture {
             &self.root,
             &self.home,
             &["session", "start", "--hook"],
+            &[],
+            Some(&payload),
+        );
+        assert_eq!(code, 0, "{out}");
+    }
+
+    /// The same start as Antigravity runs it: from the `.agents` folder, with
+    /// the workspace in the payload's `cwd` field.
+    fn start_antigravity(&self, session: &str) {
+        let agents = self.root.join(".agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        let cwd = serde_json::to_string(&self.root.display().to_string()).unwrap();
+        let payload = format!(
+            r#"{{"conversationId":"{session}","cwd":{cwd},"hookEventName":"SessionStart","rootConversationId":"{session}","workspacePaths":[{cwd}]}}"#
+        );
+        let (out, code) = run_stdin(
+            &agents,
+            &self.home,
+            &["session", "start", "--hook", "--context", "antigravity"],
             &[],
             Some(&payload),
         );
@@ -261,6 +282,50 @@ fn a_manual_command_in_a_worktree_writes_to_the_claude_sessions_lane() {
 #[test]
 fn a_manual_command_in_a_worktree_writes_to_the_codex_sessions_lane() {
     adds_into_the_sessions_lane(CODEX, "a-codex");
+}
+
+#[test]
+fn a_manual_command_in_a_worktree_writes_to_the_antigravity_sessions_lane() {
+    let fixture = Fixture::new("a-antigravity");
+    let site_dir = fixture.worktree("wt-one");
+    fixture.start_antigravity("c");
+    let (out, code) = run(
+        &site_dir,
+        &fixture.home,
+        &["add", "Seen from a site", "--why", "w"],
+        &[(ANTIGRAVITY, "c")],
+    );
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        !site_dir.join(".vivac").join("lane").exists(),
+        "the worktree joined a lane of its own"
+    );
+    let line = fixture
+        .log()
+        .lines()
+        .find(|l| l.contains("Seen from a site"))
+        .expect("the node was not written to the root's log")
+        .to_string();
+    assert!(line.contains("\"lane\":\"main\""), "{line}");
+    assert_eq!(fixture.count("\"type\":\"lane.declared\""), 1);
+}
+
+#[test]
+fn with_the_antigravity_id_and_another_harness_id_a_worktree_joins_as_it_always_did() {
+    let fixture = Fixture::new("a-antigravity-and-claude");
+    let site_dir = fixture.worktree("wt-one");
+    fixture.start_antigravity("c");
+    let (out, code) = run(
+        &site_dir,
+        &fixture.home,
+        &["add", "Ambiguous", "--why", "w"],
+        &[(ANTIGRAVITY, "c"), (CLAUDE, "c")],
+    );
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        site_dir.join(".vivac").join("lane").exists(),
+        "two ids must not resolve a session"
+    );
 }
 
 #[test]

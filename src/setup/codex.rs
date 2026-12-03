@@ -51,7 +51,7 @@ use std::path::{Path, PathBuf};
 
 const CONFIG_LABEL: &str = ".codex/config.toml";
 const HOOKS_LABEL: &str = ".codex/hooks.json";
-const SKILL_LABEL: &str = ".agents/skills/vivac-migrate/SKILL.md";
+pub(super) const SKILL_LABEL: &str = ".agents/skills/vivac-migrate/SKILL.md";
 
 const LEGACY_START_COMMAND: &str = "vivac session start --hook";
 const SESSION_START_COMMAND: &str = "vivac session start --hook --context codex";
@@ -471,6 +471,34 @@ fn paths(root: &Path) -> Paths {
     }
 }
 
+/// Whether either of the two things setup writes for Codex is there as it
+/// wrote it: its block in `.codex/config.toml`, or one of its hooks in
+/// `.codex/hooks.json`. Antigravity asks before it takes the shared skills
+/// away.
+pub(super) fn installed(here: &Path) -> bool {
+    let target = paths(here);
+    let block = std::fs::read_to_string(&target.config)
+        .is_ok_and(|text| matches!(config_undo_state(&text), ConfigUndoState::Ours));
+    if block {
+        return true;
+    }
+    let Some(root) = read_json(&target.hooks).value else {
+        return false;
+    };
+    let exact =
+        |state: Result<(HookState, bool), Failure>| matches!(state, Ok((HookState::Exact, _)));
+    exact(opening_state(&root, "SessionStart"))
+        || exact(opening_state(&root, "SubagentStart"))
+        || matches!(
+            hook_state(&root, "Stop", "end", SESSION_END_COMMAND),
+            HookState::Exact
+        )
+        || matches!(
+            hook_state(&root, "UserPromptSubmit", "prompt", SESSION_PROMPT_COMMAND),
+            HookState::Exact
+        )
+}
+
 pub fn run(cwd: &Path, a: &Args) -> Result<i32, Failure> {
     if a.has("undo") {
         return undo(cwd, a);
@@ -612,7 +640,7 @@ fn plan_items(
 /// setup did not write it or it was changed since -- the same rejection
 /// `claude_code.rs` gives its own skill, naming this harness's own path
 /// (`t592` tranche 2, piece B).
-fn skill_conflict() -> String {
+pub(super) fn skill_conflict() -> String {
     format!(
         "  {SKILL_LABEL} is already there, and either setup did not write it or\n  \
          it was changed since. setup never overwrites it: move it away, then run\n  \
@@ -887,6 +915,7 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
 /// whatever an earlier setup wrote is always safe, regardless of what the
 /// tree above `here` is doing.
 fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
+    const SHARED_REASON: &str = "shared with Antigravity, which is still set up";
     let target = paths(here);
     let config_raw = std::fs::read_to_string(&target.config).ok();
     let hooks = read_json(&target.hooks);
@@ -938,7 +967,10 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
     let start_ours = matches!(start_hook_state, HookState::Exact);
     let stop_ours = matches!(stop_hook_state, HookState::Exact);
     let prompt_ours = matches!(prompt_hook_state, HookState::Exact);
-    let skill_ours = skill_raw.as_deref().is_some_and(skill_fingerprint_intact);
+    // The skills are Antigravity's too: they stay while it is set up.
+    let shared = super::antigravity::installed(here);
+    let skill_intact = skill_raw.as_deref().is_some_and(skill_fingerprint_intact);
+    let skill_ours = !shared && skill_intact;
 
     let nothing_to_undo = !config_ours
         && !start_ours
@@ -946,8 +978,8 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
         && !stop_ours
         && !prompt_ours
         && !skill_ours
-        && !agents_skill.ours()
-        && !artifacts_skill.ours();
+        && (shared || !agents_skill.ours())
+        && (shared || !artifacts_skill.ours());
     if nothing_to_undo {
         outln!("Nothing to undo: none of what setup writes is here.");
         return Ok(0);
@@ -1046,6 +1078,8 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
 
     let (skill_verb, skill_what) = if skill_ours {
         ("remove", "the skill setup wrote")
+    } else if shared && skill_intact {
+        ("keep", SHARED_REASON)
     } else if skill_raw.is_some() {
         ("keep", "changed since setup wrote it; left as it is")
     } else {
@@ -1056,8 +1090,16 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
         config_item,
         hooks_item,
         PlanItem::new(skill_verb, SKILL_LABEL, skill_what),
-        agents_skill.undo_plan(),
-        artifacts_skill.undo_plan(),
+        if shared {
+            agents_skill.shared_plan(SHARED_REASON)
+        } else {
+            agents_skill.undo_plan()
+        },
+        if shared {
+            artifacts_skill.shared_plan(SHARED_REASON)
+        } else {
+            artifacts_skill.undo_plan()
+        },
     ];
     let mut s = heading(Stream::Out, "vivac setup codex --undo", here);
     s.push_str(&render_items(Stream::Out, &items));
@@ -1147,11 +1189,15 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
         ));
     }
 
-    agents_skill.delete(&mut writes);
-    artifacts_skill.delete(&mut writes);
+    if !shared {
+        agents_skill.delete(&mut writes);
+        artifacts_skill.delete(&mut writes);
+    }
     super::commit(&writes)?;
-    agents_skill.clean_empty_directory();
-    artifacts_skill.clean_empty_directory();
+    if !shared {
+        agents_skill.clean_empty_directory();
+        artifacts_skill.clean_empty_directory();
+    }
 
     // Best-effort, and only once the commit above is known to have
     // succeeded: an empty directory left behind costs nothing to leave for

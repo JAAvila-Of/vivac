@@ -11,7 +11,8 @@ model receiving its output are different evidence.
 | Reception | Harness context evidence contains the expected instructions for this opening | The agent consulted rule bodies or followed them |
 | Consultation | Before a relevant action, the agent retrieved the applicable bodies and assessed the action against them | Correct behavior in every future session |
 
-`vivac doctor claude-code` and `vivac doctor codex` separate configuration from
+`vivac doctor claude-code`, `vivac doctor codex` and `vivac doctor antigravity`
+separate configuration from
 observed hook execution. Opening receipts are shared evidence in a lane's
 tree log: they identify neither the harness nor the machine and do not prove
 reception by a model.
@@ -318,6 +319,32 @@ controls passed their observation criteria, including exact spawn correlation,
 the four trusted definitions and unchanged pinned binaries and configuration.
 They used the synthetic provider boundary described above and did not test
 model comprehension or the broader session lifecycle matrix.
+
+## Antigravity opening
+
+The Antigravity integration runs
+`vivac session start --hook --context antigravity` on `SessionStart`. It
+prints one `injectSteps` entry whose `systemMessage` holds the complete
+opening, under the same 60,000-byte ceiling and the same rejections as Codex.
+The session is the payload's `conversationId` and its folder is the payload's
+`cwd`, because the hook process itself starts in `.agents/`. The payload's
+transcript and artifact paths are never read.
+
+`session prompt` and `session end` take the same context. The prompt hook runs
+on `PreInvocation`, before every model call, and only the call numbered `0`
+opens a turn; the rest exit before locating a tree. Whatever it injects stays
+in the conversation's history, so it prints nothing when there is nothing new.
+
+A control on the Antigravity CLI 1.5.23, in a disposable project with its own
+`VIVAC_HOME`, checked reception rather than emission: the model named the
+focused node from the opening and quoted the collision notice, which reached a
+new conversation at its opening and a resumed one on its next turn, once.
+A command the agent ran resolved to the conversation's folder through
+`ANTIGRAVITY_CONVERSATION_ID`. A separate interactive control showed that
+`SessionStart` does not run on resume and that `/compact` replaces the
+history with a model-written summary, firing no event of its own. A short
+injected line survived that summary because the model copied it; a full
+opening has no such guarantee. Subagents were not exercised.
 
 ## Experimental Claude module producer
 

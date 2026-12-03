@@ -27,19 +27,38 @@ mod tests;
 /// The folder a `session ... --hook` answers for: the one its session
 /// started in, not wherever the agent's shell is standing now (`d4146`).
 /// See [`folder`].
-pub fn hook_folder(cwd: std::path::PathBuf) -> std::path::PathBuf {
+///
+/// Antigravity runs its hooks from the `.agents` folder of the workspace, so
+/// with its context the folder is the `cwd` field of the payload, taken the
+/// way Claude Code's own project folder is, and never the hook's own.
+pub fn hook_folder(cwd: std::path::PathBuf, context: Option<&str>) -> std::path::PathBuf {
     let input: serde_json::Value =
         serde_json::from_str(hook_stdin()).unwrap_or(serde_json::Value::Null);
     let field = |key: &str| input.get(key).and_then(serde_json::Value::as_str);
-    let hook = folder::Hook {
-        event: field("hook_event_name"),
-        source: field("source"),
-        session: field("session_id"),
+    let antigravity = context == Some(opening::ANTIGRAVITY_CONTEXT);
+    let (hook, project_dir) = if antigravity {
+        (
+            folder::Hook {
+                event: field("hookEventName"),
+                source: None,
+                session: field("conversationId"),
+            },
+            field("cwd").map(std::ffi::OsString::from),
+        )
+    } else {
+        (
+            folder::Hook {
+                event: field("hook_event_name"),
+                source: field("source"),
+                session: field("session_id"),
+            },
+            std::env::var_os("CLAUDE_PROJECT_DIR"),
+        )
     };
     folder::resolve(
         cwd,
         &hook,
-        std::env::var_os("CLAUDE_PROJECT_DIR").as_deref(),
+        project_dir.as_deref(),
         crate::store::store_dir().as_deref(),
         |folder| crate::store::find_root(folder).is_ok_and(|root| root.is_some()),
     )
@@ -52,8 +71,8 @@ pub fn hook_folder(cwd: std::path::PathBuf) -> std::path::PathBuf {
 /// project, or to a folder outside every tree, is `cwd`'s own answer and
 /// never the session's. Reads only: see [`folder::kept_for_manual`].
 pub fn manual_folder(cwd: &std::path::Path) -> Option<std::path::PathBuf> {
-    let [claude, codex] = folder::harness_ids();
-    let ids = [claude.as_deref(), codex.as_deref()];
+    let [claude, codex, antigravity] = folder::harness_ids();
+    let ids = [claude.as_deref(), codex.as_deref(), antigravity.as_deref()];
     ids.iter().flatten().next()?;
     let kept = folder::kept_for_manual(crate::store::store_dir().as_deref()?, ids)?;
     if crate::anchor::same_folder(cwd, &kept) {
@@ -98,9 +117,21 @@ pub fn hook_stdin() -> &'static str {
 }
 
 impl HookInput {
-    fn read() -> HookInput {
+    /// Antigravity's payload names no source and calls the session its
+    /// conversation, which is picked by the context the hook was given and
+    /// never guessed from the shape of the payload.
+    fn read(a: &Args) -> HookInput {
         let v: serde_json::Value =
             serde_json::from_str(hook_stdin()).unwrap_or(serde_json::Value::Null);
+        if a.opt("context") == Some(opening::ANTIGRAVITY_CONTEXT) {
+            return HookInput {
+                source: "unknown".to_string(),
+                session: v
+                    .get("conversationId")
+                    .and_then(|s| s.as_str())
+                    .map(str::to_string),
+            };
+        }
         HookInput {
             // `unknown` and not an empty string, so that reading it later tells
             // "it did not say" apart from "we did not look".
@@ -199,7 +230,7 @@ pub fn start(ctx: &mut crate::ops::Ctx, a: &Args, project: &str) -> R {
     print!("{text}");
     reconciliation(&ctx.lane_dir);
     if let Some(notice) =
-        collision_notice(HookInput::read().session.as_deref(), &ctx.lane_dir, false)
+        collision_notice(HookInput::read(a).session.as_deref(), &ctx.lane_dir, false)
     {
         outln!("{notice}");
     }
@@ -208,7 +239,7 @@ pub fn start(ctx: &mut crate::ops::Ctx, a: &Args, project: &str) -> R {
     // instrument into blindness in the product, which is a far worse trade: a
     // log missing an opening shows up on reading, an agent missing its brief
     // does not show up until the thread is already lost.
-    let hook = HookInput::read();
+    let hook = HookInput::read(a);
     // The focus the brief paints is the top of the stack: it walks the
     // ancestors of `stack.last()` and keeps the last of the lineage, which is
     // that same node again.
@@ -916,7 +947,7 @@ fn state_key(root: &std::path::Path, lane: &str, session: &Option<String>) -> St
 /// direction.
 fn close_turn(located: &crate::store::Located, a: &Args) {
     let lane = hook_lane(located);
-    let session = HookInput::read().session;
+    let session = HookInput::read(a).session;
     let key = state_key(&located.root, &lane, &session);
     let path = cooldown_path(&key);
     let mut state = TurnState::read(&path);
@@ -962,9 +993,12 @@ fn prompt_text(n: i64) -> String {
 /// import and synchronization before the nudge. Custody failures are reported
 /// without failing the turn or writing a session trace for this hook.
 pub fn prompt(cwd: &std::path::Path, a: &Args) {
+    if a.opt("context") == Some(opening::ANTIGRAVITY_CONTEXT) {
+        return antigravity_prompt(cwd, a);
+    }
     if a.has("hook") {
         reconciliation(cwd);
-        if let Some(notice) = collision_notice(HookInput::read().session.as_deref(), cwd, true) {
+        if let Some(notice) = collision_notice(HookInput::read(a).session.as_deref(), cwd, true) {
             outln!("{notice}");
         }
     }
@@ -972,6 +1006,37 @@ pub fn prompt(cwd: &std::path::Path, a: &Args) {
         return;
     };
     print!("{text}");
+}
+
+/// Whether this payload is the first model call of a turn: Antigravity runs
+/// the prompt hook before every call, and only the one numbered `0` is the
+/// person's own message. Anything else, or no number at all, is not.
+pub fn antigravity_turn_opens() -> bool {
+    let input: serde_json::Value =
+        serde_json::from_str(hook_stdin()).unwrap_or(serde_json::Value::Null);
+    input
+        .get("invocationNum")
+        .and_then(serde_json::Value::as_u64)
+        == Some(0)
+}
+
+/// [`prompt`] for Antigravity: what the other harnesses print is one message
+/// injected into the conversation, and nothing at all when there is nothing
+/// to say. The caller has already left on every call that is not the first
+/// of its turn, before looking for a tree.
+fn antigravity_prompt(cwd: &std::path::Path, a: &Args) {
+    let mut text = reconciliation_text(cwd);
+    if let Some(notice) = collision_notice(HookInput::read(a).session.as_deref(), cwd, true) {
+        text.push_str(&notice);
+        text.push('\n');
+    }
+    if let Some(nudge) = prompt_text_for(cwd, a) {
+        text.push_str(&nudge);
+    }
+    let text = text.trim_end_matches('\n');
+    if !text.is_empty() {
+        outln!("{}", opening::antigravity_message(text));
+    }
 }
 
 fn reconciliation(cwd: &std::path::Path) {
@@ -1030,7 +1095,7 @@ fn prompt_text_for(cwd: &std::path::Path, a: &Args) -> Option<String> {
         _ => session_start_secs,
     };
 
-    let session = HookInput::read().session;
+    let session = HookInput::read(a).session;
     let key = state_key(&located.root, &lane, &session);
     let path = cooldown_path(&key);
     let mut state = TurnState::read(&path);

@@ -302,8 +302,118 @@ fn hooks(root: &Value, harness: &str, report: &mut Report) {
     }
 }
 
+/// Antigravity keeps its three pieces under `.agents/`: the hook group, the
+/// server and the migration skill. Whether a hook runs is not read here, and
+/// neither is whether the app or the editor asks to trust the workspace first.
+fn antigravity(here: &Path, fix: &str, report: &mut Report) {
+    if let Some(root) = read_json(
+        &here.join(".agents/hooks.json"),
+        ".agents/hooks.json",
+        fix,
+        report,
+    ) {
+        let group = root.get("vivac").filter(|group| group.is_object());
+        if group.is_none_or(|group| group.get("enabled").and_then(Value::as_bool) != Some(true)) {
+            report.add(
+                "antigravity hook group",
+                "error",
+                "the \"vivac\" group is missing or not enabled",
+                Some(fix),
+            );
+        }
+        for (event, command) in super::antigravity::EVENTS {
+            let name = format!("antigravity {event}");
+            let entries = group
+                .and_then(|group| group.get(event))
+                .and_then(Value::as_array);
+            let exact = entries.into_iter().flatten().any(|entry| {
+                entry.get("type").and_then(Value::as_str) == Some("command")
+                    && entry.get("command").and_then(Value::as_str) == Some(command)
+                    && entry.get("timeout").and_then(Value::as_u64)
+                        == Some(super::antigravity::HOOK_TIMEOUT)
+            });
+            let running_vivac = entries.into_iter().flatten().any(|entry| {
+                entry
+                    .get("command")
+                    .and_then(Value::as_str)
+                    .is_some_and(|command| {
+                        super::claude_code::is_session_command(command, "start")
+                            || super::claude_code::is_session_command(command, "prompt")
+                            || super::claude_code::is_session_command(command, "end")
+                    })
+            });
+            if exact {
+                report.add(
+                    &name,
+                    "ok",
+                    "expected command is configured; execution is checked separately",
+                    None,
+                );
+            } else if running_vivac {
+                report.add(
+                    &name,
+                    "warning",
+                    "custom command or timeout; not verified",
+                    Some(fix),
+                );
+            } else {
+                report.add(&name, "error", "expected hook is missing", Some(fix));
+            }
+        }
+    }
+    if let Some(v) = read_json(
+        &here.join(".agents/mcp_config.json"),
+        ".agents/mcp_config.json",
+        fix,
+        report,
+    ) {
+        let parsed = super::json::parse(&v.to_string()).expect("JSON value");
+        match super::claude_code::mcp_state(&parsed) {
+            super::claude_code::McpState::Ours | super::claude_code::McpState::OtherName(_) => {
+                report.add(
+                    "antigravity MCP",
+                    "ok",
+                    "vivac mcp is configured; server connectivity is not probed",
+                    None,
+                )
+            }
+            _ => report.add(
+                "antigravity MCP",
+                "error",
+                "expected vivac mcp entry is missing or conflicting",
+                Some(fix),
+            ),
+        }
+    }
+    if let Some(text) = read(
+        &here.join(super::codex::SKILL_LABEL),
+        super::codex::SKILL_LABEL,
+        fix,
+        report,
+    ) {
+        let current = matches!(
+            super::claude_code::skill_state(&text),
+            super::claude_code::SkillState::Same
+        );
+        report.add(
+            "antigravity skill",
+            if current { "ok" } else { "warning" },
+            if current {
+                "the migration skill is the one this version writes"
+            } else {
+                "the migration skill is edited or from another version; not verified"
+            },
+            if current { None } else { Some(fix) },
+        );
+    }
+}
+
 fn harness(here: &Path, name: &str, report: &mut Report) {
     let fix = format!("Run vivac setup {name} --dry-run in the lane folder; review the plan before applying setup.");
+    if name == "antigravity" {
+        antigravity(here, &fix, report);
+        return;
+    }
     let hook_file = if name == "codex" {
         ".codex/hooks.json"
     } else {
@@ -378,6 +488,7 @@ pub(crate) fn configured(here: &Path, name: &str) -> bool {
     let files: &[&str] = match name {
         "codex" => &[".codex/hooks.json", ".codex/config.toml"],
         "claude-code" => &[".claude/settings.json", ".mcp.json"],
+        "antigravity" => &[".agents/hooks.json", ".agents/mcp_config.json"],
         _ => return false,
     };
     for relative in files {
@@ -413,9 +524,11 @@ pub(crate) fn configured(here: &Path, name: &str) -> bool {
 
 pub(crate) fn run(cwd: &Path, args: &Args) -> Result<i32, Failure> {
     let chosen = args.positional(0);
-    if !args.extra(1).is_empty() || chosen.is_some_and(|h| !matches!(h, "claude-code" | "codex")) {
+    if !args.extra(1).is_empty()
+        || chosen.is_some_and(|h| !matches!(h, "claude-code" | "codex" | "antigravity"))
+    {
         return Err(Failure::usage(
-            "usage: vivac doctor [claude-code|codex] [--json]",
+            "usage: vivac doctor [claude-code|codex|antigravity] [--json]",
         ));
     }
     let mut report = Report::default();
@@ -463,9 +576,12 @@ pub(crate) fn run(cwd: &Path, args: &Args) -> Result<i32, Failure> {
     }
     let here = &located.lane_dir;
     let mut found = false;
-    for name in ["claude-code", "codex"] {
+    for name in ["claude-code", "codex", "antigravity"] {
         let present = if name == "codex" {
             here.join(".codex/hooks.json").exists() || here.join(".codex/config.toml").exists()
+        } else if name == "antigravity" {
+            here.join(".agents/hooks.json").exists()
+                || here.join(".agents/mcp_config.json").exists()
         } else {
             here.join(".claude/settings.json").exists()
                 || here.join(".claude/settings.local.json").exists()
@@ -481,7 +597,7 @@ pub(crate) fn run(cwd: &Path, args: &Args) -> Result<i32, Failure> {
             "harness",
             "error",
             "no project configuration found in the lane folder",
-            Some("Run vivac setup claude-code or vivac setup codex in the lane folder."),
+            Some("Run vivac setup claude-code, vivac setup codex or vivac setup antigravity in the lane folder."),
         );
     }
     let lane = located
@@ -516,7 +632,8 @@ pub(crate) fn run(cwd: &Path, args: &Args) -> Result<i32, Failure> {
         Some((at, detail, status)) => report.add("observed Stop", status, &format!("{at}: {detail}; shared lane evidence on this machine, harness not identified"), if status == "ok" { None } else { Some("Run vivac session end --dry-run to inspect the close hook's result.") }),
         None => report.add("observed Stop", "warning", "no readable close-hook record for this lane on this machine", Some("Let a turn finish in the harness, then run vivac doctor again; vivac session end --dry-run explains the close hook.")),
     }
-    match crate::agents::diagnosis(cwd, chosen) {
+    // Antigravity has no agents adapter, so there is nothing to narrow to.
+    match crate::agents::diagnosis(cwd, chosen.filter(|name| *name != "antigravity")) {
         Ok(agents) => {
             let count = |key: &str| agents[key].as_array().map_or(0, Vec::len);
             let errors = count("errors");

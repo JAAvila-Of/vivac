@@ -315,7 +315,8 @@ const USAGE: &str = r#"vivac - provenance of work
     vivac stats                               numbers
     vivac check [--gates]                     invariants; belongs in CI
           --gates    also every tree on this machine that nobody opens
-    vivac doctor [claude-code|codex]          project setup and observed hooks
+    vivac doctor [claude-code|codex|antigravity]
+                                              project setup and observed hooks
           --json     checks, statuses and steps to fix them
 
   Agent custody
@@ -387,6 +388,8 @@ const USAGE: &str = r#"vivac - provenance of work
       --context codex                        bounded complete JSON; requires --hook
       --context claude-module                experimental complete JSON; requires --hook
                                              module installed by setup claude-code
+      --context antigravity                  complete JSON; requires --hook; also goes
+                                             with session end and session prompt
     vivac session end   [--hook]              automatic stop at close
           --dry-run  what closing would do, and what the hook last did
     vivac session prompt [--hook]             a nudge when nothing was written
@@ -417,6 +420,9 @@ const USAGE: &str = r#"vivac - provenance of work
                                               write what Codex needs here:
                                               hooks, the MCP server, a skill.
                                               Every flag above means the same
+    vivac setup antigravity [--dry-run] [--yes] [--undo]
+                                              write what Antigravity needs here:
+                                              hooks, the MCP server, a skill
     vivac relocate <destination> [--lane-name <name>]
                                               move the tree there, run from the
                                               folder that holds it; this one
@@ -1158,17 +1164,32 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
         style::plain_only();
         session::hook_stdin();
     }
+    // Antigravity runs all three hooks with its context; the others are the
+    // opening's alone.
     if cmd == "session"
         && a.has("context")
-        && (a.positional(0) != Some("start")
-            || !a.has("hook")
-            || !a
-                .opt("context")
-                .is_some_and(session::supports_opening_context))
+        && !(a.has("hook")
+            && match a.positional(0) {
+                Some("start") => a
+                    .opt("context")
+                    .is_some_and(session::supports_opening_context),
+                Some("prompt" | "end") => a.opt("context") == Some("antigravity"),
+                _ => false,
+            })
     {
         return Err(Failure::usage(
-            "--context codex, claude-module or claude-fallback requires session start --hook.",
+            "--context codex, claude-module or claude-fallback requires session start --hook; --context antigravity also goes with session prompt --hook and session end --hook.",
         ));
+    }
+    // `session prompt` runs before every model call under Antigravity, and
+    // only the first of a turn has anything to say: the rest leave here,
+    // before any tree is looked for.
+    if cmd == "session"
+        && a.positional(0) == Some("prompt")
+        && a.opt("context") == Some("antigravity")
+        && !session::antigravity_turn_opens()
+    {
+        return Ok(0);
     }
     // `d935`: a rehearsal is a person looking at what the close hook
     // does, so it goes with `session end` alone and never with `--hook`.
@@ -1206,7 +1227,7 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
     // of the stops it writes (`d4159`).
     let real_cwd = cwd.clone();
     let cwd = if cmd == "session" && a.has("hook") {
-        session::hook_folder(cwd)
+        session::hook_folder(cwd, a.opt("context"))
     } else if cmd != "relocate" {
         session::manual_folder(&cwd).unwrap_or(cwd)
     } else {

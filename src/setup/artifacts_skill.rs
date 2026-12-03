@@ -18,6 +18,7 @@ pub(super) fn advice(harness: super::Harness) -> String {
     let name = match harness {
         super::Harness::ClaudeCode => "Claude Code",
         super::Harness::Codex => "Codex",
+        super::Harness::Antigravity => "Antigravity",
     };
     format!("\nExisting artifacts: ask {name}:\n\n  Use the vivac-artifacts skill to bring selected existing artifacts into vivac.\n")
 }
