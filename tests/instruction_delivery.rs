@@ -117,6 +117,16 @@ fn configured_opening(sandbox: &Sandbox, opening_dir: &Path, harness: &str) {
     assert_eq!(handlers[0]["command"], expected);
 }
 
+/// What the log keeps for a session identifier: the digest of
+/// `"vivac.session-log.v1:" + id`.
+fn log_digest_of(id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!(
+        "{:x}",
+        Sha256::digest(format!("vivac.session-log.v1:{id}").as_bytes())
+    )
+}
+
 fn opening_events(sandbox: &Sandbox) -> Vec<Value> {
     sandbox
         .log()
@@ -293,7 +303,7 @@ fn acceptance_matrix(harness: &str, nested: bool) {
         );
         let last = &openings.last().unwrap()["payload"];
         assert_eq!(last["source"], source);
-        assert_eq!(last["session"], session);
+        assert_eq!(last["session"], log_digest_of(&session));
         assert_eq!(
             alternate_before,
             alternate.log(),

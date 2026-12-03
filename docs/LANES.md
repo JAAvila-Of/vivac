@@ -73,7 +73,10 @@ from there: the opening after a compaction, every prompt, every stop. Each hook
 still answers for the session's own folder. vivac remembers that folder from the
 session's first hook: the project folder Claude Code names, or the folder the
 session started or resumed in. It keeps the record under its own store
-directory, in a file named by a digest of the session id. Compacting a
+directory, in a file named by a digest of the session id. The tree's log does
+not hold the id either: each opening records another digest of it, salted
+differently, so reading the log does not give the name of that file. Logs
+written before 0.22.6 still hold the id as the harness sent it. Compacting a
 conversation therefore never moves the session to another lane, nor makes a lane
 of the worktree the shell wandered into; if that worktree belongs to one of the
 lane's repositories, it is a site.
