@@ -616,9 +616,9 @@ const SESSION_PARAGRAPH: &str =
 /// A conversation picked up again has no event of its own, and neither does
 /// `/compact`, so nothing is delivered again.
 const CONTINUATION_PARAGRAPH: &str =
-    "A resumed conversation is handed nothing new: what was injected when it started stays \
-     in its history. /compact replaces that history with a summary the model writes, which \
-     may not keep the brief whole. After either, ask the agent to call vivac_brief.";
+    "A conversation resumed in a new Antigravity process, or compacted, gets the brief again \
+     on its next turn. A compaction is read from the transcript, where only the kind of each \
+     new step is looked at; neither its path nor its content is ever kept.";
 
 fn written_text() -> String {
     format!(

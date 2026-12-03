@@ -263,9 +263,22 @@ fn codex_rejection(message: &str) {
     );
 }
 
+/// What Antigravity is told when its opening does not fit, or cannot be built.
+pub(super) const ANTIGRAVITY_TOO_LARGE: &str = "vivac could not deliver the complete opening context within its 60000-byte transport limit. No partial context was delivered. Native work can continue; review vivac rules and vivac brief before relying on project context.";
+pub(super) const ANTIGRAVITY_PREPARATION_FAILED: &str = "vivac could not prepare the complete opening context. No partial context was delivered. Native work can continue; review the diagnostic and restore readable project context before relying on it.";
+
 /// What Antigravity's hooks take to put one message in the conversation.
 pub(super) fn antigravity_message(text: &str) -> serde_json::Value {
-    serde_json::json!({"injectSteps": [{"systemMessage": {"systemMessage": text}}]})
+    antigravity_messages(&[text])
+}
+
+/// The same, one message after another in a single answer.
+pub(super) fn antigravity_messages<T: AsRef<str>>(texts: &[T]) -> serde_json::Value {
+    let steps: Vec<serde_json::Value> = texts
+        .iter()
+        .map(|text| serde_json::json!({"systemMessage": {"systemMessage": text.as_ref()}}))
+        .collect();
+    serde_json::json!({"injectSteps": steps})
 }
 
 fn antigravity_rejection(message: &str) {
@@ -306,7 +319,7 @@ impl Profile {
             Self::FallbackSession | Self::FallbackSubagent => self.fallback_notice(),
             Self::ClaudeSession | Self::ClaudeSubagent => outln!("{}", serde_json::json!({"protocol": CLAUDE_PROTOCOL, "status": "rejected", "reason": "too-large"})),
             Self::CodexSession => codex_rejection("vivac could not deliver the complete opening context within its 60000-byte transport limit. No partial context was delivered. Native work can continue; review vivac rules and vivac brief before relying on project context."),
-            Self::AntigravitySession => antigravity_rejection("vivac could not deliver the complete opening context within its 60000-byte transport limit. No partial context was delivered. Native work can continue; review vivac rules and vivac brief before relying on project context."),
+            Self::AntigravitySession => antigravity_rejection(ANTIGRAVITY_TOO_LARGE),
             Self::OpencodeSession => opencode_rejection("vivac could not deliver the complete opening context within its 60000-byte transport limit. No partial context was delivered. Native work can continue; review vivac rules and vivac brief before relying on project context."),
             Self::CodexSubagent => codex_rejection("vivac rejected this Codex subagent opening because its complete context exceeds the 60000-byte transport limit. No partial context was delivered. Native work can continue; restore complete project context before relying on it."),
         }
@@ -317,7 +330,7 @@ impl Profile {
             Self::FallbackSession | Self::FallbackSubagent => self.fallback_notice(),
             Self::ClaudeSession | Self::ClaudeSubagent => outln!("{}", serde_json::json!({"protocol": CLAUDE_PROTOCOL, "status": "rejected", "reason": "preparation-failed"})),
             Self::CodexSession => codex_rejection("vivac could not prepare the complete opening context. No partial context was delivered. Native work can continue; review the diagnostic and restore readable project context before relying on it."),
-            Self::AntigravitySession => antigravity_rejection("vivac could not prepare the complete opening context. No partial context was delivered. Native work can continue; review the diagnostic and restore readable project context before relying on it."),
+            Self::AntigravitySession => antigravity_rejection(ANTIGRAVITY_PREPARATION_FAILED),
             Self::OpencodeSession => opencode_rejection("vivac could not prepare the complete opening context. No partial context was delivered. Native work can continue; review the diagnostic and restore readable project context before relying on it."),
             Self::CodexSubagent => codex_rejection("vivac rejected this Codex subagent opening because complete project context could not be prepared. No partial context was delivered. Native work can continue; restore readable project context before relying on it."),
         }
@@ -349,5 +362,19 @@ mod tests {
     #[test]
     fn unknown_profile_has_no_codex_fallback() {
         assert!(Request::read("future-harness").is_err());
+    }
+
+    #[test]
+    fn antigravity_messages_go_one_after_another_in_one_answer() {
+        let one = super::antigravity_messages(&["first", "second"]);
+        let steps = one["injectSteps"].as_array().unwrap();
+        assert_eq!(steps.len(), 2);
+        assert_eq!(steps[0]["systemMessage"]["systemMessage"], "first");
+        assert_eq!(steps[1]["systemMessage"]["systemMessage"], "second");
+        assert_eq!(one.as_object().unwrap().len(), 1);
+        assert_eq!(
+            super::antigravity_message("only"),
+            super::antigravity_messages(&["only"])
+        );
     }
 }

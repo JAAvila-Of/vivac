@@ -306,11 +306,26 @@ for it: a subagent neither opens a vivac session nor gets anything from one.
 Otherwise every subagent would show up as a second session working in the
 lane.
 
-**What it does not cover.** Antigravity has no event for a resumed
-conversation or for a compaction. A resumed conversation keeps the brief it was
-opened with, which may be out of date. `/compact` replaces the history with a
-summary the model writes, which may not keep the brief whole. After either,
-ask the agent to call `vivac_brief`.
+Antigravity has no event for a resumed conversation or for a compaction, so
+the first call of each turn looks for both:
+
+- **Resumed.** The turn runs under a different Antigravity process from the
+  one that was handed the brief, which is what resuming with `-r` is. The
+  process is the nearest one above the hook that is not a shell, told apart by
+  its id and the time it started.
+- **Compacted.** The conversation's transcript gained a checkpoint step, which
+  is what `/compact` writes. Only the kind of each step added since the last
+  turn is read. The transcript's path and content are never kept, printed or
+  written to the log.
+
+Either way, the turn gets the whole opening again, and the log records a
+session opening with `resume` or `compact` as its source. If the process or
+the transcript cannot be read, nothing is delivered again, and the
+conversation keeps the brief it has.
+
+The app and the IDE keep one long-lived process, so opening an old
+conversation there again is not a resume. Claude Code does not hand a session
+that is still open a new brief either.
 
 Measured with the Antigravity CLI 1.5.23, in print mode and interactively.
 The app and the IDE read the same files, but were not part of that check.

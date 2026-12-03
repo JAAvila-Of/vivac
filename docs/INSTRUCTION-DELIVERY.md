@@ -327,13 +327,33 @@ The Antigravity integration runs
 prints one `injectSteps` entry whose `systemMessage` holds the complete
 opening, under the same 60,000-byte ceiling and the same rejections as Codex.
 The session is the payload's `conversationId` and its folder is the payload's
-`cwd`, because the hook process itself starts in `.agents/`. The payload's
-transcript and artifact paths are never read.
+`cwd`, because the hook process itself starts in `.agents/`. The artifact
+path is never read, and the transcript path only as described below.
 
 `session prompt` and `session end` take the same context. The prompt hook runs
 on `PreInvocation`, before every model call, and only the call numbered `0`
 opens a turn; the rest exit before locating a tree. Whatever it injects stays
 in the conversation's history, so it prints nothing when there is nothing new.
+
+Antigravity has no event for a resume or a compaction, and nothing in the
+payload marks either. The call that opens a turn therefore keeps a small state
+per conversation outside the tree: a digest-named file holding the identity of
+the Antigravity process that was handed the opening, and how far into the
+transcript it has read.
+
+- **Resume.** The identity is the nearest ancestor of the hook that is not a
+  shell, as its process id and start time. When the turn runs under another
+  one, the conversation was resumed in a new process.
+- **Compaction.** It reads the transcript lines added since the last turn and
+  looks only at each one's `type`. A `CHECKPOINT` step means a compaction. The
+  path and the content stay in memory for that read and are never written,
+  printed or logged; the state keeps only the byte offset.
+
+Either way, that same call puts the complete opening first, under the same
+ceiling and rejections, and records `session.started` with `resume` or
+`compact`. Whatever the turn has to say follows it as a second
+`systemMessage`. When the process or the transcript cannot be read, nothing is
+delivered again.
 
 A control on the Antigravity CLI 1.5.23, in a disposable project with its own
 `VIVAC_HOME`, checked reception rather than emission: the model named the
@@ -344,15 +364,20 @@ A command the agent ran resolved to the conversation's folder through
 `SessionStart` does not run on resume and that `/compact` replaces the
 history with a model-written summary, firing no event of its own. A short
 injected line survived that summary because the model copied it; a full
-opening has no such guarantee.
+opening has no such guarantee, which is why a compaction now brings it back.
+The summary showed up in the transcript as a `CHECKPOINT` step, while the
+step count in the payload kept growing. A later control resumed a conversation
+with `-r` after the focus had changed: the model quoted the new focus, and the
+log recorded the reopening as `resume`. An interactive `/compact` with this
+change recorded the next turn's reopening as `compact`.
 
 A subagent's hooks carry its own `conversationId` and the starting
 conversation's as `rootConversationId`, and a subagent runs `SessionStart` too.
 When the two differ, `session start`, `session prompt` and `session end` exit
-before locating a tree and print nothing. A control on the same CLI had the
-agent start a subagent: it fired its own `SessionStart` and a first
-`PreInvocation` under the parent's root, which is the case those commands now
-leave alone.
+before locating a tree and print nothing, so a subagent is never handed the
+opening again either. A control on the same CLI had the agent start a
+subagent: it fired its own `SessionStart` and a first `PreInvocation` under the
+parent's root, which is the case those commands now leave alone.
 
 ## OpenCode opening
 
