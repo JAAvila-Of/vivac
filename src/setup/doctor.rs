@@ -408,8 +408,89 @@ fn antigravity(here: &Path, fix: &str, report: &mut Report) {
     }
 }
 
+/// OpenCode keeps its pieces in a plugin, `opencode.json` and the skills
+/// under `.agents/`. Whether the plugin loads, and whether OpenCode asks to
+/// trust the project first, is not read here.
+fn opencode(here: &Path, fix: &str, report: &mut Report) {
+    if let Some(text) = read(
+        &here.join(super::opencode::PLUGIN_LABEL),
+        super::opencode::PLUGIN_LABEL,
+        fix,
+        report,
+    ) {
+        match super::opencode::plugin_state(&text) {
+            super::opencode::PluginState::Current => report.add(
+                "opencode plugin",
+                "ok",
+                "the plugin is the one this version writes; loading is checked separately",
+                None,
+            ),
+            super::opencode::PluginState::Previous => report.add(
+                "opencode plugin",
+                "warning",
+                "the plugin is the one an earlier version wrote; setup replaces it",
+                Some(fix),
+            ),
+            super::opencode::PluginState::Foreign => report.add(
+                "opencode plugin",
+                "warning",
+                "the plugin is edited or not written by setup; not verified",
+                Some(fix),
+            ),
+        }
+    }
+    if let Some(v) = read_json(
+        &here.join(super::opencode::CONFIG_LABEL),
+        super::opencode::CONFIG_LABEL,
+        fix,
+        report,
+    ) {
+        let parsed = super::json::parse(&v.to_string()).expect("JSON value");
+        if super::opencode::server_is_current(&parsed) {
+            report.add(
+                "opencode MCP",
+                "ok",
+                "vivac mcp is configured; server connectivity is not probed",
+                None,
+            );
+        } else {
+            report.add(
+                "opencode MCP",
+                "error",
+                "expected vivac mcp entry is missing or conflicting",
+                Some(fix),
+            );
+        }
+    }
+    if let Some(text) = read(
+        &here.join(super::codex::SKILL_LABEL),
+        super::codex::SKILL_LABEL,
+        fix,
+        report,
+    ) {
+        let current = matches!(
+            super::claude_code::skill_state(&text),
+            super::claude_code::SkillState::Same
+        );
+        report.add(
+            "opencode skill",
+            if current { "ok" } else { "warning" },
+            if current {
+                "the migration skill is the one this version writes"
+            } else {
+                "the migration skill is edited or from another version; not verified"
+            },
+            if current { None } else { Some(fix) },
+        );
+    }
+}
+
 fn harness(here: &Path, name: &str, report: &mut Report) {
     let fix = format!("Run vivac setup {name} --dry-run in the lane folder; review the plan before applying setup.");
+    if name == "opencode" {
+        opencode(here, &fix, report);
+        return;
+    }
     if name == "antigravity" {
         antigravity(here, &fix, report);
         return;
@@ -525,10 +606,11 @@ pub(crate) fn configured(here: &Path, name: &str) -> bool {
 pub(crate) fn run(cwd: &Path, args: &Args) -> Result<i32, Failure> {
     let chosen = args.positional(0);
     if !args.extra(1).is_empty()
-        || chosen.is_some_and(|h| !matches!(h, "claude-code" | "codex" | "antigravity"))
+        || chosen
+            .is_some_and(|h| !matches!(h, "claude-code" | "codex" | "antigravity" | "opencode"))
     {
         return Err(Failure::usage(
-            "usage: vivac doctor [claude-code|codex|antigravity] [--json]",
+            "usage: vivac doctor [claude-code|codex|antigravity|opencode] [--json]",
         ));
     }
     let mut report = Report::default();
@@ -576,12 +658,15 @@ pub(crate) fn run(cwd: &Path, args: &Args) -> Result<i32, Failure> {
     }
     let here = &located.lane_dir;
     let mut found = false;
-    for name in ["claude-code", "codex", "antigravity"] {
+    for name in ["claude-code", "codex", "antigravity", "opencode"] {
         let present = if name == "codex" {
             here.join(".codex/hooks.json").exists() || here.join(".codex/config.toml").exists()
         } else if name == "antigravity" {
             here.join(".agents/hooks.json").exists()
                 || here.join(".agents/mcp_config.json").exists()
+        } else if name == "opencode" {
+            // Only the plugin: plenty of projects keep an opencode.json without vivac.
+            here.join(super::opencode::PLUGIN_LABEL).exists()
         } else {
             here.join(".claude/settings.json").exists()
                 || here.join(".claude/settings.local.json").exists()
@@ -597,7 +682,7 @@ pub(crate) fn run(cwd: &Path, args: &Args) -> Result<i32, Failure> {
             "harness",
             "error",
             "no project configuration found in the lane folder",
-            Some("Run vivac setup claude-code, vivac setup codex or vivac setup antigravity in the lane folder."),
+            Some("Run vivac setup claude-code, vivac setup codex, vivac setup antigravity or vivac setup opencode in the lane folder."),
         );
     }
     let lane = located
@@ -632,8 +717,12 @@ pub(crate) fn run(cwd: &Path, args: &Args) -> Result<i32, Failure> {
         Some((at, detail, status)) => report.add("observed Stop", status, &format!("{at}: {detail}; shared lane evidence on this machine, harness not identified"), if status == "ok" { None } else { Some("Run vivac session end --dry-run to inspect the close hook's result.") }),
         None => report.add("observed Stop", "warning", "no readable close-hook record for this lane on this machine", Some("Let a turn finish in the harness, then run vivac doctor again; vivac session end --dry-run explains the close hook.")),
     }
-    // Antigravity has no agents adapter, so there is nothing to narrow to.
-    match crate::agents::diagnosis(cwd, chosen.filter(|name| *name != "antigravity")) {
+    // Antigravity and OpenCode have no agents adapter, so there is nothing to
+    // narrow to.
+    match crate::agents::diagnosis(
+        cwd,
+        chosen.filter(|name| !matches!(*name, "antigravity" | "opencode")),
+    ) {
         Ok(agents) => {
             let count = |key: &str| agents[key].as_array().map_or(0, Vec::len);
             let errors = count("errors");

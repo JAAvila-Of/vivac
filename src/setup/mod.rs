@@ -22,6 +22,7 @@ pub(crate) mod doctor;
 mod init;
 pub mod json;
 mod local_sources;
+mod opencode;
 // Setup activation is withheld until native opening safety is verified.
 #[allow(dead_code)]
 mod opening_bundle;
@@ -32,7 +33,7 @@ use crate::failure::Failure;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-const HARNESSES: &[&str] = &["claude-code", "codex", "antigravity"];
+const HARNESSES: &[&str] = &["claude-code", "codex", "antigravity", "opencode"];
 
 /// Which harness this run was invoked as, so a command this run proposes
 /// is one the person can actually run from where they are (`f714`): the
@@ -44,6 +45,7 @@ pub(super) enum Harness {
     ClaudeCode,
     Codex,
     Antigravity,
+    Opencode,
 }
 
 impl Harness {
@@ -53,7 +55,37 @@ impl Harness {
             Self::ClaudeCode => "claude-code",
             Self::Codex => "codex",
             Self::Antigravity => "antigravity",
+            Self::Opencode => "opencode",
         }
+    }
+}
+
+/// Why the skills in `.agents/skills` stay when `except` is taken off: the
+/// other harnesses that read them and are still set up, named. `None` when
+/// none is, and the skills go with this one.
+pub(super) fn skills_shared_with(here: &Path, except: Harness) -> Option<String> {
+    let installed = |harness: Harness| match harness {
+        Harness::ClaudeCode => false,
+        Harness::Codex => codex::installed(here),
+        Harness::Antigravity => antigravity::installed(here),
+        Harness::Opencode => opencode::installed(here),
+    };
+    let still: Vec<&str> = [
+        (Harness::Codex, "Codex"),
+        (Harness::Antigravity, "Antigravity"),
+        (Harness::Opencode, "OpenCode"),
+    ]
+    .into_iter()
+    .filter(|(harness, _)| *harness != except && installed(*harness))
+    .map(|(_, name)| name)
+    .collect();
+    match still.len() {
+        0 => None,
+        1 => Some(format!("shared with {}, which is still set up", still[0])),
+        _ => Some(format!(
+            "shared with {}, which are still set up",
+            still.join(" and ")
+        )),
     }
 }
 
@@ -100,13 +132,14 @@ pub fn dispatch(cwd: &Path, a: &Args) -> Result<i32, Failure> {
     let Some(harness) = a.positional(0) else {
         return Err(Failure::usage(
             "vivac setup needs the harness to set up:  vivac setup claude-code\n  \
-             It knows claude-code, codex and antigravity today.",
+             It knows claude-code, codex, antigravity and opencode today.",
         ));
     };
     let h = match harness {
         "claude-code" => Harness::ClaudeCode,
         "codex" => Harness::Codex,
         "antigravity" => Harness::Antigravity,
+        "opencode" => Harness::Opencode,
         other => {
             return Err(Failure::usage(format!(
                 "vivac setup does not know \"{other}\" yet. It knows: {}",
@@ -121,11 +154,12 @@ pub fn dispatch(cwd: &Path, a: &Args) -> Result<i32, Failure> {
         Harness::ClaudeCode => claude_code::run(cwd, a),
         Harness::Codex => codex::run(cwd, a),
         Harness::Antigravity => antigravity::run(cwd, a),
+        Harness::Opencode => opencode::run(cwd, a),
     }?;
     // Custom agents are the ones a harness with an agents adapter keeps in
-    // its own files; Antigravity has none yet.
+    // its own files; Antigravity and OpenCode have none yet.
     if code == 0
-        && h != Harness::Antigravity
+        && !matches!(h, Harness::Antigravity | Harness::Opencode)
         && !a.has("undo")
         && !a.has("dry-run")
         && doctor::configured(cwd, h.word())
@@ -133,7 +167,9 @@ pub fn dispatch(cwd: &Path, a: &Args) -> Result<i32, Failure> {
             cwd,
             match h {
                 Harness::ClaudeCode => agents_skill::CLAUDE_LABEL,
-                Harness::Codex | Harness::Antigravity => agents_skill::CODEX_LABEL,
+                Harness::Codex | Harness::Antigravity | Harness::Opencode => {
+                    agents_skill::CODEX_LABEL
+                }
             },
         )
     {

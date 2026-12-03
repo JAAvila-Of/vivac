@@ -346,6 +346,44 @@ history with a model-written summary, firing no event of its own. A short
 injected line survived that summary because the model copied it; a full
 opening has no such guarantee. Subagents were not exercised.
 
+## OpenCode opening
+
+OpenCode has no command hooks, so the integration is a plugin that
+`vivac setup opencode` writes to `.opencode/plugins/vivac.ts`. The plugin
+builds the payload itself: `sessionID`, the session's `directory`, and a
+`source` that is `unknown` the first time a process sees a session and
+`compact` after a compaction. It runs
+`vivac session start --hook --context opencode` the first time it sees a
+session, which prints the complete opening in plain text, under the same
+60,000-byte ceiling and the same rejections as Codex, also in plain text. The
+plugin keeps that text in memory and adds it to the system part of every model
+call through OpenCode's `context` hook. Nothing it adds enters the history, so
+resuming and compacting need no redelivery: the next call carries the same
+opening. A compaction still runs `start` again with `compact`, so the opening is
+rebuilt from the tree as it stands then.
+
+`session prompt` runs once per turn, from the `prompt` hook, and its text goes
+only to the calls of that turn. `session end` runs on the event that ends the
+turn: succeeded, failed or interrupted. When the binary cannot be started or
+takes more than 30 seconds, the opening is a fixed line saying that vivac could
+not run, so the agent knows it has no project context. Child sessions, which
+is how OpenCode runs subagents, are skipped: no command runs for them and
+nothing is added to their calls.
+
+A control on OpenCode 2.4.4, through `opencode run` in a disposable project with
+its own `VIVAC_HOME`, its own data folders and a minimal environment, checked
+reception rather than emission:
+
+- the model quoted the focused node from the opening;
+- after the session was resumed in a new process, it quoted it again;
+- after a compaction, when only the summary and two messages were left, it
+  quoted it again;
+- a second session in the same folder was told about the first at its opening,
+  and the first was told on its next turn;
+- a command the agent ran answered for the session's folder through
+  `OPENCODE_SESSION_ID`;
+- a subagent ran without opening a session of its own.
+
 ## Experimental Claude module producer
 
 Claude Code setup installs an experimental opening module and an independent
