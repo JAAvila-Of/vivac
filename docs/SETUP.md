@@ -300,12 +300,17 @@ nothing to say, because whatever a hook injects stays in the conversation.
 `ANTIGRAVITY_CONVERSATION_ID`, so they answer for the folder the conversation
 started in, as described in [Lanes](LANES.md).
 
+A subagent runs in a conversation of its own, and its hooks name the
+conversation that started it as their root. None of the three does anything
+for it: a subagent neither opens a vivac session nor gets anything from one.
+Otherwise every subagent would show up as a second session working in the
+lane.
+
 **What it does not cover.** Antigravity has no event for a resumed
 conversation or for a compaction. A resumed conversation keeps the brief it was
 opened with, which may be out of date. `/compact` replaces the history with a
 summary the model writes, which may not keep the brief whole. After either,
-ask the agent to call `vivac_brief`. Subagents are not told apart from
-sessions yet.
+ask the agent to call `vivac_brief`.
 
 Measured with the Antigravity CLI 1.5.23, in print mode and interactively.
 The app and the IDE read the same files, but were not part of that check.

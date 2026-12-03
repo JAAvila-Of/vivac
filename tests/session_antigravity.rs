@@ -109,6 +109,15 @@ impl Workspace {
         )
     }
 
+    /// The payload a subagent's hook gets: its own conversation, and the
+    /// conversation that started it as the root.
+    fn child_payload(&self, event: &str, child: &str, root: &str, extra: &str) -> String {
+        self.payload(event, child, extra).replace(
+            &format!(r#""rootConversationId":"{child}""#),
+            &format!(r#""rootConversationId":"{root}""#),
+        )
+    }
+
     fn start(&self, session: &str) -> (String, String, i32) {
         self.hook(
             &["session", "start", "--hook", "--context", "antigravity"],
@@ -393,4 +402,69 @@ fn the_help_names_the_antigravity_context() {
     let w = Workspace::new("help");
     let out = w.ok(&["help"]);
     assert!(out.contains("--context antigravity"), "{out}");
+}
+
+const CHILD: &str = "5c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5";
+const FIRST_CALL: &str = r#","initialNumSteps":0,"invocationNum":0"#;
+
+#[test]
+fn a_subagent_opens_no_session_and_is_handed_nothing() {
+    let w = Workspace::new("subagent-silent");
+    let before = w.log();
+    for (args, event, extra) in [
+        (
+            ["session", "start", "--hook", "--context", "antigravity"],
+            "SessionStart",
+            "",
+        ),
+        (
+            ["session", "prompt", "--hook", "--context", "antigravity"],
+            "PreInvocation",
+            FIRST_CALL,
+        ),
+        (
+            ["session", "end", "--hook", "--context", "antigravity"],
+            "Stop",
+            r#","executionNum":0,"fullyIdle":true,"terminationReason":"NO_TOOL_CALL""#,
+        ),
+    ] {
+        let (stdout, stderr, code) = w.hook(&args, &w.child_payload(event, CHILD, SESSION, extra));
+        assert_eq!(code, 0, "{event}: {stdout}{stderr}");
+        assert_eq!(stdout, "", "{event}");
+        assert_eq!(stderr, "", "{event}");
+    }
+    assert_eq!(w.log(), before, "a subagent writes nothing to the log");
+    assert!(w.kept_folders().is_empty(), "{:?}", w.kept_folders());
+}
+
+#[test]
+fn a_subagent_never_makes_a_collision_with_its_root() {
+    let w = Workspace::new("subagent-collision");
+    let (stdout, stderr, code) = w.start(SESSION);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let (stdout, stderr, code) = w.hook(
+        &["session", "start", "--hook", "--context", "antigravity"],
+        &w.child_payload("SessionStart", CHILD, SESSION, ""),
+    );
+    assert_eq!((stdout.as_str(), code), ("", 0), "{stderr}");
+    let (stdout, stderr, code) = w.prompt(SESSION, FIRST_CALL);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(!stdout.contains("Another session"), "{stdout}");
+    let started = w.log().matches("session.started").count();
+    assert_eq!(started, 1, "{}", w.log());
+}
+
+#[test]
+fn a_payload_that_names_no_root_still_opens() {
+    let w = Workspace::new("subagent-no-root");
+    let payload = w
+        .payload("SessionStart", SESSION, "")
+        .replace(&format!(r#""rootConversationId":"{SESSION}","#), "");
+    assert!(!payload.contains("rootConversationId"), "{payload}");
+    let (stdout, stderr, code) = w.hook(
+        &["session", "start", "--hook", "--context", "antigravity"],
+        &payload,
+    );
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(!injected(&stdout).is_empty(), "{stdout}");
 }
