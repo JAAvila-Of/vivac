@@ -473,8 +473,8 @@ fn paths(root: &Path) -> Paths {
 
 /// Whether either of the two things setup writes for Codex is there as it
 /// wrote it: its block in `.codex/config.toml`, or one of its hooks in
-/// `.codex/hooks.json`. Antigravity asks before it takes the shared skills
-/// away.
+/// `.codex/hooks.json`. The other harnesses ask before they take the shared
+/// skills away.
 pub(super) fn installed(here: &Path) -> bool {
     let target = paths(here);
     let block = std::fs::read_to_string(&target.config)
@@ -915,7 +915,6 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
 /// whatever an earlier setup wrote is always safe, regardless of what the
 /// tree above `here` is doing.
 fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
-    const SHARED_REASON: &str = "shared with Antigravity, which is still set up";
     let target = paths(here);
     let config_raw = std::fs::read_to_string(&target.config).ok();
     let hooks = read_json(&target.hooks);
@@ -967,8 +966,9 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
     let start_ours = matches!(start_hook_state, HookState::Exact);
     let stop_ours = matches!(stop_hook_state, HookState::Exact);
     let prompt_ours = matches!(prompt_hook_state, HookState::Exact);
-    // The skills are Antigravity's too: they stay while it is set up.
-    let shared = super::antigravity::installed(here);
+    // The skills are the other harnesses' too: they stay while one is set up.
+    let shared_reason = super::skills_shared_with(here, super::Harness::Codex);
+    let shared = shared_reason.is_some();
     let skill_intact = skill_raw.as_deref().is_some_and(skill_fingerprint_intact);
     let skill_ours = !shared && skill_intact;
 
@@ -1079,7 +1079,7 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
     let (skill_verb, skill_what) = if skill_ours {
         ("remove", "the skill setup wrote")
     } else if shared && skill_intact {
-        ("keep", SHARED_REASON)
+        ("keep", shared_reason.as_deref().unwrap_or_default())
     } else if skill_raw.is_some() {
         ("keep", "changed since setup wrote it; left as it is")
     } else {
@@ -1091,12 +1091,12 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
         hooks_item,
         PlanItem::new(skill_verb, SKILL_LABEL, skill_what),
         if shared {
-            agents_skill.shared_plan(SHARED_REASON)
+            agents_skill.shared_plan(shared_reason.as_deref().unwrap_or_default())
         } else {
             agents_skill.undo_plan()
         },
         if shared {
-            artifacts_skill.shared_plan(SHARED_REASON)
+            artifacts_skill.shared_plan(shared_reason.as_deref().unwrap_or_default())
         } else {
             artifacts_skill.undo_plan()
         },

@@ -2873,6 +2873,7 @@ op
 opaque
 open
 openat
+opencode
 opened
 opening
 openings
@@ -3126,6 +3127,7 @@ platforms
 play
 plays
 plenty
+plugin
 plural
 plus
 plz

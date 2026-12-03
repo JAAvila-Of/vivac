@@ -310,6 +310,58 @@ sessions yet.
 Measured with the Antigravity CLI 1.5.23, in print mode and interactively.
 The app and the IDE read the same files, but were not part of that check.
 
+## OpenCode
+
+```sh
+vivac setup opencode
+```
+
+OpenCode runs no command of its own when a session opens or a turn ends. What
+it offers instead is a plugin, so `.opencode/plugins/vivac.ts` is one. The
+plugin holds none of vivac's rules: it runs the session commands with
+`--context opencode`, hands them the session's id and folder, and passes on
+what they print. `opencode.json` gets the server, and `.agents/skills/` gets
+the three workflows Codex and Antigravity read from there, which OpenCode
+reads too. It refuses where there is no tree, merges and takes itself back by
+the same rules as the others, and the skills stay while any harness that
+shares them is still set up. An `opencode.json` that is not plain JSON,
+comments included, or one with an `opencode.jsonc` beside it, is left alone,
+and setup prints the entry to add by hand.
+
+The plugin answers two OpenCode hooks:
+
+- **The prompt hook** runs once for each message you send. The first time the
+  plugin sees a session it runs `vivac session start`, and then `vivac session
+  prompt` on every message.
+- **The context hook** runs before every call to the model and runs nothing
+  itself. It adds the brief, and whatever the prompt command said for this
+  turn, to what the model is sent.
+
+What the context hook adds never enters the conversation's history:
+
+- the brief reaches every call, also after the session is resumed in another
+  process or compacted;
+- a notice meant for one turn is gone by the next;
+- a compaction runs `vivac session start` again, so the brief comes back fresh,
+  as it does in Claude Code.
+
+The end of each turn runs `vivac session end`. Only the session's id and folder
+reach the binary, never what you typed.
+
+A subagent runs in a child session of its own. The plugin asks OpenCode whether
+a session has a parent, and a child neither opens a vivac session nor gets
+anything from one. Otherwise every subagent would show up as a second session
+working in the lane.
+
+Commands the agent runs carry `OPENCODE_SESSION_ID`, so they answer for the
+folder the session started in, as described in [Lanes](LANES.md). A subagent's
+commands carry its own id, which vivac never saw, so they answer for the folder
+they run in.
+
+Measured with OpenCode 2.4.4 through `opencode run`. The TUI and the background
+service load the same plugins, but were not part of that check. OpenCode 1.x
+loads plugins through a different interface and is not supported.
+
 setup takes three flags, and they read the same on every side: `--dry-run`,
 `--yes` and `--undo`. The four that decide where the tree lives — `--join`,
 `--new-tree`, `--name` and `--lane-name` — are `vivac init`'s, because

@@ -30,30 +30,38 @@ mod tests;
 ///
 /// Antigravity runs its hooks from the `.agents` folder of the workspace, so
 /// with its context the folder is the `cwd` field of the payload, taken the
-/// way Claude Code's own project folder is, and never the hook's own.
+/// way Claude Code's own project folder is, and never the hook's own. The
+/// OpenCode plugin names the folder in the `directory` field of its payload,
+/// and that one is taken the same way.
 pub fn hook_folder(cwd: std::path::PathBuf, context: Option<&str>) -> std::path::PathBuf {
     let input: serde_json::Value =
         serde_json::from_str(hook_stdin()).unwrap_or(serde_json::Value::Null);
     let field = |key: &str| input.get(key).and_then(serde_json::Value::as_str);
-    let antigravity = context == Some(opening::ANTIGRAVITY_CONTEXT);
-    let (hook, project_dir) = if antigravity {
-        (
+    let (hook, project_dir) = match context {
+        Some(opening::ANTIGRAVITY_CONTEXT) => (
             folder::Hook {
                 event: field("hookEventName"),
                 source: None,
                 session: field("conversationId"),
             },
             field("cwd").map(std::ffi::OsString::from),
-        )
-    } else {
-        (
+        ),
+        Some(opening::OPENCODE_CONTEXT) => (
+            folder::Hook {
+                event: None,
+                source: None,
+                session: field("sessionID"),
+            },
+            field("directory").map(std::ffi::OsString::from),
+        ),
+        _ => (
             folder::Hook {
                 event: field("hook_event_name"),
                 source: field("source"),
                 session: field("session_id"),
             },
             std::env::var_os("CLAUDE_PROJECT_DIR"),
-        )
+        ),
     };
     folder::resolve(
         cwd,
@@ -71,10 +79,12 @@ pub fn hook_folder(cwd: std::path::PathBuf, context: Option<&str>) -> std::path:
 /// project, or to a folder outside every tree, is `cwd`'s own answer and
 /// never the session's. Reads only: see [`folder::kept_for_manual`].
 pub fn manual_folder(cwd: &std::path::Path) -> Option<std::path::PathBuf> {
-    let [claude, codex, antigravity] = folder::harness_ids();
-    let ids = [claude.as_deref(), codex.as_deref(), antigravity.as_deref()];
-    ids.iter().flatten().next()?;
-    let kept = folder::kept_for_manual(crate::store::store_dir().as_deref()?, ids)?;
+    let ids = folder::harness_ids();
+    if ids.is_empty() {
+        return None;
+    }
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let kept = folder::kept_for_manual(crate::store::store_dir().as_deref()?, &ids)?;
     if crate::anchor::same_folder(cwd, &kept) {
         return None;
     }
@@ -118,11 +128,25 @@ pub fn hook_stdin() -> &'static str {
 
 impl HookInput {
     /// Antigravity's payload names no source and calls the session its
-    /// conversation, which is picked by the context the hook was given and
-    /// never guessed from the shape of the payload.
+    /// conversation, and OpenCode's calls it `sessionID`. Which one it is
+    /// comes from the context the hook was given and is never guessed from
+    /// the shape of the payload.
     fn read(a: &Args) -> HookInput {
         let v: serde_json::Value =
             serde_json::from_str(hook_stdin()).unwrap_or(serde_json::Value::Null);
+        if a.opt("context") == Some(opening::OPENCODE_CONTEXT) {
+            return HookInput {
+                source: v
+                    .get("source")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("unknown")
+                    .to_string(),
+                session: v
+                    .get("sessionID")
+                    .and_then(|s| s.as_str())
+                    .map(str::to_string),
+            };
+        }
         if a.opt("context") == Some(opening::ANTIGRAVITY_CONTEXT) {
             return HookInput {
                 source: "unknown".to_string(),
@@ -996,6 +1020,9 @@ pub fn prompt(cwd: &std::path::Path, a: &Args) {
     if a.opt("context") == Some(opening::ANTIGRAVITY_CONTEXT) {
         return antigravity_prompt(cwd, a);
     }
+    if a.opt("context") == Some(opening::OPENCODE_CONTEXT) {
+        return opencode_prompt(cwd, a);
+    }
     if a.has("hook") {
         reconciliation(cwd);
         if let Some(notice) = collision_notice(HookInput::read(a).session.as_deref(), cwd, true) {
@@ -1025,6 +1052,27 @@ pub fn antigravity_turn_opens() -> bool {
 /// to say. The caller has already left on every call that is not the first
 /// of its turn, before looking for a tree.
 fn antigravity_prompt(cwd: &std::path::Path, a: &Args) {
+    let text = turn_text(cwd, a);
+    if !text.is_empty() {
+        outln!("{}", opening::antigravity_message(&text));
+    }
+}
+
+/// [`prompt`] for OpenCode: the same text, printed as it is, because the
+/// plugin pushes whatever it reads. The plugin runs this hook once per turn,
+/// so there is nothing to filter, and it prints nothing when there is
+/// nothing to say.
+fn opencode_prompt(cwd: &std::path::Path, a: &Args) {
+    let text = turn_text(cwd, a);
+    if !text.is_empty() {
+        outln!("{text}");
+    }
+}
+
+/// What a turn has to say to the harnesses that take one message and nothing
+/// at all otherwise: custody, the lane's other session and the nudge, each
+/// told once. Empty when there is nothing to say.
+fn turn_text(cwd: &std::path::Path, a: &Args) -> String {
     let mut text = reconciliation_text(cwd);
     if let Some(notice) = collision_notice(HookInput::read(a).session.as_deref(), cwd, true) {
         text.push_str(&notice);
@@ -1033,10 +1081,7 @@ fn antigravity_prompt(cwd: &std::path::Path, a: &Args) {
     if let Some(nudge) = prompt_text_for(cwd, a) {
         text.push_str(&nudge);
     }
-    let text = text.trim_end_matches('\n');
-    if !text.is_empty() {
-        outln!("{}", opening::antigravity_message(text));
-    }
+    text.trim_end_matches('\n').to_string()
 }
 
 fn reconciliation(cwd: &std::path::Path) {

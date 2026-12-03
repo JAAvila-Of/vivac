@@ -837,6 +837,29 @@ fn an_agents_hooks_file_without_our_group_names_no_harness_alone() {
     std::fs::remove_dir_all(&dest).ok();
 }
 
+/// The plugin file setup writes is what names `vivac setup opencode`.
+#[test]
+fn an_opencode_marker_at_the_origin_names_only_that_harness() {
+    let c = Sandbox::new_seeded("reloc-harness-opencode");
+    c.ok(&["push", "a goal", "--why", "seed"]);
+    std::fs::create_dir_all(c.0.join(".opencode").join("plugins")).unwrap();
+    std::fs::write(
+        c.0.join(".opencode").join("plugins").join("vivac.ts"),
+        "// the plugin\n",
+    )
+    .unwrap();
+    let dest = sibling_dir(&c, "harness-opencode");
+
+    let (out, code) = c.run(&["relocate", dest.to_str().unwrap()]);
+    assert_eq!(code, 0, "{out}");
+    assert!(says(&out, "vivac setup opencode"));
+    assert!(!says(&out, "vivac setup claude-code"));
+    assert!(!says(&out, "vivac setup codex"));
+    assert!(!says(&out, "vivac setup antigravity"));
+
+    std::fs::remove_dir_all(&dest).ok();
+}
+
 /// Both markers at the origin: both commands are named, claude-code
 /// first (`d874`'s own order).
 #[test]

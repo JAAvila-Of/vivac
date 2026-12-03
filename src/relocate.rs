@@ -421,6 +421,14 @@ fn detected_setup_words(dir: &Path) -> Vec<&'static str> {
     if antigravity {
         words.push("antigravity");
     }
+    if dir
+        .join(".opencode")
+        .join("plugins")
+        .join("vivac.ts")
+        .is_file()
+    {
+        words.push("opencode");
+    }
     words
 }
 

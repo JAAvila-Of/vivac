@@ -339,7 +339,22 @@ fn known_shape(tok: &str) -> bool {
     {
         return true; // ULID
     }
+    if is_opencode_id(tok) {
+        return true;
+    }
     tok.contains('/') || tok.contains('\\')
+}
+
+/// An OpenCode session identifier: `ses_`, twelve hex digits taken from the
+/// clock and fourteen random base-62 characters. It names a session on one
+/// machine and opens nothing, like the UUIDs the other harnesses send.
+fn is_opencode_id(tok: &str) -> bool {
+    let Some(rest) = tok.strip_prefix("ses_").map(str::as_bytes) else {
+        return false;
+    };
+    rest.len() == 26
+        && rest[..12].iter().all(u8::is_ascii_hexdigit)
+        && rest[12..].iter().all(u8::is_ascii_alphanumeric)
 }
 
 fn shannon(s: &str) -> f64 {
@@ -446,6 +461,9 @@ mod tests {
         assert!(!refuses("commit e90b4832f1a4c6d8b0e2f4a6c8d0e2f4a6c8d0e2"));
         assert!(!refuses("node 01j8xq2m4k7pabcdefghijklmn"));
         assert!(!refuses("id 550e8400-e29b-41d4-a716-446655440000"));
+        assert!(!refuses("session ses_0a1b2c3d4e5fQx7Rk2Wm9TzP4v"));
+        // The same length with a multibyte character is not one, and must not panic.
+        assert!(!is_opencode_id("ses_0a1b2c3d4eñQx7Rk2Wm9TzP4v"));
         assert!(!refuses(
             "ver https://github.com/rust-lang/rust/issues/12345"
         ));

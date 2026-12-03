@@ -315,7 +315,7 @@ const USAGE: &str = r#"vivac - provenance of work
     vivac stats                               numbers
     vivac check [--gates]                     invariants; belongs in CI
           --gates    also every tree on this machine that nobody opens
-    vivac doctor [claude-code|codex|antigravity]
+    vivac doctor [claude-code|codex|antigravity|opencode]
                                               project setup and observed hooks
           --json     checks, statuses and steps to fix them
 
@@ -390,6 +390,8 @@ const USAGE: &str = r#"vivac - provenance of work
                                              module installed by setup claude-code
       --context antigravity                  complete JSON; requires --hook; also goes
                                              with session end and session prompt
+      --context opencode                     plain text; requires --hook; also goes
+                                             with session end and session prompt
     vivac session end   [--hook]              automatic stop at close
           --dry-run  what closing would do, and what the hook last did
     vivac session prompt [--hook]             a nudge when nothing was written
@@ -423,6 +425,9 @@ const USAGE: &str = r#"vivac - provenance of work
     vivac setup antigravity [--dry-run] [--yes] [--undo]
                                               write what Antigravity needs here:
                                               hooks, the MCP server, a skill
+    vivac setup opencode [--dry-run] [--yes] [--undo]
+                                              write what OpenCode needs here:
+                                              a plugin, the MCP server, a skill
     vivac relocate <destination> [--lane-name <name>]
                                               move the tree there, run from the
                                               folder that holds it; this one
@@ -1164,8 +1169,8 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
         style::plain_only();
         session::hook_stdin();
     }
-    // Antigravity runs all three hooks with its context; the others are the
-    // opening's alone.
+    // Antigravity and OpenCode run all three hooks with their context; the
+    // others are the opening's alone.
     if cmd == "session"
         && a.has("context")
         && !(a.has("hook")
@@ -1173,12 +1178,14 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
                 Some("start") => a
                     .opt("context")
                     .is_some_and(session::supports_opening_context),
-                Some("prompt" | "end") => a.opt("context") == Some("antigravity"),
+                Some("prompt" | "end") => {
+                    matches!(a.opt("context"), Some("antigravity" | "opencode"))
+                }
                 _ => false,
             })
     {
         return Err(Failure::usage(
-            "--context codex, claude-module or claude-fallback requires session start --hook; --context antigravity also goes with session prompt --hook and session end --hook.",
+            "--context codex, claude-module or claude-fallback requires session start --hook; --context antigravity and opencode also go with session prompt --hook and session end --hook.",
         ));
     }
     // `session prompt` runs before every model call under Antigravity, and

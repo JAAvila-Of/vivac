@@ -10,8 +10,8 @@
 //! file is created, added to, or left alone because it already has what this
 //! run would write, and `--undo` takes off exactly what was written.
 //!
-//! The skills are shared. Whichever of the two harnesses is undone leaves
-//! them while the other is still set up, and [`installed`] is how Codex asks.
+//! The skills are shared. Whichever of the harnesses is undone leaves them
+//! while another is still set up, and [`installed`] is how the others ask.
 
 use super::claude_code::{
     close_with, mcp_state, not_object_conflict, print_plan, read_json, remove_if_empty,
@@ -86,8 +86,8 @@ fn group_state(root: &Value) -> GroupState {
     }
 }
 
-/// Whether the hook group setup writes is there, as written. Codex asks
-/// before it takes the shared skills away.
+/// Whether the hook group setup writes is there, as written. The other
+/// harnesses ask before they take the shared skills away.
 pub(super) fn installed(here: &Path) -> bool {
     let hooks = read_json(&paths(here).hooks);
     hooks
@@ -175,7 +175,7 @@ pub fn run(cwd: &Path, a: &Args) -> Result<i32, Failure> {
 }
 
 /// Which of the files a run creates, adds to or leaves alone.
-fn verb(exists: bool, needs_write: bool) -> &'static str {
+pub(super) fn verb(exists: bool, needs_write: bool) -> &'static str {
     match (exists, needs_write) {
         (_, false) => "keep",
         (true, true) => "add",
@@ -183,7 +183,7 @@ fn verb(exists: bool, needs_write: bool) -> &'static str {
     }
 }
 
-fn migration_skill_item(state: &SkillState) -> PlanItem {
+pub(super) fn migration_skill_item(state: &SkillState) -> PlanItem {
     let (verb, what) = match state {
         SkillState::Missing => ("create", "how an agent brings another memory into vivac"),
         SkillState::Replaceable => ("replace", "the copy an earlier vivac wrote"),
@@ -385,7 +385,7 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
 /// The write of a JSON file that grows from `before` to `after`, in the
 /// file's own indent and line ending, and checked afterwards to hold
 /// everything it held.
-fn json_write(
+pub(super) fn json_write(
     path: &Path,
     file: &super::claude_code::JsonFile,
     before: &Value,
@@ -407,7 +407,7 @@ fn json_write(
 
 /// The write that takes setup's part off a JSON file, or removes the file
 /// when nothing else is left in it.
-fn json_removal(
+pub(super) fn json_removal(
     path: &Path,
     file: &super::claude_code::JsonFile,
     before: &Value,
@@ -432,8 +432,6 @@ fn json_removal(
         })),
     }
 }
-
-const SHARED_REASON: &str = "shared with Codex, which is still set up";
 
 /// `--undo`: takes off what this harness wrote and leaves the rest. Like the
 /// other harnesses' it reads `here` alone: undoing what an earlier setup
@@ -469,8 +467,9 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
     let group = group_state(&hooks_root);
     let group_ours = hooks.exists && matches!(group, GroupState::Ours);
 
-    // The skills are Codex's too: they stay while it is set up.
-    let shared = super::codex::installed(here);
+    // The skills are the other harnesses' too: they stay while one is set up.
+    let shared_reason = super::skills_shared_with(here, super::Harness::Antigravity);
+    let shared = shared_reason.is_some();
     let skill_intact = skill_raw.as_deref().is_some_and(skill_fingerprint_intact);
     let skill_ours = !shared && skill_intact;
     let agents_ours = !shared && agents_skill.ours();
@@ -516,7 +515,11 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
     let skill_item = if skill_ours {
         PlanItem::new("remove", super::codex::SKILL_LABEL, "the skill setup wrote")
     } else if shared && skill_intact {
-        PlanItem::new("keep", super::codex::SKILL_LABEL, SHARED_REASON)
+        PlanItem::new(
+            "keep",
+            super::codex::SKILL_LABEL,
+            shared_reason.as_deref().unwrap_or_default(),
+        )
     } else if skill_raw.is_some() {
         PlanItem::new(
             "keep",
@@ -534,12 +537,12 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
             hooks_item,
             skill_item,
             if shared {
-                agents_skill.shared_plan(SHARED_REASON)
+                agents_skill.shared_plan(shared_reason.as_deref().unwrap_or_default())
             } else {
                 agents_skill.undo_plan()
             },
             if shared {
-                artifacts_skill.shared_plan(SHARED_REASON)
+                artifacts_skill.shared_plan(shared_reason.as_deref().unwrap_or_default())
             } else {
                 artifacts_skill.undo_plan()
             },

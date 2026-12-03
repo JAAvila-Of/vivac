@@ -1835,6 +1835,7 @@ journal
 journals
 js
 json
+jsonc
 jt
 judged
 jump
@@ -2295,6 +2296,7 @@ opaque
 open
 openat
 openat2
+opencode
 opened
 opening
 openings
@@ -2523,6 +2525,8 @@ planting
 plants
 platform
 plte
+plugin
+plugins
 plural
 pluralised
 plus

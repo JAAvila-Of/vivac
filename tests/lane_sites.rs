@@ -11,6 +11,7 @@ const BIN: &str = env!("CARGO_BIN_EXE_vivac");
 const CLAUDE: &str = "CLAUDE_CODE_SESSION_ID";
 const CODEX: &str = "CODEX_THREAD_ID";
 const ANTIGRAVITY: &str = "ANTIGRAVITY_CONVERSATION_ID";
+const OPENCODE: &str = "OPENCODE_SESSION_ID";
 
 fn unique(name: &str) -> PathBuf {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -62,6 +63,7 @@ fn run_stdin(
         .env_remove(CLAUDE)
         .env_remove(CODEX)
         .env_remove(ANTIGRAVITY)
+        .env_remove(OPENCODE)
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -172,6 +174,22 @@ impl Fixture {
             &agents,
             &self.home,
             &["session", "start", "--hook", "--context", "antigravity"],
+            &[],
+            Some(&payload),
+        );
+        assert_eq!(code, 0, "{out}");
+    }
+
+    /// The same start as the OpenCode plugin runs it: from wherever the
+    /// plugin process stands, with the session's folder in the payload.
+    fn start_opencode(&self, session: &str) {
+        let directory = serde_json::to_string(&self.root.display().to_string()).unwrap();
+        let payload =
+            format!(r#"{{"sessionID":"{session}","directory":{directory},"source":"unknown"}}"#);
+        let (out, code) = run_stdin(
+            &self.base,
+            &self.home,
+            &["session", "start", "--hook", "--context", "opencode"],
             &[],
             Some(&payload),
         );
@@ -320,6 +338,50 @@ fn with_the_antigravity_id_and_another_harness_id_a_worktree_joins_as_it_always_
         &fixture.home,
         &["add", "Ambiguous", "--why", "w"],
         &[(ANTIGRAVITY, "c"), (CLAUDE, "c")],
+    );
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        site_dir.join(".vivac").join("lane").exists(),
+        "two ids must not resolve a session"
+    );
+}
+
+#[test]
+fn a_manual_command_in_a_worktree_writes_to_the_opencode_sessions_lane() {
+    let fixture = Fixture::new("a-opencode");
+    let site_dir = fixture.worktree("wt-one");
+    fixture.start_opencode("c");
+    let (out, code) = run(
+        &site_dir,
+        &fixture.home,
+        &["add", "Seen from a site", "--why", "w"],
+        &[(OPENCODE, "c")],
+    );
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        !site_dir.join(".vivac").join("lane").exists(),
+        "the worktree joined a lane of its own"
+    );
+    let line = fixture
+        .log()
+        .lines()
+        .find(|l| l.contains("Seen from a site"))
+        .expect("the node was not written to the root's log")
+        .to_string();
+    assert!(line.contains("\"lane\":\"main\""), "{line}");
+    assert_eq!(fixture.count("\"type\":\"lane.declared\""), 1);
+}
+
+#[test]
+fn with_the_opencode_id_and_another_harness_id_a_worktree_joins_as_it_always_did() {
+    let fixture = Fixture::new("a-opencode-and-claude");
+    let site_dir = fixture.worktree("wt-one");
+    fixture.start_opencode("c");
+    let (out, code) = run(
+        &site_dir,
+        &fixture.home,
+        &["add", "Ambiguous", "--why", "w"],
+        &[(OPENCODE, "c"), (CLAUDE, "c")],
     );
     assert_eq!(code, 0, "{out}");
     assert!(
