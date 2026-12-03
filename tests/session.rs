@@ -233,7 +233,10 @@ fn claude_subagent_opening_is_fresh_complete_and_records_only_the_child() {
         .collect();
     assert_eq!(receipts.len(), 1, "{added}");
     assert_eq!(receipts[0]["payload"]["source"], "subagent");
-    assert_eq!(receipts[0]["payload"]["session"], "native-child_1");
+    assert_eq!(
+        receipts[0]["payload"]["session"],
+        "486ac223b6d38274a805083e67a38e707f40ef204d1c31d4dd6f2141e51ab5c6"
+    );
     assert!(!added.contains("native-parent"), "{added}");
 }
 
@@ -325,7 +328,10 @@ fn claude_subagent_profiles_preserve_parent_defaults_and_child_id_boundaries() {
         assert_eq!(response["status"], "ready");
         let receipt: serde_json::Value = serde_json::from_str(c.log().lines().last().unwrap()).unwrap();
         assert_eq!(receipt["payload"]["source"], source);
-        assert_eq!(receipt["payload"]["session"], serde_json::json!(id));
+        assert_eq!(
+            receipt["payload"]["session"],
+            id.as_deref().map(log_digest_of).map_or(serde_json::Value::Null, Into::into)
+        );
     }
 }
 
@@ -741,7 +747,10 @@ fn codex_subagent_emits_the_complete_root_product_and_records_the_child_identity
         .collect();
     assert_eq!(receipts.len(), 1, "{added}");
     assert_eq!(receipts[0]["payload"]["source"], "subagent");
-    assert_eq!(receipts[0]["payload"]["session"], "native-child_1");
+    assert_eq!(
+        receipts[0]["payload"]["session"],
+        "486ac223b6d38274a805083e67a38e707f40ef204d1c31d4dd6f2141e51ab5c6"
+    );
     assert!(!added.contains("native-parent"), "{added}");
 }
 
@@ -769,7 +778,7 @@ fn codex_subagent_accepts_opaque_ascii_id_boundaries() {
         let receipt: serde_json::Value =
             serde_json::from_str(c.log().lines().last().unwrap()).unwrap();
         assert_eq!(receipt["payload"]["source"], "subagent");
-        assert_eq!(receipt["payload"]["session"], agent_id);
+        assert_eq!(receipt["payload"]["session"], log_digest_of(&agent_id));
     }
 }
 
@@ -1552,8 +1561,10 @@ fn the_opening_records_what_the_brief_claimed() {
         .find(|l| l.contains("session.started"))
         .unwrap_or_else(|| panic!("no opening in the log:\n{log}"));
     assert!(
-        opening.contains(r#""session":"abc-123""#),
-        "the session identifier did not survive:\n{opening}"
+        opening.contains(
+            r#""session":"ed07b05cda9d3e38808cc3b9646108a55bf740e1c2be92b8184aa183c4a0ff81""#
+        ),
+        "the session digest is not in the opening:\n{opening}"
     );
     assert!(
         !opening.contains(r#""focus":null"#),
@@ -1644,6 +1655,89 @@ fn the_refusal_names_the_rule_not_the_text() {
     );
 }
 
+/// What the log keeps for a session or agent identifier: the digest of
+/// `"vivac.session-log.v1:" + id`.
+fn log_digest_of(id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!(
+        "{:x}",
+        Sha256::digest(format!("vivac.session-log.v1:{id}").as_bytes())
+    )
+}
+
+/// The log keeps a digest of the session identifier, never the identifier
+/// itself: whoever reads a log must not be able to name the session, or work
+/// out the name of the file kept for it. The expected values come from
+/// `sha256("vivac.session-log.v1:" + id)`, computed outside this program.
+#[test]
+fn a_session_opening_records_the_digest_of_the_identifier_and_not_the_identifier() {
+    let c = Sandbox::new_seeded("session-digest");
+    c.run_stdin(
+        &["session", "start", "--hook"],
+        r#"{"hook_event_name":"SessionStart","source":"startup","session_id":"native-parent"}"#,
+    );
+    let log = c.log();
+    assert!(
+        !log.contains("native-parent"),
+        "the identifier reached the log:\n{log}"
+    );
+    assert!(
+        log.contains(
+            r#""session":"766910bcb2c77ca1841584032a7744ba91e6e9ae8951ea456597420d82ba655f""#
+        ),
+        "the digest is missing:\n{log}"
+    );
+}
+
+/// A subagent is recorded the same way: its `agent_id` is the value that
+/// ends up under `session`, and it is recorded as a digest too.
+#[test]
+fn a_subagent_opening_records_the_digest_of_the_agent_identifier() {
+    let c = Sandbox::new_seeded("subagent-digest");
+    c.run_stdin(
+        &["session", "start", "--hook", "--context", "codex"],
+        r#"{"hook_event_name":"SubagentStart","agent_id":"native-child_1"}"#,
+    );
+    let log = c.log();
+    assert!(
+        !log.contains("native-child_1"),
+        "the identifier reached the log:\n{log}"
+    );
+    assert!(
+        log.contains(
+            r#""session":"486ac223b6d38274a805083e67a38e707f40ef204d1c31d4dd6f2141e51ab5c6""#
+        ),
+        "the digest is missing:\n{log}"
+    );
+}
+
+/// The digest in the log is not the name of the file kept for the session,
+/// so reading the log does not lead to the store.
+#[test]
+fn the_digest_in_the_log_is_not_the_name_of_the_kept_session_file() {
+    let c = Sandbox::new_seeded("digest-not-folder-name");
+    c.run_stdin(
+        &["session", "start", "--hook"],
+        r#"{"hook_event_name":"SessionStart","source":"startup","session_id":"native-parent"}"#,
+    );
+    let kept: Vec<String> = std::fs::read_dir(c.global_home().join("sessions"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let log = c.log();
+    assert!(
+        log.contains(
+            r#""session":"766910bcb2c77ca1841584032a7744ba91e6e9ae8951ea456597420d82ba655f""#
+        ),
+        "{log}"
+    );
+    assert!(
+        !log.contains(&kept[0]),
+        "the log names the kept session file:\n{log}"
+    );
+}
+
 /// A refused session identifier is no different from a refused source: it
 /// does not take the rest of the opening, or its sibling field, down with it.
 #[test]
@@ -1670,10 +1764,10 @@ fn a_refused_session_identifier_does_not_take_the_opening_down() {
 }
 
 /// The regression that matters most: a real, UUID-shaped session identifier
-/// from Claude Code passes through untouched. This rests on `known_shape`
-/// exempting UUIDs from the entropy check.
+/// from Claude Code is not refused and is recorded as its digest. This rests
+/// on `known_shape` exempting UUIDs from the entropy check.
 #[test]
-fn a_real_session_identifier_passes_through_untouched() {
+fn a_real_session_identifier_is_recorded_as_a_digest_and_not_refused() {
     let c = Sandbox::new_seeded("real-session");
     c.run_stdin(
         &["session", "start", "--hook"],
@@ -1681,8 +1775,8 @@ fn a_real_session_identifier_passes_through_untouched() {
     );
     let log = c.log();
     assert!(
-        log.contains("019316f8-4c2a-7b31-9f0e-8d1a2b3c4d5e"),
-        "a real session identifier did not survive:\n{log}"
+        log.contains("2b3ba499aef9ca8f1502521b97b49629685c4c8c6fdd82700352efc099b2115d"),
+        "a real session identifier was not digested:\n{log}"
     );
     assert!(
         !log.contains("refused:"),
@@ -2553,7 +2647,8 @@ fn claude_fallback_opens_a_session_without_a_valid_receipt_and_marks_it_delivere
         assert_eq!(response.as_object().unwrap().len(), 1);
         assert!(!stdout.contains(&session));
         assert_eq!(c.log().matches("session.started").count(), before + 1);
-        assert!(c.log().contains(&session));
+        assert!(!c.log().contains(&session));
+        assert!(c.log().contains(&log_digest_of(&session)));
         // The module is not running, but the opening arrived: the person is
         // told once and the model is not asked to call the brief.
         let (project, home) = (
@@ -2601,7 +2696,8 @@ fn claude_fallback_opens_a_subagent_and_records_only_the_child() {
     );
     assert_eq!(c.log().matches("session.started").count(), before + 1);
     assert!(c.log().contains("subagent"));
-    assert!(c.log().contains(&agent));
+    assert!(!c.log().contains(&agent));
+    assert!(c.log().contains(&log_digest_of(&agent)));
     assert!(!c.log().contains("DO NOT REFLECT PARENT"));
 }
 

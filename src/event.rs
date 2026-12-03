@@ -501,6 +501,12 @@ pub enum Body {
     /// Everything here is an opaque identifier. The payload this is built from
     /// also carries the path of the transcript, which holds the user's home
     /// directory: it is read past and never written down.
+    ///
+    /// `session` holds a digest of the session or agent identifier the harness
+    /// sent, not the identifier: lowercase hex of
+    /// `sha256("vivac.session-log.v1:" + id)`, so a log that leaves the machine
+    /// does not name the session. Events written before this one hold the
+    /// identifier as sent and are read the same way; nothing rewrites them.
     #[serde(rename = "session.started")]
     SessionStarted {
         source: String,

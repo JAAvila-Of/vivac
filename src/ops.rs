@@ -2961,6 +2961,15 @@ pub fn auto_vivac(
 /// can afford to refuse because somebody is there to reword the sentence; a
 /// hook has nobody, and a hook that fails is a hook that gets switched off.
 ///
+/// `session` is stored as a digest, never as the identifier the harness sent:
+/// a log can leave the machine, and an identifier in it would name a session
+/// to whoever reads it. The salt differs from the one that names the files in
+/// `<store>/sessions/`, so the digest cannot be turned into one of those
+/// names. The guard looks at the identifier first and the digest is taken only
+/// of one it accepts: hashing text the guard refused (an email address, say)
+/// would leave it open to being guessed by trying candidates, so a refused
+/// identifier keeps the refusal and no digest.
+///
 /// `focus` and `vivac` are handed in rather than read off `ctx.tree`: the
 /// caller takes them from what the brief actually painted, before
 /// `lock_for_write` could have reloaded the tree out from under it.
@@ -2972,7 +2981,10 @@ pub fn session_started(
     vivac: Option<String>,
 ) -> Result<Outcome, Failure> {
     let source = guarded_or_refused("source", source);
-    let session = session.map(|s| guarded_or_refused("session", &s));
+    let session = session.map(|s| match redact::check_field("session", &s) {
+        Some(f) => format!("refused: {}", f.rule),
+        None => session_digest(&s),
+    });
     ctx.emit(vec![Body::SessionStarted {
         source,
         focus,
@@ -2980,6 +2992,16 @@ pub fn session_started(
         session,
     }])?;
     Ok(Outcome::SessionOpened)
+}
+
+/// The digest of a session identifier as the log keeps it: lowercase hex of
+/// `sha256("vivac.session-log.v1:" + id)`.
+fn session_digest(id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!(
+        "{:x}",
+        Sha256::digest(format!("vivac.session-log.v1:{id}").as_bytes())
+    )
 }
 
 /// Declares this folder a lane of the tree, and locks the tree's config so
