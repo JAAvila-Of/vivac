@@ -17,8 +17,9 @@ does not upgrade the tree.
 
 ## Start with two commands
 
-After configuring your project harnesses with `vivac setup claude-code` and
-`vivac setup codex`, list the agents already present:
+After configuring your project harnesses with `vivac setup claude-code`,
+`vivac setup codex` or `vivac setup antigravity`, list the agents already
+present:
 
 ```sh
 vivac agents
@@ -56,6 +57,10 @@ Each console step has one heading per agent; selected assignments are summarized
 before settings.
 Claude Code configuration supplies declared model choices; when effort
 support cannot be discovered, the selector explicitly says it is unverified.
+Antigravity agents name a model tier rather than a model: `inherit`,
+`flash_lite`, `flash` or `pro`. Its catalog lists the three tiers from
+Antigravity's own documentation and says so; any other model is refused. Its
+agents have no effort setting, so `inherit` is the only effort they take.
 Missing or unreadable metadata leaves existing assignments and custom model
 entry available. Discovery starts no harness process and makes no network request.
 
@@ -152,9 +157,9 @@ It shares comparison's prompt redaction and 4 MiB aggregate limit.
 
 Setup installs the shared `vivac-agents` skill in
 `.claude/skills/vivac-agents/SKILL.md` for Claude Code and
-`.agents/skills/vivac-agents/SKILL.md` for Codex. Ask your session model to use
-this skill to select agents and destinations, recommend assignments, or
-synchronize later changes. A missing selection is a question, not permission to
+`.agents/skills/vivac-agents/SKILL.md` for Codex and Antigravity. Ask your
+session model to use this skill to select agents and destinations, recommend
+assignments, or synchronize later changes. A missing selection is a question, not permission to
 transfer every agent. Later synchronization preserves destination assignments
 unless you request changes. The skill uses the same inventory, assist, plan and
 apply operations; manual `vivac agents sync` and the Agents page in `vivac web`
@@ -201,6 +206,25 @@ explicit. Detached files are excluded from automatic reimport. Runtime evidence
 is reported separately: unverified execution alone does not make reconciliation
 fail or trigger a fabricated observation.
 
+## Antigravity agents
+
+Antigravity keeps project agents in `.agents/agents/<name>.md`: YAML
+front matter with `name`, `description` and `model`, and the file's body as the
+prompt. Besides model and prompt, custody represents these settings:
+
+| Setting | Value |
+|---|---|
+| `tools` | a list of Antigravity's own tool names, such as `read_file` or `run_command` |
+| `subagent`, `mainAgent` | true or false |
+| `excludeDefaultComponents`, `enable_mcp_tools` | true or false |
+
+An agent that lists `skills`, `plugins`, `rules`, `agents` or `hooks` reports
+them as unsupported fields and is not imported: those entries are paths relative
+to the agent's file. Sync translates no tool names between harnesses. A Claude
+Code agent without `tools` may use every tool, while an Antigravity agent
+without `tools` gets a small read-only set, so choose the destination's tools
+explicitly.
+
 ## Preserve native prompts between harnesses
 
 Import an existing native agent without asking a model to summarize its prompt:
@@ -243,8 +267,8 @@ from a matching name or silently take over another agent's path.
 For scripted discovery, use `vivac agents scan --json` in the project's lane
 folder. Guided sync already discovers these agents; a separate scan is optional.
 Scan reads project
-agent files in `.codex/agents/` and `.claude/agents/`, including agents added
-after setup. It reports metadata, fingerprints and unsupported fields;
+agent files in `.codex/agents/`, `.claude/agents/` and `.agents/agents/`,
+including agents added after setup. It reports metadata, fingerprints and unsupported fields;
 it does not adopt anything, execute a harness or return prompt bodies.
 Personal configuration and linked directories are outside this scan.
 

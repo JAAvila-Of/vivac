@@ -18,6 +18,12 @@ pub trait Adapter {
     fn directory(&self) -> &str;
     fn extension(&self) -> &str;
     fn capabilities(&self) -> &[&str];
+    /// The effort levels the format accepts, `inherit` first.
+    fn efforts(&self) -> &[&str];
+    /// Offered values for one execution setting; empty when it is free-form.
+    fn presets(&self, _key: &str) -> &[&str] {
+        &[]
+    }
     fn model_catalog(&self, _root: &Path) -> ModelCatalog {
         ModelCatalog::unavailable()
     }
@@ -73,11 +79,16 @@ pub fn all() -> Vec<Box<dyn Adapter>> {
     {
         #[cfg(test)]
         {
-            vec![Box::new(Codex), Box::new(ClaudeCode), Box::new(Example)]
+            vec![
+                Box::new(Codex),
+                Box::new(ClaudeCode),
+                Box::new(Antigravity),
+                Box::new(Example),
+            ]
         }
         #[cfg(not(test))]
         {
-            vec![Box::new(Codex), Box::new(ClaudeCode)]
+            vec![Box::new(Codex), Box::new(ClaudeCode), Box::new(Antigravity)]
         }
     }
 }
@@ -163,6 +174,21 @@ pub(crate) fn backup_native_from_bytes(
                 &["name", "description", "model", "effort"][..],
                 CLAUDE_SETTINGS,
                 "effort",
+            )
+        }
+        "antigravity" => {
+            let (header, body) = split_frontmatter(text).ok_or_else(refused)?;
+            let values: BTreeMap<String, Value> =
+                serde_norway::from_str(header).map_err(|_| refused())?;
+            if values.get("description").and_then(Value::as_str).is_none() {
+                candidate.problem = Some("Antigravity agent description is missing.".into());
+            }
+            (
+                values,
+                Some(body.to_owned()),
+                &["name", "description", "model"][..],
+                ANTIGRAVITY_SETTINGS,
+                NO_EFFORT_KEY,
             )
         }
         #[cfg(test)]
@@ -442,6 +468,21 @@ fn metadata(
     }
 }
 
+/// The header between the first two `---` lines and what follows them.
+fn split_frontmatter(text: &str) -> Option<(&str, &str)> {
+    let rest = text
+        .strip_prefix("---\r\n")
+        .or_else(|| text.strip_prefix("---\n"))?;
+    let mut offset = 0;
+    for line in rest.split_inclusive('\n') {
+        if line.trim_end_matches(['\r', '\n']) == "---" {
+            return Some((&rest[..offset], &rest[offset + line.len()..]));
+        }
+        offset += line.len();
+    }
+    None
+}
+
 const CODEX_SETTINGS: &[&str] = &["sandbox_mode"];
 const CLAUDE_SETTINGS: &[&str] = &[
     "tools",
@@ -452,6 +493,30 @@ const CLAUDE_SETTINGS: &[&str] = &[
     "omitClaudeMd",
     "isolation",
 ];
+const ANTIGRAVITY_SETTINGS: &[&str] = &[
+    "tools",
+    "subagent",
+    "mainAgent",
+    "excludeDefaultComponents",
+    "enable_mcp_tools",
+];
+const ANTIGRAVITY_TOOLS: &[&str] = &[
+    "read_file",
+    "edit_file",
+    "write_file",
+    "run_command",
+    "manage_task",
+    "search_web",
+    "invoke_subagent",
+];
+/// Antigravity agents have no effort key, so no field is read as one: an
+/// `effort` field in a file is reported as unsupported instead.
+const NO_EFFORT_KEY: &str = "";
+const CODEX_EFFORTS: &[&str] = &[
+    "inherit", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+];
+const CLAUDE_EFFORTS: &[&str] = &["inherit", "low", "medium", "high", "xhigh", "max"];
+const FLAGS: &[&str] = &["false", "true"];
 
 pub struct Codex;
 impl Adapter for Codex {
@@ -490,14 +555,17 @@ impl Adapter for Codex {
     fn capabilities(&self) -> &[&str] {
         &["model", "effort", "sandbox_mode"]
     }
+    fn efforts(&self) -> &[&str] {
+        CODEX_EFFORTS
+    }
+    fn presets(&self, key: &str) -> &[&str] {
+        match key {
+            "sandbox_mode" => &["read-only", "workspace-write", "danger-full-access"],
+            _ => &[],
+        }
+    }
     fn validate(&self, assignment: &Assignment) -> Result<(), Failure> {
-        validate_common(
-            assignment,
-            self.name(),
-            &[
-                "inherit", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
-            ],
-        )?;
+        validate_common(assignment, self.name(), self.efforts())?;
         for (key, value) in &assignment.settings {
             if key != "sandbox_mode"
                 || !matches!(
@@ -652,12 +720,27 @@ impl Adapter for ClaudeCode {
             "isolation",
         ]
     }
+    fn efforts(&self) -> &[&str] {
+        CLAUDE_EFFORTS
+    }
+    fn presets(&self, key: &str) -> &[&str] {
+        match key {
+            "permissionMode" => &[
+                "default",
+                "acceptEdits",
+                "auto",
+                "dontAsk",
+                "bypassPermissions",
+                "plan",
+                "manual",
+            ],
+            "background" | "omitClaudeMd" => FLAGS,
+            "isolation" => &["worktree"],
+            _ => &[],
+        }
+    }
     fn validate(&self, assignment: &Assignment) -> Result<(), Failure> {
-        validate_common(
-            assignment,
-            self.name(),
-            &["inherit", "low", "medium", "high", "xhigh", "max"],
-        )?;
+        validate_common(assignment, self.name(), self.efforts())?;
         for (key, value) in &assignment.settings {
             let valid = match key.as_str() {
                 "tools" | "disallowedTools" => value.as_str().is_some(),
@@ -754,6 +837,144 @@ impl Adapter for ClaudeCode {
     }
 }
 
+pub struct Antigravity;
+impl Adapter for Antigravity {
+    fn model_catalog(&self, _root: &Path) -> ModelCatalog {
+        super::catalog::antigravity()
+    }
+    fn prompt_source(&self, text: &str) -> Result<(String, Option<String>), Failure> {
+        let (header, body) = split_frontmatter(text)
+            .ok_or_else(|| Failure::usage("Native prompt frontmatter is missing."))?;
+        let values: BTreeMap<String, Value> = serde_norway::from_str(header)
+            .map_err(|_| Failure::usage("Native description could not be read."))?;
+        let description = values
+            .get("description")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        Ok((body.to_owned(), description))
+    }
+    fn name(&self) -> &str {
+        "antigravity"
+    }
+    fn version(&self) -> &str {
+        "antigravity-agent-v1"
+    }
+    fn precedence(&self) -> &str {
+        "Project agent definition; invocation and runtime overrides require separate evidence."
+    }
+    fn directory(&self) -> &str {
+        ".agents/agents"
+    }
+    fn extension(&self) -> &str {
+        "md"
+    }
+    fn capabilities(&self) -> &[&str] {
+        &[
+            "model",
+            "tools",
+            "subagent",
+            "mainAgent",
+            "excludeDefaultComponents",
+            "enable_mcp_tools",
+        ]
+    }
+    fn efforts(&self) -> &[&str] {
+        &["inherit"]
+    }
+    fn presets(&self, key: &str) -> &[&str] {
+        match key {
+            "tools" => ANTIGRAVITY_TOOLS,
+            "subagent" | "mainAgent" | "excludeDefaultComponents" | "enable_mcp_tools" => FLAGS,
+            _ => &[],
+        }
+    }
+    fn validate(&self, assignment: &Assignment) -> Result<(), Failure> {
+        validate_common(assignment, self.name(), self.efforts())?;
+        // Antigravity names a tier, never a model, and these four are all it
+        // takes. Anything else would be written and then ignored by the agent.
+        if !["inherit", "flash_lite", "flash", "pro"].contains(&assignment.model.as_str()) {
+            return Err(Failure::usage(
+                "Antigravity agents take the model inherit, flash_lite, flash or pro.",
+            ));
+        }
+        for (key, value) in &assignment.settings {
+            let valid = match key.as_str() {
+                "tools" => value.as_array().is_some_and(|names| {
+                    names
+                        .iter()
+                        .all(|name| name.as_str().is_some_and(|name| !name.is_empty()))
+                }),
+                "subagent" | "mainAgent" | "excludeDefaultComponents" | "enable_mcp_tools" => {
+                    value.as_bool().is_some()
+                }
+                _ => false,
+            };
+            if !valid {
+                return Err(Failure::usage("Unsupported Antigravity agent setting."));
+            }
+        }
+        Ok(())
+    }
+    fn inspect(&self, root: &Path, relative: &str) -> Result<Candidate, Failure> {
+        let bytes = read_native(root, relative, self.directory())?;
+        let mut candidate = empty_candidate(self.name(), relative, &bytes);
+        let header = std::str::from_utf8(&bytes)
+            .ok()
+            .and_then(split_frontmatter)
+            .map(|(header, _)| header);
+        if let Some(values) =
+            header.and_then(|s| serde_norway::from_str::<BTreeMap<String, Value>>(s).ok())
+        {
+            metadata(
+                &mut candidate,
+                &values,
+                &["name", "description", "model"],
+                ANTIGRAVITY_SETTINGS,
+                NO_EFFORT_KEY,
+            );
+            if values.get("description").and_then(Value::as_str).is_none() {
+                candidate.problem = Some("Antigravity agent description is missing.".into());
+            }
+        } else {
+            candidate.problem = Some("Invalid Antigravity agent frontmatter or UTF-8.".into());
+        }
+        validate_candidate(self, &mut candidate);
+        Ok(candidate)
+    }
+    fn render(
+        &self,
+        agent: &str,
+        revision: &str,
+        definition: &Definition,
+        assignment: &Assignment,
+        prompt: Option<&str>,
+    ) -> Result<String, Failure> {
+        self.validate(assignment)?;
+        let mut values = assignment.settings.clone();
+        values.insert("name".into(), Value::String(assignment.name.clone()));
+        values.insert(
+            "description".into(),
+            Value::String(definition.contract.purpose.clone()),
+        );
+        if assignment.model != "inherit" {
+            values.insert("model".into(), Value::String(assignment.model.clone()));
+        }
+        let yaml = serde_norway::to_string(&values)
+            .map_err(|_| Failure::usage("The agent assignment cannot be rendered as YAML."))?;
+        if let Some(prompt) = prompt {
+            return Ok(format!(
+                "---\n# vivac agent={agent} revision={revision} adapter={}\n{yaml}---\n{prompt}",
+                self.version()
+            ));
+        }
+        Ok(format!(
+            "---\n{yaml}---\n<!-- vivac agent={agent} revision={revision} adapter={} -->\n\n{}",
+            self.version(),
+            contract_text(&definition.contract)
+        ))
+    }
+}
+
 fn validate_candidate(adapter: &dyn Adapter, candidate: &mut Candidate) {
     if candidate.problem.is_some() {
         return;
@@ -800,6 +1021,9 @@ impl Adapter for Example {
     }
     fn capabilities(&self) -> &[&str] {
         &["model", "effort"]
+    }
+    fn efforts(&self) -> &[&str] {
+        CLAUDE_EFFORTS
     }
     fn validate(&self, _: &Assignment) -> Result<(), Failure> {
         Ok(())
@@ -848,7 +1072,7 @@ mod tests {
                 harness: adapter.name().into(),
                 name: "reviewer".into(),
                 model: "inherit".into(),
-                effort: "high".into(),
+                effort: effort_of(adapter.as_ref()).into(),
                 settings: BTreeMap::new(),
             };
             for prompt in [
@@ -885,6 +1109,15 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    /// `high` where the format accepts an effort, `inherit` where not.
+    fn effort_of(adapter: &dyn Adapter) -> &'static str {
+        if adapter.efforts().contains(&"high") {
+            "high"
+        } else {
+            "inherit"
+        }
+    }
+
     fn definition() -> Definition {
         Definition {
             prompt: None,
@@ -909,7 +1142,7 @@ mod tests {
                 harness: adapter.name().into(),
                 name: "reviewer".into(),
                 model: "inherit".into(),
-                effort: "high".into(),
+                effort: effort_of(adapter.as_ref()).into(),
                 settings: BTreeMap::new(),
             };
             let text = adapter
@@ -921,7 +1154,10 @@ mod tests {
             let candidate = adapter.inspect(&root, &path).unwrap();
             assert_eq!(candidate.name.as_deref(), Some("reviewer"));
             assert_eq!(candidate.model.as_deref(), Some("inherit"));
-            assert_eq!(candidate.effort.as_deref(), Some("high"));
+            assert_eq!(
+                candidate.effort.as_deref(),
+                Some(effort_of(adapter.as_ref()))
+            );
             assert!(candidate.problem.is_none(), "{:?}", candidate.problem);
             assert!(candidate.unsupported.is_empty());
             assert!(!serde_json::to_string(&candidate)
@@ -1020,6 +1256,166 @@ mod tests {
         assert_eq!(candidates[0].harness, "example");
         assert_eq!(candidates[0].model.as_deref(), Some("chosen-model"));
         assert_eq!(candidates[0].effort.as_deref(), Some("high"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn with_model(model: &str, settings: &[(&str, Value)]) -> Assignment {
+        Assignment {
+            harness: "antigravity".into(),
+            name: "reviewer".into(),
+            model: model.into(),
+            effort: "inherit".into(),
+            settings: settings
+                .iter()
+                .map(|(key, value)| ((*key).into(), value.clone()))
+                .collect(),
+        }
+    }
+
+    fn written(assignment: &Assignment, prompt: Option<&str>) -> (std::path::PathBuf, Candidate) {
+        let root = std::env::temp_dir().join(format!("vivac-antigravity-{}", crate::id::ulid()));
+        fs::create_dir_all(root.join(".agents/agents")).unwrap();
+        let text = Antigravity
+            .render("agent-id", "revision-id", &definition(), assignment, prompt)
+            .unwrap();
+        let path = ".agents/agents/reviewer.md";
+        fs::write(root.join(path), text).unwrap();
+        let candidate = Antigravity.inspect(&root, path).unwrap();
+        (root, candidate)
+    }
+
+    #[test]
+    fn antigravity_writes_each_model_name_and_omits_inherit() {
+        for model in ["flash_lite", "flash", "pro", "inherit"] {
+            let assignment = with_model(model, &[]);
+            let text = Antigravity
+                .render("agent-id", "revision-id", &definition(), &assignment, None)
+                .unwrap();
+            assert_eq!(text.contains("model:"), model != "inherit", "{text}");
+            assert!(text.contains("adapter=antigravity-agent-v1"), "{text}");
+            let (root, candidate) = written(&assignment, Some("Inspect the scope.\n"));
+            assert_eq!(candidate.model.as_deref(), Some(model));
+            assert_eq!(candidate.effort.as_deref(), Some("inherit"));
+            assert!(candidate.problem.is_none(), "{:?}", candidate.problem);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn antigravity_accepts_only_its_four_models() {
+        for model in ["inherit", "flash_lite", "flash", "pro"] {
+            assert!(
+                Antigravity.validate(&with_model(model, &[])).is_ok(),
+                "{model}"
+            );
+        }
+        for model in ["sonnet", "gpt-5", "Flash", "flash-lite", ""] {
+            assert!(
+                Antigravity.validate(&with_model(model, &[])).is_err(),
+                "{model}"
+            );
+        }
+    }
+
+    #[test]
+    fn antigravity_accepts_only_the_inherit_effort() {
+        let mut assignment = with_model("pro", &[]);
+        assert!(Antigravity.validate(&assignment).is_ok());
+        for effort in ["low", "high", "max", ""] {
+            assignment.effort = effort.into();
+            assert!(Antigravity.validate(&assignment).is_err(), "{effort}");
+        }
+    }
+
+    #[test]
+    fn antigravity_refuses_settings_of_the_wrong_type_or_name() {
+        let list = Value::from(vec!["read_file", "run_command"]);
+        for (key, value) in [
+            ("tools", list.clone()),
+            ("subagent", Value::Bool(true)),
+            ("mainAgent", Value::Bool(false)),
+            ("excludeDefaultComponents", Value::Bool(true)),
+            ("enable_mcp_tools", Value::Bool(false)),
+        ] {
+            assert!(
+                Antigravity
+                    .validate(&with_model("pro", &[(key, value)]))
+                    .is_ok(),
+                "{key}"
+            );
+        }
+        for (key, value) in [
+            ("tools", Value::String("read_file".into())),
+            ("tools", Value::from(vec![""])),
+            ("tools", Value::from(vec![1])),
+            ("subagent", Value::String("true".into())),
+            ("enable_mcp_tools", Value::from(1)),
+            ("skills", list.clone()),
+            ("hooks", Value::String("hooks.json".into())),
+            ("unknown", Value::Bool(true)),
+        ] {
+            assert!(
+                Antigravity
+                    .validate(&with_model("pro", &[(key, value)]))
+                    .is_err(),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn antigravity_round_trip_keeps_the_type_of_every_setting() {
+        let settings = [
+            ("tools", Value::from(vec!["read_file", "invoke_subagent"])),
+            ("subagent", Value::Bool(false)),
+            ("enable_mcp_tools", Value::Bool(true)),
+        ];
+        let assignment = with_model("flash", &settings);
+        let (root, candidate) = written(&assignment, Some("Inspect the scope.\n"));
+        assert!(candidate.problem.is_none(), "{:?}", candidate.problem);
+        assert!(candidate.unsupported.is_empty());
+        assert_eq!(candidate.settings, assignment.settings);
+        let path = ".agents/agents/reviewer.md";
+        let bytes = fs::read(root.join(path)).unwrap();
+        let backup = backup_native_from_bytes("antigravity", path, &bytes).unwrap();
+        assert_eq!(backup.0, candidate);
+        assert_eq!(backup.1.as_deref(), Some("Inspect the scope.\n"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn antigravity_keeps_a_heading_as_part_of_the_prompt() {
+        let root = std::env::temp_dir().join(format!("vivac-antigravity-{}", crate::id::ulid()));
+        fs::create_dir_all(root.join(".agents/agents")).unwrap();
+        let path = ".agents/agents/reviewer.md";
+        fs::write(
+            root.join(path),
+            "---\nname: reviewer\ndescription: Review.\n---\n# Reviewer\n\nInspect.\n",
+        )
+        .unwrap();
+        assert_eq!(
+            read_prompt(&root, "antigravity", path).unwrap(),
+            "# Reviewer\n\nInspect.\n"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn antigravity_reports_foreign_fields_as_unsupported() {
+        let root = std::env::temp_dir().join(format!("vivac-antigravity-{}", crate::id::ulid()));
+        fs::create_dir_all(root.join(".agents/agents")).unwrap();
+        let path = ".agents/agents/reviewer.md";
+        fs::write(
+            root.join(path),
+            "---\nname: reviewer\ndescription: Review.\nskills:\n  - ../skills\nvendor_note: kept\neffort: high\n---\nInspect.\n",
+        )
+        .unwrap();
+        let candidate = Antigravity.inspect(&root, path).unwrap();
+        assert_eq!(candidate.unsupported, ["effort", "skills", "vendor_note"]);
+        assert_eq!(candidate.effort.as_deref(), Some("inherit"));
+        fs::write(root.join(path), "---\nname: reviewer\n---\nInspect.\n").unwrap();
+        let candidate = Antigravity.inspect(&root, path).unwrap();
+        assert!(candidate.problem.is_some());
         fs::remove_dir_all(root).unwrap();
     }
 }

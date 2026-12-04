@@ -115,13 +115,7 @@ fn harness_value(
             models.insert(model);
         }
     }
-    let efforts: &[&str] = if native.name() == "codex" {
-        &[
-            "inherit", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
-        ]
-    } else {
-        &["inherit", "low", "medium", "high", "xhigh", "max"]
-    };
+    let efforts = native.efforts();
     Ok(
         json!({"harness":native.name(),"configured":crate::setup::doctor::configured(root,native.name()),
         "directory":native.directory(),"extension":native.extension(),"models":models,"efforts":efforts,"model_catalog":model_catalog,"capabilities":native.capabilities()}),

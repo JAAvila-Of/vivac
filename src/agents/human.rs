@@ -575,21 +575,39 @@ fn settings(
             settings.remove(key);
             continue;
         }
-        let presets: &[&str] = match key {
-            "sandbox_mode" => &["read-only", "workspace-write", "danger-full-access"],
-            "permissionMode" => &[
-                "default",
-                "acceptEdits",
-                "auto",
-                "dontAsk",
-                "bypassPermissions",
-                "plan",
-                "manual",
-            ],
-            "background" | "omitClaudeMd" => &["false", "true"],
-            "isolation" => &["worktree"],
-            _ => &[],
-        };
+        let native = super::adapters::get(text(harness, "harness"));
+        let presets: &[&str] = native.as_ref().map_or(&[], |native| native.presets(key));
+        if native
+            .as_ref()
+            .is_some_and(|native| native.name() == "antigravity")
+            && key == "tools"
+        {
+            say!("Known tools: {}", presets.join(", "));
+            let current = settings
+                .get(key)
+                .and_then(Value::as_array)
+                .map(|names| {
+                    names
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default();
+            let Some(answer) = line(&format!("Tools, comma-separated [{current}] (q cancels):"))?
+            else {
+                return Ok(None);
+            };
+            let answer = if answer.is_empty() { current } else { answer };
+            let names: Vec<Value> = answer
+                .split(',')
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(|name| Value::String(name.into()))
+                .collect();
+            settings.insert(key.into(), Value::Array(names));
+            continue;
+        }
         let options: Vec<Value> = presets.iter().map(|s| Value::String((*s).into())).collect();
         let current = settings
             .get(key)
@@ -603,7 +621,12 @@ fn settings(
             return Ok(None);
         };
         let value = match key {
-            "background" | "omitClaudeMd" => Value::Bool(
+            "background"
+            | "omitClaudeMd"
+            | "subagent"
+            | "mainAgent"
+            | "excludeDefaultComponents"
+            | "enable_mcp_tools" => Value::Bool(
                 answer
                     .parse::<bool>()
                     .map_err(|_| Failure::usage("Choose true or false."))?,
@@ -1098,7 +1121,7 @@ mod tests {
             let root = std::path::PathBuf::from(root);
             let yes = Args::parse(["--yes".into()]).unwrap();
             assert_eq!(crate::setup::init(&root, &yes).unwrap(), 0);
-            for harness in ["claude-code", "codex"] {
+            for harness in ["claude-code", "codex", "antigravity"] {
                 let args = Args::parse([harness.into(), "--yes".into()]).unwrap();
                 assert_eq!(crate::setup::dispatch(&root, &args).unwrap(), 0);
             }
@@ -1118,6 +1141,7 @@ mod tests {
                     fs::read_to_string(root.join(format!(".claude/agents/{name}.md"))).unwrap()
                 );
                 assert!(!root.join(format!(".codex/agents/{name}.toml")).exists());
+                assert!(!root.join(format!(".agents/agents/{name}.md")).exists());
             }
             return;
         }
@@ -1143,15 +1167,19 @@ mod tests {
             .spawn()
             .unwrap();
         let reload = test_name.contains("reloading_local_catalog");
+        let antigravity = test_name.contains("antigravity");
         let model = if reload {
             "Reload local model catalog\ncustom-model"
         } else {
             "custom-model"
         };
-        let script = format!(
-            "\n{}\nno\n",
-            format!("\n{model}\nhigh\n\n\n").repeat(names.len())
-        );
+        // Destinations are numbered in inventory order: codex, then antigravity.
+        let block = if antigravity {
+            "2\nflash\ninherit\nyes\n1 2\nread_file, run_command\ntrue\n\n".to_owned()
+        } else {
+            format!("1\n{model}\nhigh\n\n\n")
+        };
+        let script = format!("\n{}\nno\n", block.repeat(names.len()));
         child
             .stdin
             .take()
@@ -1191,21 +1219,42 @@ mod tests {
             names.len(),
             "{output}"
         );
+        assert_eq!(
+            output.matches("2. [x] antigravity").count(),
+            names.len(),
+            "The third harness is offered as a destination:\n{output}"
+        );
         for (index, name) in names.iter().enumerate() {
+            let (direction, written) = if antigravity {
+                (
+                    "claude-code -> antigravity",
+                    format!(".agents/agents/{name}.md: model flash, effort inherit"),
+                )
+            } else {
+                (
+                    "claude-code -> codex",
+                    format!(".codex/agents/{name}.toml: model custom-model, effort high"),
+                )
+            };
             assert!(
                 output.contains(&format!(
-                    "Agent {}/{}: {name} | claude-code -> codex | STEP 2/3: Assignments",
+                    "Agent {}/{}: {name} | {direction} | STEP 2/3: Assignments",
                     index + 1,
                     names.len()
                 )),
                 "{output}"
             );
-            assert!(
-                output.contains(&format!(
-                    ".codex/agents/{name}.toml: model custom-model, effort high"
-                )),
+            assert!(output.contains(&written), "{output}");
+        }
+        if antigravity {
+            assert_eq!(
+                output
+                    .matches("tools: [\"read_file\",\"run_command\"]")
+                    .count(),
+                names.len(),
                 "{output}"
             );
+            assert_eq!(output.matches("subagent: true").count(), names.len());
         }
         assert_eq!(
             output
@@ -1216,7 +1265,11 @@ mod tests {
         );
         assert_eq!(
             output
-                .matches("Assignment: model custom-model | effort high")
+                .matches(if antigravity {
+                    "Assignment: model flash | effort inherit"
+                } else {
+                    "Assignment: model custom-model | effort high"
+                })
                 .count(),
             names.len(),
             "{output}"
@@ -1233,6 +1286,13 @@ mod tests {
             );
         }
         assert!(!output.contains('\u{1b}'), "{output}");
+    }
+    #[test]
+    fn antigravity_destination_takes_tools_as_a_list_and_flags_as_true_or_false() {
+        sync_trial(
+            &["reviewer"],
+            "agents::human::tests::antigravity_destination_takes_tools_as_a_list_and_flags_as_true_or_false",
+        );
     }
     #[test]
     fn assignment_heading_keeps_agent_direction_and_step_in_plain_text() {

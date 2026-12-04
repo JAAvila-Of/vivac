@@ -143,6 +143,12 @@
     const fields = {};
     if (harness.harness === 'codex') {
       fields.sandbox_mode = choice(parent,'Sandbox',['','read-only','workspace-write','danger-full-access'],values.sandbox_mode || '');
+    } else if (harness.harness === 'antigravity') {
+      for (const key of ['tools','subagent','mainAgent','excludeDefaultComponents','enable_mcp_tools']) {
+        if (!harness.capabilities.includes(key)) continue;
+        if (key === 'tools') fields[key] = input(parent,key,Array.isArray(values[key]) ? values[key].join(', ') : '');
+        else fields[key] = choice(parent,key,['','true','false'],key in values ? String(values[key]) : '');
+      }
     } else {
       for (const key of ['tools','disallowedTools','permissionMode','maxTurns','background','omitClaudeMd','isolation']) {
         if (!harness.capabilities.includes(key)) continue;
@@ -152,12 +158,13 @@
     }
     return fields;
   }
-  function readSettings(fields) {
+  function readSettings(fields, harness) {
     const values = {};
     for (const [key,field] of Object.entries(fields)) {
       if (!field.value.trim()) continue;
-      if (['background','omitClaudeMd'].includes(key)) values[key] = field.value === 'true';
+      if (['background','omitClaudeMd','subagent','mainAgent','excludeDefaultComponents','enable_mcp_tools'].includes(key)) values[key] = field.value === 'true';
       else if (key === 'maxTurns') values[key] = Number(field.value);
+      else if (harness === 'antigravity' && key === 'tools') values[key] = field.value.split(',').map(name=>name.trim()).filter(Boolean);
       else if (['tools','disallowedTools'].includes(key)) values[key] = field.value.trim();
       else values[key] = field.value.trim();
     }
@@ -309,7 +316,7 @@
         target.name.setAttribute('aria-invalid',name?'false':'true');
         target.custom.setAttribute('aria-invalid',model?'false':'true');
         if (!name || !model) throw new Error(card.name + ': choose a destination name and model identifier.');
-        destinations.push({assignment:{harness:target.harness.harness,name,model,effort:target.effort.value,settings:readSettings(target.settings)},path:target.existing?.path || target.harness.directory + '/' + name + '.' + target.harness.extension,digest:target.existing?.digest || null});
+        destinations.push({assignment:{harness:target.harness.harness,name,model,effort:target.effort.value,settings:readSettings(target.settings,target.harness.harness)},path:target.existing?.path || target.harness.directory + '/' + name + '.' + target.harness.extension,digest:target.existing?.digest || null});
       }
       items.push({agent:card.agent,source:nativeRef(source),destinations});
     }
