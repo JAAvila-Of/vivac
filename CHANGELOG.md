@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0](https://github.com/JAAvila-Of/vivac/compare/v0.22.5...v0.23.0) - 2026-12-04
+
+### Upgrading
+
+Update every vivac that works on a project, CLI, MCP server and session hooks,
+before bringing an Antigravity or OpenCode agent into custody there. On
+Windows, run `vivac update` in a terminal. Once a tree holds one, `0.22.x`
+cannot manage its agents: `vivac agents` stops with "Unsupported agent
+harness.", `vivac doctor` reports custody errors, and every hook adds "Agent
+custody incomplete". The brief, writes and everything else keep working.
+
+`vivac setup antigravity` and `vivac setup opencode` are new; nothing to re-run
+for Claude Code or Codex.
+
+### Added
+
+- *(session)* have the model relay notices the person cannot see ([#354](https://github.com/JAAvila-Of/vivac/pull/354))
+- *(agents)* take OpenCode agents into custody ([#353](https://github.com/JAAvila-Of/vivac/pull/353))
+- *(session)* ask which other sessions are working in this lane ([#352](https://github.com/JAAvila-Of/vivac/pull/352))
+- *(agents)* take Antigravity agents into custody ([#350](https://github.com/JAAvila-Of/vivac/pull/350))
+- *(session)* brief Antigravity again after resume or compaction ([#349](https://github.com/JAAvila-Of/vivac/pull/349))
+- *(setup)* add vivac setup opencode ([#347](https://github.com/JAAvila-Of/vivac/pull/347))
+- *(setup)* add vivac setup antigravity ([#346](https://github.com/JAAvila-Of/vivac/pull/346))
+
+### Fixed
+
+- *(session)* separate a tree copy's hook state from the original ([#351](https://github.com/JAAvila-Of/vivac/pull/351))
+- *(session)* leave Antigravity subagents out of vivac sessions ([#348](https://github.com/JAAvila-Of/vivac/pull/348))
+- *(session)* record a digest of the session id, not the id ([#344](https://github.com/JAAvila-Of/vivac/pull/344))
+
 ## [0.22.5](https://github.com/JAAvila-Of/vivac/compare/v0.22.4...v0.22.5) - 2026-12-02
 
 ### Upgrading
