@@ -7,7 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.22.6](https://github.com/JAAvila-Of/vivac/compare/v0.22.5...v0.22.6) - 2026-12-04
+## [0.23.0](https://github.com/JAAvila-Of/vivac/compare/v0.22.5...v0.23.0) - 2026-12-04
+
+### Upgrading
+
+Update every vivac that works on a project, CLI, MCP server and session hooks,
+before bringing an Antigravity or OpenCode agent into custody there. On
+Windows, run `vivac update` in a terminal. Once a tree holds one, `0.22.x`
+cannot manage its agents: `vivac agents` stops with "Unsupported agent
+harness.", `vivac doctor` reports custody errors, and every hook adds "Agent
+custody incomplete". The brief, writes and everything else keep working.
+
+`vivac setup antigravity` and `vivac setup opencode` are new; nothing to re-run
+for Claude Code or Codex.
 
 ### Added
 
