@@ -330,3 +330,101 @@ fn no_notice_names_a_session_or_a_folder() {
     assert!(!out.contains("session-id"), "{out}");
     assert!(!out.contains(&marker), "{out}");
 }
+
+/// `vivac session others` (`d4222`) run from `dir`, with `own` as the one
+/// session the harness names in the environment, or none at all.
+fn others(f: &Fixture, own: Option<&str>) -> String {
+    let mut cmd = Command::new(BIN);
+    cmd.current_dir(&f.root)
+        .env("VIVAC_HOME", &f.home)
+        .env("TZ", "UTC")
+        .env_remove("CLAUDE_PROJECT_DIR");
+    for name in [
+        "CLAUDE_CODE_SESSION_ID",
+        "CODEX_THREAD_ID",
+        "ANTIGRAVITY_CONVERSATION_ID",
+        "OPENCODE_SESSION_ID",
+    ] {
+        cmd.env_remove(name);
+    }
+    if let Some(own) = own {
+        cmd.env("CLAUDE_CODE_SESSION_ID", own);
+    }
+    let o = cmd.args(["session", "others"]).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+fn session_files(f: &Fixture) -> Vec<(String, SystemTime)> {
+    let mut files: Vec<(String, SystemTime)> = std::fs::read_dir(f.home.join("sessions"))
+        .unwrap()
+        .flatten()
+        .map(|e| {
+            (
+                e.file_name().to_string_lossy().into_owned(),
+                e.metadata().unwrap().modified().unwrap(),
+            )
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+#[test]
+fn others_leaves_out_the_session_the_harness_names() {
+    let f = Fixture::new("others-own");
+    f.plant("own", &f.root, Duration::ZERO);
+    f.plant("other", &f.root.join("sub"), TEN_MINUTES);
+    assert_eq!(
+        others(&f, Some("own")),
+        "  1 other session in this lane ran a hook 10 min ago.\n"
+    );
+}
+
+#[test]
+fn others_lists_every_session_in_the_lane_when_no_harness_names_one() {
+    let f = Fixture::new("others-anonymous");
+    f.plant("old", &f.root, Duration::from_secs(25 * 60));
+    f.plant("recent", &f.root, TEN_MINUTES);
+    assert_eq!(
+        others(&f, None),
+        "  2 sessions in this lane ran a hook in the last 30 min: 10 and 25 min ago.\n  No harness names this shell's session, so its own may be counted here.\n"
+    );
+}
+
+#[test]
+fn others_counts_neither_a_quiet_session_nor_one_in_another_lane() {
+    let f = Fixture::new("others-none");
+    let elsewhere = f.other_tree();
+    f.plant("own", &f.root, Duration::ZERO);
+    f.plant("quiet", &f.root, Duration::from_secs(31 * 60));
+    f.plant("elsewhere", &elsewhere, TEN_MINUTES);
+    assert_eq!(
+        others(&f, Some("own")),
+        "  No other session in this lane ran a hook in the last 30 min.\n"
+    );
+    assert_eq!(
+        others(&f, Some("quiet")),
+        "  1 other session in this lane ran a hook 0 min ago.\n"
+    );
+}
+
+#[test]
+fn others_with_nothing_kept_says_so() {
+    let f = Fixture::new("others-empty");
+    assert_eq!(
+        others(&f, None),
+        "  No session in this lane ran a hook in the last 30 min.\n"
+    );
+}
+
+#[test]
+fn others_writes_nothing_and_leaves_the_next_prompt_its_notice() {
+    let f = Fixture::new("others-reads");
+    f.start(Some("own"));
+    f.plant("other", &f.root, TEN_MINUTES);
+    let before = session_files(&f);
+    others(&f, Some("own"));
+    assert_eq!(session_files(&f), before);
+    assert_eq!(notice_count(&f.prompt(Some("own"))), 1);
+}
