@@ -547,3 +547,55 @@ fn require_release_mode() {
     #[cfg(debug_assertions)]
     panic!("Run this benchmark in release mode.");
 }
+
+fn seeded(root: &std::path::Path) {
+    let mut s = Store::create(root).unwrap();
+    let lock = s.lock_for_write().unwrap();
+    s.append(
+        &lock,
+        crate::lane::MAIN,
+        vec![Body::NodeNoted {
+            node: "t1".into(),
+            note: "founding".into(),
+        }],
+        0,
+        false,
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_copy_of_a_tree_keeps_its_hook_state_apart_from_the_original() {
+    let original = Fixture(std::env::temp_dir().join(format!("vivac-key-{}", crate::id::ulid())));
+    seeded(&original.0);
+    let copy = Fixture(std::env::temp_dir().join(format!("vivac-key-{}", crate::id::ulid())));
+    std::fs::create_dir_all(copy.0.join(crate::store::DIR)).unwrap();
+    std::fs::copy(
+        original.0.join(crate::store::DIR).join(crate::store::LOG),
+        copy.0.join(crate::store::DIR).join(crate::store::LOG),
+    )
+    .unwrap();
+    assert_eq!(
+        crate::store::first_event_id(&original.0),
+        crate::store::first_event_id(&copy.0)
+    );
+    let session = Some("s1".to_string());
+    for s in [&None, &session] {
+        assert_ne!(
+            state_key(&original.0, crate::lane::MAIN, s),
+            state_key(&copy.0, crate::lane::MAIN, s)
+        );
+    }
+}
+
+#[test]
+fn one_tree_reached_by_two_spellings_keeps_one_hook_state() {
+    let f = Fixture(std::env::temp_dir().join(format!("vivac-key-{}", crate::id::ulid())));
+    seeded(&f.0);
+    std::fs::create_dir_all(f.0.join("sub")).unwrap();
+    let second_spelling = f.0.join("sub").join("..");
+    assert_eq!(
+        state_key(&f.0, crate::lane::MAIN, &None),
+        state_key(&second_spelling, crate::lane::MAIN, &None)
+    );
+}

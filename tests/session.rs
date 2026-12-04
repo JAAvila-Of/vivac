@@ -2120,14 +2120,16 @@ fn fnv1a64(data: &[u8]) -> u64 {
 /// Where `session.rs`'s own `cooldown_path` writes this sandbox's turn
 /// state, for the one test that needs to damage it by hand. Mirrors
 /// `state_key` exactly: the project's first event id (read off the log's
-/// own first line, the same field `first_event_id` reads), the lane, and
-/// the session id, hashed the same way.
+/// own first line, the same field `first_event_id` reads), the tree's
+/// canonical folder, the lane, and the session id, hashed the same way.
 fn prompt_state_path(c: &Sandbox, lane: &str, session: &str) -> std::path::PathBuf {
     let log = c.log();
     let first_line = log.lines().next().expect("no first event to key by");
     let v: serde_json::Value = serde_json::from_str(first_line).unwrap();
     let project_id = v["id"].as_str().unwrap();
-    let key = format!("{project_id}\u{0}{lane}\u{0}{session}");
+    let folder = std::fs::canonicalize(&c.0).unwrap();
+    let folder = folder.to_string_lossy();
+    let key = format!("{project_id}\u{0}{folder}\u{0}{lane}\u{0}{session}");
     let hash = fnv1a64(key.as_bytes());
     std::env::temp_dir()
         .join("vivac")
