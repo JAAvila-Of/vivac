@@ -358,6 +358,16 @@ pub fn antigravity() -> ModelCatalog {
     }
 }
 
+/// OpenCode keeps no local model list: a model is named by its provider and
+/// is never read from the machine, so nothing is listed.
+pub fn opencode() -> ModelCatalog {
+    ModelCatalog::empty(
+        "opencode-none",
+        "unavailable",
+        "OpenCode keeps no local model list. Enter a model as provider/model with an optional #variant; availability and runtime access are unverified, and the agent format has no effort setting.",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -542,6 +552,17 @@ mod tests {
         assert!(result.configured_models.is_empty());
         assert!(result.revision.is_none() && result.fetched_at.is_none());
         assert!(result.note.contains("unverified"));
+    }
+
+    #[test]
+    fn opencode_lists_no_models_and_says_how_to_enter_one() {
+        let result = opencode();
+        assert_eq!(result.status, "unavailable");
+        assert!(result.models.is_empty() && result.configured_models.is_empty());
+        assert!(result.revision.is_none() && result.fetched_at.is_none());
+        assert!(result.note.contains("no local model list"));
+        assert!(result.note.contains("provider/model"));
+        assert!(result.note.contains("#variant"));
     }
 
     #[test]

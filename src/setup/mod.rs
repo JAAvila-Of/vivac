@@ -156,10 +156,8 @@ pub fn dispatch(cwd: &Path, a: &Args) -> Result<i32, Failure> {
         Harness::Antigravity => antigravity::run(cwd, a),
         Harness::Opencode => opencode::run(cwd, a),
     }?;
-    // Custom agents are the ones a harness with an agents adapter keeps in
-    // its own files; OpenCode has none yet.
+    // Custom agents are the ones a harness keeps in its own files.
     if code == 0
-        && !matches!(h, Harness::Opencode)
         && !a.has("undo")
         && !a.has("dry-run")
         && doctor::configured(cwd, h.word())

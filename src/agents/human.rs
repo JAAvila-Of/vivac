@@ -505,6 +505,24 @@ fn target_sources(inventory: &Value) -> Result<Vec<Candidate>, Failure> {
     Ok(sources)
 }
 
+/// OpenCode permissions are never asked about in the console, so an OpenCode
+/// file being replaced keeps its own list unless the assignment already
+/// carries one. Says whether it kept them.
+fn keep_replaced_permissions(
+    harness: &str,
+    settings: &mut BTreeMap<String, Value>,
+    existing: &Candidate,
+) -> bool {
+    let kept = existing.settings.get("permissions");
+    match kept {
+        Some(kept) if harness == "opencode" && !settings.contains_key("permissions") => {
+            settings.insert("permissions".into(), kept.clone());
+            true
+        }
+        _ => false,
+    }
+}
+
 fn settings(
     harness: &Value,
     source: &Candidate,
@@ -557,8 +575,16 @@ fn settings(
     if edit != "yes" {
         return Ok(Some(settings));
     }
-    let labels: Vec<_> = capabilities.iter().map(|key| (*key).to_owned()).collect();
-    let defaults: Vec<_> = capabilities
+    // A list of objects does not fit one console answer, so it is never
+    // asked about here: it comes from the earlier assignment or the source,
+    // and a replaced OpenCode file keeps its own.
+    let offered: Vec<_> = capabilities
+        .iter()
+        .copied()
+        .filter(|key| *key != "permissions")
+        .collect();
+    let labels: Vec<_> = offered.iter().map(|key| (*key).to_owned()).collect();
+    let defaults: Vec<_> = offered
         .iter()
         .map(|key| settings.contains_key(*key))
         .collect();
@@ -570,7 +596,7 @@ fn settings(
     else {
         return Ok(None);
     };
-    for (key, selected) in capabilities.into_iter().zip(selected) {
+    for (key, selected) in offered.into_iter().zip(selected) {
         if !selected {
             settings.remove(key);
             continue;
@@ -626,12 +652,13 @@ fn settings(
             | "subagent"
             | "mainAgent"
             | "excludeDefaultComponents"
-            | "enable_mcp_tools" => Value::Bool(
+            | "enable_mcp_tools"
+            | "hidden" => Value::Bool(
                 answer
                     .parse::<bool>()
                     .map_err(|_| Failure::usage("Choose true or false."))?,
             ),
-            "maxTurns" => Value::from(
+            "maxTurns" | "steps" => Value::from(
                 answer
                     .parse::<u64>()
                     .map_err(|_| Failure::usage("Choose a positive turn limit."))?,
@@ -834,7 +861,7 @@ pub(super) fn sync(cwd: &Path, _args: &Args) -> Result<i32, Failure> {
                     )
                 )
             );
-            let Some(settings) = settings(harness, &source, previous)? else {
+            let Some(mut settings) = settings(harness, &source, previous)? else {
                 return cancel();
             };
             let default_name = previous.map(|a| text(a, "name")).unwrap_or(&name);
@@ -896,6 +923,9 @@ pub(super) fn sync(cwd: &Path, _args: &Args) -> Result<i32, Failure> {
                     clean(&name)
                 ))? {
                     return cancel();
+                }
+                if keep_replaced_permissions(harness_name, &mut settings, existing) {
+                    say!("Keeping the existing file's permissions: they are not edited here.");
                 }
             }
             destinations.push(SyncDestination {
@@ -1121,7 +1151,7 @@ mod tests {
             let root = std::path::PathBuf::from(root);
             let yes = Args::parse(["--yes".into()]).unwrap();
             assert_eq!(crate::setup::init(&root, &yes).unwrap(), 0);
-            for harness in ["claude-code", "codex", "antigravity"] {
+            for harness in ["claude-code", "codex", "antigravity", "opencode"] {
                 let args = Args::parse([harness.into(), "--yes".into()]).unwrap();
                 assert_eq!(crate::setup::dispatch(&root, &args).unwrap(), 0);
             }
@@ -1142,6 +1172,7 @@ mod tests {
                 );
                 assert!(!root.join(format!(".codex/agents/{name}.toml")).exists());
                 assert!(!root.join(format!(".agents/agents/{name}.md")).exists());
+                assert!(!root.join(format!(".opencode/agents/{name}.md")).exists());
             }
             return;
         }
@@ -1168,14 +1199,18 @@ mod tests {
             .unwrap();
         let reload = test_name.contains("reloading_local_catalog");
         let antigravity = test_name.contains("antigravity");
+        let opencode = test_name.contains("opencode");
         let model = if reload {
             "Reload local model catalog\ncustom-model"
         } else {
             "custom-model"
         };
-        // Destinations are numbered in inventory order: codex, then antigravity.
+        // Destinations are numbered in inventory order: codex, antigravity,
+        // then opencode.
         let block = if antigravity {
             "2\nflash\ninherit\nyes\n1 2\nread_file, run_command\ntrue\n\n".to_owned()
+        } else if opencode {
+            "3\nanthropic/claude-sonnet-5-5#high\ninherit\nyes\n1 3\nsubagent\n5\n\n".to_owned()
         } else {
             format!("1\n{model}\nhigh\n\n\n")
         };
@@ -1224,11 +1259,21 @@ mod tests {
             names.len(),
             "The third harness is offered as a destination:\n{output}"
         );
+        assert_eq!(
+            output.matches("3. [x] opencode").count(),
+            names.len(),
+            "The fourth harness is offered as a destination:\n{output}"
+        );
         for (index, name) in names.iter().enumerate() {
             let (direction, written) = if antigravity {
                 (
                     "claude-code -> antigravity",
                     format!(".agents/agents/{name}.md: model flash, effort inherit"),
+                )
+            } else if opencode {
+                (
+                    "claude-code -> opencode",
+                    format!(".opencode/agents/{name}.md: model anthropic/claude-sonnet-5-5#high, effort inherit"),
                 )
             } else {
                 (
@@ -1256,6 +1301,15 @@ mod tests {
             );
             assert_eq!(output.matches("subagent: true").count(), names.len());
         }
+        if opencode {
+            assert_eq!(
+                output.matches("mode: \"subagent\"").count(),
+                names.len(),
+                "{output}"
+            );
+            assert_eq!(output.matches("steps: 5").count(), names.len(), "{output}");
+            assert!(!output.contains("] permissions"), "{output}");
+        }
         assert_eq!(
             output
                 .matches("Original model: sonnet | effort inherit")
@@ -1267,6 +1321,8 @@ mod tests {
             output
                 .matches(if antigravity {
                     "Assignment: model flash | effort inherit"
+                } else if opencode {
+                    "Assignment: model anthropic/claude-sonnet-5-5#high | effort inherit"
                 } else {
                     "Assignment: model custom-model | effort high"
                 })
@@ -1293,6 +1349,52 @@ mod tests {
             &["reviewer"],
             "agents::human::tests::antigravity_destination_takes_tools_as_a_list_and_flags_as_true_or_false",
         );
+    }
+    #[test]
+    fn opencode_destination_takes_a_mode_and_a_step_limit_and_never_offers_permissions() {
+        sync_trial(
+            &["reviewer"],
+            "agents::human::tests::opencode_destination_takes_a_mode_and_a_step_limit_and_never_offers_permissions",
+        );
+    }
+    #[test]
+    fn a_replaced_opencode_file_keeps_its_permissions() {
+        let list =
+            serde_json::json!([{"action": "shell", "resource": "git push *", "effect": "deny"}]);
+        let mut existing = Candidate {
+            harness: "opencode".into(),
+            path: ".opencode/agents/reviewer.md".into(),
+            digest: String::new(),
+            name: Some("reviewer".into()),
+            model: None,
+            effort: None,
+            settings: BTreeMap::from([("permissions".to_string(), list.clone())]),
+            unsupported: vec![],
+            problem: None,
+        };
+        let mut settings = BTreeMap::from([("mode".to_string(), Value::from("subagent"))]);
+        assert!(keep_replaced_permissions(
+            "opencode",
+            &mut settings,
+            &existing
+        ));
+        assert_eq!(settings.get("permissions"), Some(&list));
+        let chosen = serde_json::json!([]);
+        let mut settings = BTreeMap::from([("permissions".to_string(), chosen.clone())]);
+        assert!(!keep_replaced_permissions(
+            "opencode",
+            &mut settings,
+            &existing
+        ));
+        assert_eq!(settings.get("permissions"), Some(&chosen));
+        existing.harness = "antigravity".into();
+        let mut settings = BTreeMap::new();
+        assert!(!keep_replaced_permissions(
+            "antigravity",
+            &mut settings,
+            &existing
+        ));
+        assert!(settings.is_empty());
     }
     #[test]
     fn assignment_heading_keeps_agent_direction_and_step_in_plain_text() {

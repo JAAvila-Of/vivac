@@ -570,6 +570,9 @@ pub(crate) fn configured(here: &Path, name: &str) -> bool {
         "codex" => &[".codex/hooks.json", ".codex/config.toml"],
         "claude-code" => &[".claude/settings.json", ".mcp.json"],
         "antigravity" => &[".agents/hooks.json", ".agents/mcp_config.json"],
+        // Only the plugin, as above: plenty of projects keep an opencode.json
+        // without vivac.
+        "opencode" => &[super::opencode::PLUGIN_LABEL],
         _ => return false,
     };
     for relative in files {
@@ -717,8 +720,7 @@ pub(crate) fn run(cwd: &Path, args: &Args) -> Result<i32, Failure> {
         Some((at, detail, status)) => report.add("observed Stop", status, &format!("{at}: {detail}; shared lane evidence on this machine, harness not identified"), if status == "ok" { None } else { Some("Run vivac session end --dry-run to inspect the close hook's result.") }),
         None => report.add("observed Stop", "warning", "no readable close-hook record for this lane on this machine", Some("Let a turn finish in the harness, then run vivac doctor again; vivac session end --dry-run explains the close hook.")),
     }
-    // OpenCode has no agents adapter, so there is nothing to narrow to.
-    match crate::agents::diagnosis(cwd, chosen.filter(|name| *name != "opencode")) {
+    match crate::agents::diagnosis(cwd, chosen) {
         Ok(agents) => {
             let count = |key: &str| agents[key].as_array().map_or(0, Vec::len);
             let errors = count("errors");
