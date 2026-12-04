@@ -226,8 +226,8 @@ pub(super) fn invalid_input(context: &str) {
         "codex" => codex_rejection("vivac rejected this Codex opening because its event or recipient is invalid. No partial context was delivered. Native work can continue; check the hook configuration before relying on project context."),
         // No native event is known, so there is nowhere to put a notice.
         FALLBACK_CONTEXT => {}
-        ANTIGRAVITY_CONTEXT => antigravity_rejection("vivac rejected this Antigravity opening because its event is invalid. No partial context was delivered. Native work can continue; check the hook configuration before relying on project context."),
-        OPENCODE_CONTEXT => opencode_rejection("vivac rejected this OpenCode opening because its input is invalid. No partial context was delivered. Native work can continue; check the plugin before relying on project context."),
+        ANTIGRAVITY_CONTEXT => antigravity_rejection("vivac rejected this Antigravity opening because its event is invalid. No partial context was delivered. Native work can continue; check the hook configuration before relying on project context. Tell the person this at the start of your reply."),
+        OPENCODE_CONTEXT => opencode_rejection("vivac rejected this OpenCode opening because its input is invalid. No partial context was delivered. Native work can continue; check the plugin before relying on project context. Tell the person this at the start of your reply."),
         _ => eprintln!("Unsupported opening context."),
     }
 }
@@ -264,8 +264,9 @@ fn codex_rejection(message: &str) {
 }
 
 /// What Antigravity is told when its opening does not fit, or cannot be built.
-pub(super) const ANTIGRAVITY_TOO_LARGE: &str = "vivac could not deliver the complete opening context within its 60000-byte transport limit. No partial context was delivered. Native work can continue; review vivac rules and vivac brief before relying on project context.";
-pub(super) const ANTIGRAVITY_PREPARATION_FAILED: &str = "vivac could not prepare the complete opening context. No partial context was delivered. Native work can continue; review the diagnostic and restore readable project context before relying on it.";
+/// The app shows the person none of it, so the model is asked to (`d4232`).
+pub(super) const ANTIGRAVITY_TOO_LARGE: &str = "vivac could not deliver the complete opening context within its 60000-byte transport limit. No partial context was delivered. Native work can continue; review vivac rules and vivac brief before relying on project context. Tell the person this at the start of your reply.";
+pub(super) const ANTIGRAVITY_PREPARATION_FAILED: &str = "vivac could not prepare the complete opening context. No partial context was delivered. Native work can continue; review the diagnostic and restore readable project context before relying on it. Tell the person this at the start of your reply.";
 
 /// What Antigravity's hooks take to put one message in the conversation.
 pub(super) fn antigravity_message(text: &str) -> serde_json::Value {
@@ -286,7 +287,8 @@ fn antigravity_rejection(message: &str) {
 }
 
 /// What the OpenCode plugin pushes into the model's context: the text as it
-/// is, with no envelope.
+/// is, with no envelope. The person never sees it, so every one of these asks
+/// the model to tell them (`d4232`).
 fn opencode_rejection(message: &str) {
     outln!("{message}");
 }
@@ -320,7 +322,7 @@ impl Profile {
             Self::ClaudeSession | Self::ClaudeSubagent => outln!("{}", serde_json::json!({"protocol": CLAUDE_PROTOCOL, "status": "rejected", "reason": "too-large"})),
             Self::CodexSession => codex_rejection("vivac could not deliver the complete opening context within its 60000-byte transport limit. No partial context was delivered. Native work can continue; review vivac rules and vivac brief before relying on project context."),
             Self::AntigravitySession => antigravity_rejection(ANTIGRAVITY_TOO_LARGE),
-            Self::OpencodeSession => opencode_rejection("vivac could not deliver the complete opening context within its 60000-byte transport limit. No partial context was delivered. Native work can continue; review vivac rules and vivac brief before relying on project context."),
+            Self::OpencodeSession => opencode_rejection("vivac could not deliver the complete opening context within its 60000-byte transport limit. No partial context was delivered. Native work can continue; review vivac rules and vivac brief before relying on project context. Tell the person this at the start of your reply."),
             Self::CodexSubagent => codex_rejection("vivac rejected this Codex subagent opening because its complete context exceeds the 60000-byte transport limit. No partial context was delivered. Native work can continue; restore complete project context before relying on it."),
         }
     }
@@ -331,7 +333,7 @@ impl Profile {
             Self::ClaudeSession | Self::ClaudeSubagent => outln!("{}", serde_json::json!({"protocol": CLAUDE_PROTOCOL, "status": "rejected", "reason": "preparation-failed"})),
             Self::CodexSession => codex_rejection("vivac could not prepare the complete opening context. No partial context was delivered. Native work can continue; review the diagnostic and restore readable project context before relying on it."),
             Self::AntigravitySession => antigravity_rejection(ANTIGRAVITY_PREPARATION_FAILED),
-            Self::OpencodeSession => opencode_rejection("vivac could not prepare the complete opening context. No partial context was delivered. Native work can continue; review the diagnostic and restore readable project context before relying on it."),
+            Self::OpencodeSession => opencode_rejection("vivac could not prepare the complete opening context. No partial context was delivered. Native work can continue; review the diagnostic and restore readable project context before relying on it. Tell the person this at the start of your reply."),
             Self::CodexSubagent => codex_rejection("vivac rejected this Codex subagent opening because complete project context could not be prepared. No partial context was delivered. Native work can continue; restore readable project context before relying on it."),
         }
     }

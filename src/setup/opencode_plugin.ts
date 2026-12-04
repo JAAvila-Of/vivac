@@ -9,7 +9,8 @@ type Session = { child: boolean; directory: string; opening: string; turn: strin
 const TIMEOUT_MS = 30_000
 const UNREACHABLE =
   "vivac could not run from OpenCode, so this session has no project context from it. " +
-  "Native work can continue; run vivac doctor opencode in the project."
+  "Native work can continue; run vivac doctor opencode in the project. " +
+  "Tell the person this at the start of your reply."
 const TURN_ENDS = new Set([
   "session.execution.succeeded",
   "session.execution.failed",
