@@ -18,8 +18,8 @@ does not upgrade the tree.
 ## Start with two commands
 
 After configuring your project harnesses with `vivac setup claude-code`,
-`vivac setup codex` or `vivac setup antigravity`, list the agents already
-present:
+`vivac setup codex`, `vivac setup antigravity` or `vivac setup opencode`, list
+the agents already present:
 
 ```sh
 vivac agents
@@ -157,7 +157,7 @@ It shares comparison's prompt redaction and 4 MiB aggregate limit.
 
 Setup installs the shared `vivac-agents` skill in
 `.claude/skills/vivac-agents/SKILL.md` for Claude Code and
-`.agents/skills/vivac-agents/SKILL.md` for Codex and Antigravity. Ask your
+`.agents/skills/vivac-agents/SKILL.md` for Codex, Antigravity and OpenCode. Ask your
 session model to use this skill to select agents and destinations, recommend
 assignments, or synchronize later changes. A missing selection is a question, not permission to
 transfer every agent. Later synchronization preserves destination assignments
@@ -225,6 +225,52 @@ Code agent without `tools` may use every tool, while an Antigravity agent
 without `tools` gets a small read-only set, so choose the destination's tools
 explicitly.
 
+## OpenCode agents
+
+OpenCode keeps project agents in `.opencode/agents/<name>.md`: YAML front
+matter and the file's body as the prompt. The agent's id is the file name; a
+`name` in the front matter overrides it, and an agent without one is known by
+its file name. Vivac needs a plain name (letters, digits, `-` and `_`), so a
+file or `name` that is not one is reported as a problem and not imported.
+Besides name, description and prompt, custody represents these fields:
+
+| Field | Value |
+|---|---|
+| `model` | `provider/model`, with an optional `#variant`, or `inherit` |
+| `mode` | `primary`, `subagent` or `all` |
+| `hidden` | true or false |
+| `steps` | a positive whole number |
+| `color` | a six-digit hex color such as `#ff6b6b` |
+| `permissions` | a list of entries with exactly `action`, `resource` and `effect` (`allow`, `ask` or `deny`) |
+
+OpenCode keeps no local model list, so the catalog is empty and says so: type
+the model as `provider/model`, for example `anthropic/claude-sonnet-5-5#high`.
+Vivac refuses a model without a provider, because OpenCode silently drops the
+agent that names one; it cannot tell whether the provider exists. `inherit`
+leaves `model` out of the file. Agents have no effort setting, so `inherit`
+is the only effort they take.
+
+Other fields, such as `temperature`, `top_p`, `tools`, `permission`,
+`maxSteps`, `prompt`, `disable`, `disabled`, `options`, `variant`,
+`request` and `system`, are either sent to the model provider or folded into
+other settings by OpenCode. They are reported as unsupported fields and never
+written. An invalid value, such as a mode that is not one of the three, is
+reported as a problem on the file.
+
+OpenCode also loads agents from the older `.opencode/agent/` folder, from
+subfolders of `.opencode/agents/` and from files whose extension is `.MD` or
+any other capitalization. It reports nothing when it drops an agent. Vivac keeps
+only flat `.opencode/agents/<name>.md` files, so it lists every other file
+OpenCode loads with a problem that says to move it there; none of them can be
+imported or synchronized until you do. Links in these folders are refused, not
+followed.
+
+`permissions` is a list of objects, which does not fit one console answer. The
+console and the Agents page of `vivac web` do not offer to edit it. An OpenCode
+file that sync replaces keeps its own list, and the console says so; it
+also carries a list from an earlier assignment. To change it, edit the
+file, or send it through `vivac agents plan` as a setting.
+
 ## Preserve native prompts between harnesses
 
 Import an existing native agent without asking a model to summarize its prompt:
@@ -267,8 +313,8 @@ from a matching name or silently take over another agent's path.
 For scripted discovery, use `vivac agents scan --json` in the project's lane
 folder. Guided sync already discovers these agents; a separate scan is optional.
 Scan reads project
-agent files in `.codex/agents/`, `.claude/agents/` and `.agents/agents/`,
-including agents added after setup. It reports metadata, fingerprints and unsupported fields;
+agent files in `.codex/agents/`, `.claude/agents/`, `.agents/agents/` and
+`.opencode/agents/`, including agents added after setup. It reports metadata, fingerprints and unsupported fields;
 it does not adopt anything, execute a harness or return prompt bodies.
 Personal configuration and linked directories are outside this scan.
 
@@ -396,7 +442,7 @@ Retirement in the tree does not disable a file the harness can still load.
 Adapters declare their native directory, adapter version, precedence, capabilities,
 metadata inspection, prompt decoding and rendering. The lifecycle uses that interface,
 so a new integration does not need a second custody system. The initial
-adapters cover Codex and Claude Code. An unknown harness or unsupported
+adapters cover Codex, Claude Code, Antigravity and OpenCode. An unknown harness or unsupported
 setting is refused; vivac does not substitute models or permissions.
 Materialization receipts identify the adapter version. Project definitions
 and runtime overrides are distinct: Claude Code project agents take precedence

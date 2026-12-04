@@ -83,12 +83,18 @@ pub fn all() -> Vec<Box<dyn Adapter>> {
                 Box::new(Codex),
                 Box::new(ClaudeCode),
                 Box::new(Antigravity),
+                Box::new(Opencode),
                 Box::new(Example),
             ]
         }
         #[cfg(not(test))]
         {
-            vec![Box::new(Codex), Box::new(ClaudeCode), Box::new(Antigravity)]
+            vec![
+                Box::new(Codex),
+                Box::new(ClaudeCode),
+                Box::new(Antigravity),
+                Box::new(Opencode),
+            ]
         }
     }
 }
@@ -188,6 +194,22 @@ pub(crate) fn backup_native_from_bytes(
                 Some(body.to_owned()),
                 &["name", "description", "model"][..],
                 ANTIGRAVITY_SETTINGS,
+                NO_EFFORT_KEY,
+            )
+        }
+        "opencode" => {
+            let (header, body) = split_frontmatter(text).ok_or_else(refused)?;
+            let mut values: BTreeMap<String, Value> =
+                serde_norway::from_str(header).map_err(|_| refused())?;
+            name_by_stem(&mut values, relative);
+            if values.get("description").and_then(Value::as_str).is_none() {
+                candidate.problem = Some("OpenCode agent description is missing.".into());
+            }
+            (
+                values,
+                Some(body.to_owned()),
+                &["name", "description", "model"][..],
+                OPENCODE_SETTINGS,
                 NO_EFFORT_KEY,
             )
         }
@@ -509,8 +531,13 @@ const ANTIGRAVITY_TOOLS: &[&str] = &[
     "search_web",
     "invoke_subagent",
 ];
-/// Antigravity agents have no effort key, so no field is read as one: an
-/// `effort` field in a file is reported as unsupported instead.
+const OPENCODE_SETTINGS: &[&str] = &["mode", "hidden", "steps", "color", "permissions"];
+const OPENCODE_MODES: &[&str] = &["primary", "subagent", "all"];
+const OPENCODE_EFFECTS: &[&str] = &["allow", "ask", "deny"];
+const OPENCODE_AGENTS: &str = ".opencode/agents";
+const OPENCODE_LEGACY: &str = ".opencode/agent";
+/// Antigravity and OpenCode agents have no effort key, so no field is read as
+/// one: an `effort` field in a file is reported as unsupported instead.
 const NO_EFFORT_KEY: &str = "";
 const CODEX_EFFORTS: &[&str] = &[
     "inherit", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
@@ -975,6 +1002,262 @@ impl Adapter for Antigravity {
     }
 }
 
+pub struct Opencode;
+impl Adapter for Opencode {
+    fn model_catalog(&self, _root: &Path) -> ModelCatalog {
+        super::catalog::opencode()
+    }
+    fn prompt_source(&self, text: &str) -> Result<(String, Option<String>), Failure> {
+        let (header, body) = split_frontmatter(text)
+            .ok_or_else(|| Failure::usage("Native prompt frontmatter is missing."))?;
+        let values: BTreeMap<String, Value> = serde_norway::from_str(header)
+            .map_err(|_| Failure::usage("Native description could not be read."))?;
+        let description = values
+            .get("description")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        Ok((body.to_owned(), description))
+    }
+    fn name(&self) -> &str {
+        "opencode"
+    }
+    fn version(&self) -> &str {
+        "opencode-agent-v1"
+    }
+    fn precedence(&self) -> &str {
+        "Project agent definition; invocation and runtime overrides require separate evidence."
+    }
+    fn directory(&self) -> &str {
+        OPENCODE_AGENTS
+    }
+    fn extension(&self) -> &str {
+        "md"
+    }
+    fn capabilities(&self) -> &[&str] {
+        &["model", "mode", "hidden", "steps", "color", "permissions"]
+    }
+    fn efforts(&self) -> &[&str] {
+        &["inherit"]
+    }
+    fn presets(&self, key: &str) -> &[&str] {
+        match key {
+            "mode" => OPENCODE_MODES,
+            "hidden" => FLAGS,
+            _ => &[],
+        }
+    }
+    fn validate(&self, assignment: &Assignment) -> Result<(), Failure> {
+        validate_common(assignment, self.name(), self.efforts())?;
+        // OpenCode drops an agent whose model has no provider, without a word.
+        if assignment.model != "inherit" && !opencode_model(&assignment.model) {
+            return Err(Failure::usage(
+                "OpenCode agents take the model inherit or provider/model with an optional #variant.",
+            ));
+        }
+        for (key, value) in &assignment.settings {
+            let valid = match key.as_str() {
+                "mode" => value
+                    .as_str()
+                    .is_some_and(|mode| OPENCODE_MODES.contains(&mode)),
+                "hidden" => value.as_bool().is_some(),
+                "steps" => value.as_u64().is_some_and(|steps| steps > 0),
+                "color" => value.as_str().is_some_and(opencode_color),
+                "permissions" => opencode_permissions(value),
+                _ => false,
+            };
+            if !valid {
+                return Err(Failure::usage("Unsupported OpenCode agent setting."));
+            }
+        }
+        Ok(())
+    }
+    /// Every file OpenCode loads: the flat folder, the folders inside it and the
+    /// legacy folder, in any case of the extension.
+    fn paths(&self, root: &Path) -> Result<Vec<String>, Failure> {
+        let mut paths = Vec::new();
+        for directory in [OPENCODE_AGENTS, OPENCODE_LEGACY] {
+            collect_agent_files(root, directory, directory, &mut paths)?;
+        }
+        paths.sort();
+        Ok(paths)
+    }
+    fn inspect(&self, root: &Path, relative: &str) -> Result<Candidate, Failure> {
+        let directory = if relative.starts_with(&format!("{OPENCODE_LEGACY}/")) {
+            OPENCODE_LEGACY
+        } else {
+            OPENCODE_AGENTS
+        };
+        let bytes = read_native(root, relative, directory)?;
+        let mut candidate = empty_candidate(self.name(), relative, &bytes);
+        let header = std::str::from_utf8(&bytes)
+            .ok()
+            .and_then(split_frontmatter)
+            .map(|(header, _)| header);
+        if let Some(mut values) =
+            header.and_then(|s| serde_norway::from_str::<BTreeMap<String, Value>>(s).ok())
+        {
+            name_by_stem(&mut values, relative);
+            metadata(
+                &mut candidate,
+                &values,
+                &["name", "description", "model"],
+                OPENCODE_SETTINGS,
+                NO_EFFORT_KEY,
+            );
+            if values.get("description").and_then(Value::as_str).is_none() {
+                candidate.problem = Some("OpenCode agent description is missing.".into());
+            }
+        } else {
+            candidate.problem = Some("Invalid OpenCode agent frontmatter or UTF-8.".into());
+        }
+        if !is_flat_agent(relative) {
+            candidate.problem = Some(
+                "OpenCode loads this agent, but vivac keeps agents only as a flat .opencode/agents/<name>.md file; move it there."
+                    .into(),
+            );
+        }
+        validate_candidate(self, &mut candidate);
+        Ok(candidate)
+    }
+    fn render(
+        &self,
+        agent: &str,
+        revision: &str,
+        definition: &Definition,
+        assignment: &Assignment,
+        prompt: Option<&str>,
+    ) -> Result<String, Failure> {
+        self.validate(assignment)?;
+        let mut values = assignment.settings.clone();
+        values.insert("name".into(), Value::String(assignment.name.clone()));
+        values.insert(
+            "description".into(),
+            Value::String(definition.contract.purpose.clone()),
+        );
+        if assignment.model != "inherit" {
+            values.insert("model".into(), Value::String(assignment.model.clone()));
+        }
+        let yaml = serde_norway::to_string(&values)
+            .map_err(|_| Failure::usage("The agent assignment cannot be rendered as YAML."))?;
+        if let Some(prompt) = prompt {
+            return Ok(format!(
+                "---\n# vivac agent={agent} revision={revision} adapter={}\n{yaml}---\n{prompt}",
+                self.version()
+            ));
+        }
+        Ok(format!(
+            "---\n{yaml}---\n<!-- vivac agent={agent} revision={revision} adapter={} -->\n\n{}",
+            self.version(),
+            contract_text(&definition.contract)
+        ))
+    }
+}
+
+/// An agent without a `name` is known by its file name, as OpenCode does.
+fn name_by_stem(values: &mut BTreeMap<String, Value>, relative: &str) {
+    if values.contains_key("name") {
+        return;
+    }
+    if let Some(stem) = Path::new(relative).file_stem().and_then(|s| s.to_str()) {
+        values.insert("name".into(), Value::String(stem.into()));
+    }
+}
+
+/// Only a lowercase `.md` file directly in the agents folder can be kept.
+fn is_flat_agent(relative: &str) -> bool {
+    relative
+        .strip_prefix(&format!("{OPENCODE_AGENTS}/"))
+        .is_some_and(|name| !name.contains('/') && name.ends_with(".md"))
+}
+
+/// `provider/model` with an optional `#variant`, and nothing else. The model
+/// may hold slashes of its own, as `openrouter/google/<model>` does: OpenCode
+/// splits at the first one.
+fn opencode_model(model: &str) -> bool {
+    if model.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    let (name, variant) = match model.split_once('#') {
+        Some((name, variant)) => (name, Some(variant)),
+        None => (model, None),
+    };
+    if variant.is_some_and(|variant| variant.is_empty() || variant.contains('#')) {
+        return false;
+    }
+    name.split_once('/')
+        .is_some_and(|(provider, id)| !provider.is_empty() && !id.is_empty())
+}
+
+/// A six digit hexadecimal value; OpenCode ignores a theme name.
+fn opencode_color(text: &str) -> bool {
+    text.len() == 7 && text.starts_with('#') && text[1..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Each entry holds exactly an action, a resource and an effect.
+fn opencode_permissions(value: &Value) -> bool {
+    value.as_array().is_some_and(|entries| {
+        entries.iter().all(|entry| {
+            entry.as_object().is_some_and(|fields| {
+                fields.len() == 3
+                    && ["action", "resource"].iter().all(|key| {
+                        fields
+                            .get(*key)
+                            .and_then(Value::as_str)
+                            .is_some_and(|text| !text.is_empty())
+                    })
+                    && fields
+                        .get("effect")
+                        .and_then(Value::as_str)
+                        .is_some_and(|effect| OPENCODE_EFFECTS.contains(&effect))
+            })
+        })
+    })
+}
+
+/// Agent files under one folder at any depth, in any case of the
+/// extension. A link is refused, never followed.
+fn collect_agent_files(
+    root: &Path,
+    top: &str,
+    relative: &str,
+    found: &mut Vec<String>,
+) -> Result<(), Failure> {
+    safe_path(root, relative, top)?;
+    let directory = root.join(relative);
+    if !directory.exists() {
+        // A dangling link must not masquerade as an absent directory.
+        if fs::symlink_metadata(&directory).is_ok() {
+            return Err(Failure::usage("Agent directories must not be links."));
+        }
+        return Ok(());
+    }
+    for entry in fs::read_dir(&directory)? {
+        let entry = entry?;
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            return Err(Failure::usage("An agent filename is not valid UTF-8."));
+        };
+        let metadata = entry.metadata()?;
+        if is_link(&metadata) {
+            return Err(Failure::usage(
+                "Agent paths must not cross symbolic links or reparse points.",
+            ));
+        }
+        let child = format!("{relative}/{name}");
+        if metadata.is_dir() {
+            collect_agent_files(root, top, &child, found)?;
+        } else if metadata.is_file()
+            && Path::new(&name)
+                .extension()
+                .and_then(|s| s.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+        {
+            safe_path(root, &child, top)?;
+            found.push(child);
+        }
+    }
+    Ok(())
+}
+
 fn validate_candidate(adapter: &dyn Adapter, candidate: &mut Candidate) {
     if candidate.problem.is_some() {
         return;
@@ -1416,6 +1699,405 @@ mod tests {
         fs::write(root.join(path), "---\nname: reviewer\n---\nInspect.\n").unwrap();
         let candidate = Antigravity.inspect(&root, path).unwrap();
         assert!(candidate.problem.is_some());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn opencode_with(model: &str, settings: &[(&str, Value)]) -> Assignment {
+        Assignment {
+            harness: "opencode".into(),
+            name: "reviewer".into(),
+            model: model.into(),
+            effort: "inherit".into(),
+            settings: settings
+                .iter()
+                .map(|(key, value)| ((*key).into(), value.clone()))
+                .collect(),
+        }
+    }
+
+    fn opencode_root() -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!("vivac-opencode-{}", crate::id::ulid()));
+        fs::create_dir_all(root.join(".opencode/agents")).unwrap();
+        root
+    }
+
+    fn permission(effect: &str) -> Value {
+        serde_json::json!([{"action": "edit", "resource": "src/**", "effect": effect}])
+    }
+
+    #[test]
+    fn opencode_accepts_inherit_or_a_provider_and_model_with_one_optional_variant() {
+        for model in [
+            "inherit",
+            "anthropic/claude-sonnet-5-5",
+            "anthropic/claude-sonnet-5-5#high",
+            "unknown-provider/x",
+            "ollama/llama3:8b#fast",
+            "openrouter/google/gemini-x#high",
+        ] {
+            assert!(
+                Opencode.validate(&opencode_with(model, &[])).is_ok(),
+                "{model}"
+            );
+        }
+        for model in [
+            "sonnet",
+            "",
+            "/model",
+            "provider/",
+            "a/b#x#y",
+            "a#x/b",
+            "a/b#",
+            "#high",
+            "a/b c",
+            "a/b\t",
+            "a /b",
+            "a/b\n#x",
+            " a/b",
+        ] {
+            assert!(
+                Opencode.validate(&opencode_with(model, &[])).is_err(),
+                "{model:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn opencode_refusal_names_the_accepted_model_form() {
+        let Err(Failure::Usage(message)) = Opencode.validate(&opencode_with("sonnet", &[])) else {
+            panic!("a model without a slash must be refused");
+        };
+        assert!(message.contains("provider/model"), "{message}");
+        assert!(message.contains("#variant"), "{message}");
+    }
+
+    #[test]
+    fn opencode_accepts_only_the_inherit_effort() {
+        let mut assignment = opencode_with("a/b", &[]);
+        assert!(Opencode.validate(&assignment).is_ok());
+        for effort in ["low", "high", ""] {
+            assignment.effort = effort.into();
+            assert!(Opencode.validate(&assignment).is_err(), "{effort}");
+        }
+    }
+
+    #[test]
+    fn opencode_checks_the_type_and_value_of_every_setting() {
+        for (key, value) in [
+            ("mode", Value::String("primary".into())),
+            ("mode", Value::String("subagent".into())),
+            ("mode", Value::String("all".into())),
+            ("hidden", Value::Bool(true)),
+            ("steps", Value::from(3)),
+            ("color", Value::String("#ff6b6b".into())),
+            ("color", Value::String("#ABCDEF".into())),
+            ("permissions", permission("allow")),
+            ("permissions", permission("ask")),
+            ("permissions", permission("deny")),
+            ("permissions", Value::Array(Vec::new())),
+        ] {
+            assert!(
+                Opencode
+                    .validate(&opencode_with("a/b", &[(key, value.clone())]))
+                    .is_ok(),
+                "{key} {value}"
+            );
+        }
+        for (key, value) in [
+            ("mode", Value::String("worker".into())),
+            ("mode", Value::String("Primary".into())),
+            ("mode", Value::Bool(true)),
+            ("hidden", Value::String("true".into())),
+            ("hidden", Value::from(1)),
+            ("steps", Value::from(0)),
+            ("steps", Value::from(-2)),
+            ("steps", Value::from(1.5)),
+            ("steps", Value::String("3".into())),
+            ("color", Value::String("red".into())),
+            ("color", Value::String("ff6b6b".into())),
+            ("color", Value::String("#fff".into())),
+            ("color", Value::String("#ff6b6bff".into())),
+            ("color", Value::String("#gggggg".into())),
+            ("color", Value::Bool(true)),
+            ("permissions", permission("maybe")),
+            ("permissions", Value::String("allow".into())),
+            ("permissions", serde_json::json!({"edit": "allow"})),
+            ("permissions", serde_json::json!(["edit"])),
+            (
+                "permissions",
+                serde_json::json!([{"action": "edit", "resource": "*"}]),
+            ),
+            (
+                "permissions",
+                serde_json::json!([{"action": "", "resource": "*", "effect": "allow"}]),
+            ),
+            (
+                "permissions",
+                serde_json::json!([{"action": "edit", "resource": "", "effect": "allow"}]),
+            ),
+            (
+                "permissions",
+                serde_json::json!([{"action": 1, "resource": "*", "effect": "allow"}]),
+            ),
+            (
+                "permissions",
+                serde_json::json!([{"action": "e", "resource": "*", "effect": "allow", "x": 1}]),
+            ),
+            ("temperature", Value::from(0.2)),
+            ("tools", serde_json::json!({"write": false})),
+            ("disabled", Value::Bool(true)),
+            ("unknown", Value::Bool(true)),
+        ] {
+            assert!(
+                Opencode
+                    .validate(&opencode_with("a/b", &[(key, value.clone())]))
+                    .is_err(),
+                "{key} {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn opencode_renders_name_description_model_and_settings() {
+        let settings = [
+            ("mode", Value::String("subagent".into())),
+            ("color", Value::String("#ff6b6b".into())),
+        ];
+        let assignment = opencode_with("anthropic/claude-sonnet-5-5#high", &settings);
+        let text = Opencode
+            .render(
+                "agent-id",
+                "revision-id",
+                &definition(),
+                &assignment,
+                Some("Inspect the scope.\n"),
+            )
+            .unwrap();
+        assert!(
+            text.starts_with(
+                "---\n# vivac agent=agent-id revision=revision-id adapter=opencode-agent-v1\n"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("name: reviewer\n"), "{text}");
+        assert!(text.contains("description: "), "{text}");
+        assert!(
+            text.contains("model: anthropic/claude-sonnet-5-5#high\n"),
+            "{text}"
+        );
+        assert!(text.contains("mode: subagent\n"), "{text}");
+        assert!(!text.contains("effort"), "{text}");
+        assert!(text.ends_with("---\nInspect the scope.\n"), "{text}");
+        let inherited = Opencode
+            .render(
+                "agent-id",
+                "revision-id",
+                &definition(),
+                &opencode_with("inherit", &[]),
+                None,
+            )
+            .unwrap();
+        assert!(!inherited.contains("model:"), "{inherited}");
+        assert!(inherited.contains("name: reviewer\n"), "{inherited}");
+        assert!(
+            inherited.contains(
+                "<!-- vivac agent=agent-id revision=revision-id adapter=opencode-agent-v1 -->"
+            ),
+            "{inherited}"
+        );
+    }
+
+    #[test]
+    fn opencode_round_trip_keeps_the_type_of_every_setting() {
+        let settings = [
+            ("mode", Value::String("all".into())),
+            ("hidden", Value::Bool(false)),
+            ("steps", Value::from(8)),
+            ("color", Value::String("#00ff7f".into())),
+            ("permissions", permission("ask")),
+        ];
+        let assignment = opencode_with("openai/gpt-5#low", &settings);
+        let root = opencode_root();
+        let text = Opencode
+            .render(
+                "agent-id",
+                "revision-id",
+                &definition(),
+                &assignment,
+                Some("Inspect the scope.\n"),
+            )
+            .unwrap();
+        let path = ".opencode/agents/reviewer.md";
+        fs::write(root.join(path), &text).unwrap();
+        let candidate = Opencode.inspect(&root, path).unwrap();
+        assert!(candidate.problem.is_none(), "{:?}", candidate.problem);
+        assert!(candidate.unsupported.is_empty());
+        assert_eq!(candidate.settings, assignment.settings);
+        assert_eq!(candidate.model.as_deref(), Some("openai/gpt-5#low"));
+        let backup = backup_native_from_bytes("opencode", path, text.as_bytes()).unwrap();
+        assert_eq!(backup.0, candidate);
+        assert_eq!(backup.1.as_deref(), Some("Inspect the scope.\n"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn opencode_names_a_file_without_a_name_by_its_stem() {
+        let root = opencode_root();
+        let path = ".opencode/agents/planner.md";
+        let text = "---\ndescription: Plan.\n---\nPlan the change.\n";
+        fs::write(root.join(path), text).unwrap();
+        let candidate = Opencode.inspect(&root, path).unwrap();
+        assert_eq!(candidate.name.as_deref(), Some("planner"));
+        assert!(candidate.problem.is_none(), "{:?}", candidate.problem);
+        let backup = backup_native_from_bytes("opencode", path, text.as_bytes()).unwrap();
+        assert_eq!(backup.0, candidate);
+        // The name in the header wins over the file name.
+        let text = "---\nname: lead\ndescription: Plan.\n---\nPlan the change.\n";
+        fs::write(root.join(path), text).unwrap();
+        assert_eq!(
+            Opencode.inspect(&root, path).unwrap().name.as_deref(),
+            Some("lead")
+        );
+        // A file name that is not a plain slug is still refused.
+        let bad_name = ".opencode/agents/bad name.md";
+        fs::write(root.join(bad_name), "---\ndescription: Plan.\n---\nPlan.\n").unwrap();
+        let candidate = Opencode.inspect(&root, bad_name).unwrap();
+        assert_eq!(
+            candidate.problem.as_deref(),
+            Some("Missing or unsupported agent name.")
+        );
+        // A header name that is not a plain slug is refused too.
+        fs::write(
+            root.join(path),
+            "---\nname: Team Lead!\ndescription: Plan.\n---\nPlan.\n",
+        )
+        .unwrap();
+        assert_eq!(
+            Opencode.inspect(&root, path).unwrap().problem.as_deref(),
+            Some("Missing or unsupported agent name.")
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn opencode_keeps_a_heading_as_part_of_the_prompt() {
+        let root = opencode_root();
+        let path = ".opencode/agents/reviewer.md";
+        fs::write(
+            root.join(path),
+            "---\nname: reviewer\ndescription: Review.\n---\n# Reviewer\n\nInspect.\n",
+        )
+        .unwrap();
+        assert_eq!(
+            read_prompt(&root, "opencode", path).unwrap(),
+            "# Reviewer\n\nInspect.\n"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn opencode_reports_legacy_and_foreign_keys_as_unsupported() {
+        let root = opencode_root();
+        let path = ".opencode/agents/reviewer.md";
+        fs::write(
+            root.join(path),
+            "---\nname: reviewer\ndescription: Review.\ntemperature: 0.1\ntop_p: 0.5\ntools:\n  write: false\npermission:\n  edit: deny\nmaxSteps: 3\nprompt: x\ndisable: true\ndisabled: true\noptions: {}\nvariant: high\nrequest: {}\nsystem: s\nother: 1\n---\nInspect.\n",
+        )
+        .unwrap();
+        let candidate = Opencode.inspect(&root, path).unwrap();
+        assert_eq!(
+            candidate.unsupported,
+            [
+                "disable",
+                "disabled",
+                "maxSteps",
+                "options",
+                "other",
+                "permission",
+                "prompt",
+                "request",
+                "system",
+                "temperature",
+                "tools",
+                "top_p",
+                "variant"
+            ]
+        );
+        assert!(candidate.settings.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn opencode_lists_every_file_it_loads_and_flags_what_it_cannot_keep() {
+        let root = opencode_root();
+        let header = "---\nname: x\ndescription: Review.\n---\nInspect.\n";
+        let files = [
+            (".opencode/agents/flat.md", true),
+            (".opencode/agents/loud.MD", false),
+            (".opencode/agents/mixed.Md", false),
+            (".opencode/agents/team/a.md", false),
+            (".opencode/agents/team/deep/b.MD", false),
+            (".opencode/agent/old.md", false),
+            (".opencode/agent/SHOUT.MD", false),
+            (".opencode/agent/team/c.md", false),
+        ];
+        for (path, _) in files {
+            fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            fs::write(root.join(path), header).unwrap();
+        }
+        for skipped in [
+            ".opencode/agents/notes.txt",
+            ".opencode/agents/team/notes.txt",
+            ".opencode/agent/readme.markdown",
+            ".opencode/other/z.md",
+        ] {
+            fs::create_dir_all(root.join(skipped).parent().unwrap()).unwrap();
+            fs::write(root.join(skipped), header).unwrap();
+        }
+        let found = Opencode.discover(&root).unwrap();
+        let mut seen: Vec<_> = found.iter().map(|c| c.path.clone()).collect();
+        seen.sort();
+        let mut expected: Vec<_> = files.iter().map(|(path, _)| (*path).to_owned()).collect();
+        expected.sort();
+        assert_eq!(seen, expected);
+        for (path, flat) in files {
+            let candidate = found.iter().find(|c| c.path == path).unwrap();
+            assert_eq!(candidate.harness, "opencode");
+            match (!flat, candidate.problem.as_deref()) {
+                (true, Some(problem)) => {
+                    assert!(
+                        problem.contains("flat .opencode/agents/<name>.md"),
+                        "{problem}"
+                    )
+                }
+                (false, None) => {}
+                (_, problem) => panic!("{path}: {problem:?}"),
+            }
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opencode_refuses_links_in_every_folder_it_reads() {
+        for (folder, name) in [
+            (".opencode/agent", "legacy"),
+            (".opencode/agents/team", "nested"),
+        ] {
+            let root = opencode_root();
+            let outside = root.join("outside");
+            fs::create_dir_all(&outside).unwrap();
+            fs::write(outside.join("x.md"), "---\ndescription: d\n---\nbody\n").unwrap();
+            fs::create_dir_all(root.join(folder).parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&outside, root.join(folder)).unwrap();
+            assert!(Opencode.discover(&root).is_err(), "{name}");
+            fs::remove_dir_all(root).unwrap();
+        }
+        let root = opencode_root();
+        let outside = root.join("outside.md");
+        fs::write(&outside, "---\ndescription: d\n---\nbody\n").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join(".opencode/agents/link.MD")).unwrap();
+        assert!(Opencode.discover(&root).is_err());
         fs::remove_dir_all(root).unwrap();
     }
 }

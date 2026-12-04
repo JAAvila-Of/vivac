@@ -149,6 +149,14 @@
         if (key === 'tools') fields[key] = input(parent,key,Array.isArray(values[key]) ? values[key].join(', ') : '');
         else fields[key] = choice(parent,key,['','true','false'],key in values ? String(values[key]) : '');
       }
+    } else if (harness.harness === 'opencode') {
+      // permissions is a list of objects: the page does not offer to edit it.
+      for (const key of ['mode','hidden','steps','color']) {
+        if (!harness.capabilities.includes(key)) continue;
+        if (key === 'mode') fields[key] = choice(parent,key,['','primary','subagent','all'],values[key] || '');
+        else if (key === 'hidden') fields[key] = choice(parent,key,['','true','false'],key in values ? String(values[key]) : '');
+        else fields[key] = input(parent,key,values[key] === undefined ? '' : String(values[key]));
+      }
     } else {
       for (const key of ['tools','disallowedTools','permissionMode','maxTurns','background','omitClaudeMd','isolation']) {
         if (!harness.capabilities.includes(key)) continue;
@@ -162,12 +170,20 @@
     const values = {};
     for (const [key,field] of Object.entries(fields)) {
       if (!field.value.trim()) continue;
-      if (['background','omitClaudeMd','subagent','mainAgent','excludeDefaultComponents','enable_mcp_tools'].includes(key)) values[key] = field.value === 'true';
-      else if (key === 'maxTurns') values[key] = Number(field.value);
+      if (['background','omitClaudeMd','subagent','mainAgent','excludeDefaultComponents','enable_mcp_tools','hidden'].includes(key)) values[key] = field.value === 'true';
+      else if (key === 'maxTurns' || key === 'steps') values[key] = Number(field.value);
       else if (harness === 'antigravity' && key === 'tools') values[key] = field.value.split(',').map(name=>name.trim()).filter(Boolean);
       else if (['tools','disallowedTools'].includes(key)) values[key] = field.value.trim();
       else values[key] = field.value.trim();
     }
+    return values;
+  }
+  // The page does not offer to edit OpenCode permissions, so an existing file's
+  // list is written back as it is instead of being dropped.
+  function destinationSettings(target) {
+    const values = readSettings(target.settings,target.harness.harness);
+    const kept = target.existing?.settings?.permissions;
+    if (target.harness.harness === 'opencode' && Array.isArray(kept)) values.permissions = kept;
     return values;
   }
   async function compare(card) {
@@ -316,7 +332,7 @@
         target.name.setAttribute('aria-invalid',name?'false':'true');
         target.custom.setAttribute('aria-invalid',model?'false':'true');
         if (!name || !model) throw new Error(card.name + ': choose a destination name and model identifier.');
-        destinations.push({assignment:{harness:target.harness.harness,name,model,effort:target.effort.value,settings:readSettings(target.settings,target.harness.harness)},path:target.existing?.path || target.harness.directory + '/' + name + '.' + target.harness.extension,digest:target.existing?.digest || null});
+        destinations.push({assignment:{harness:target.harness.harness,name,model,effort:target.effort.value,settings:destinationSettings(target)},path:target.existing?.path || target.harness.directory + '/' + name + '.' + target.harness.extension,digest:target.existing?.digest || null});
       }
       items.push({agent:card.agent,source:nativeRef(source),destinations});
     }
