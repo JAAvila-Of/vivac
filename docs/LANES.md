@@ -232,6 +232,20 @@ other one was last seen. It counts sessions of this user on this machine,
 because that is where the files it reads live. The way out it suggests is a
 worktree for each agent: a session that starts in one has a lane of its own.
 
+```sh
+vivac session others
+```
+
+The same question, asked at any time instead of waited for: how many other
+sessions of this lane ran a hook in the last 30 minutes, and how many minutes
+ago each one did. The session the harness names in the environment is left
+out. When the shell names none, or names two because two harnesses are
+nested, every session is counted and the output says that the shell's own
+may be among them. Asking writes nothing, so the next prompt still carries
+its notice. A session that has been quiet for longer than 30 minutes is not
+counted: vivac knows when a session last did something, not whether its
+window is still open.
+
 **`vivac why <id>`** says where each node was born: the lane, the repository
 and the branch. When that branch is not the one you are on now, it says so.
 

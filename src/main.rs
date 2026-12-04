@@ -394,6 +394,7 @@ const USAGE: &str = r#"vivac - provenance of work
                                              with session end and session prompt
     vivac session end   [--hook]              automatic stop at close
           --dry-run  what closing would do, and what the hook last did
+    vivac session others                      other sessions active in this lane
     vivac session prompt [--hook]             a nudge when nothing was written
     vivac session guard --hook               non-blocking opening check; requires --hook
     vivac mcp                                 serve the tree over MCP

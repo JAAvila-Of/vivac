@@ -795,14 +795,51 @@ pub fn dispatch(
     match a.positional(0) {
         Some("start") => start(ctx, a, project),
         Some("end") => end(ctx, a, located),
+        Some("others") if !a.has("hook") => others(located),
         // `prompt` is intercepted in `main.rs`, ahead of every tree lookup
         // this dispatch would otherwise make: `d779`'s whole point is that
         // it never fails the turn, and a `Ctx` that failed to load would
         // have already turned into a non-zero exit before reaching here.
         _ => Err(Failure::usage(
-            "usage: vivac session start|end|prompt [--hook]",
+            "usage: vivac session start|end|prompt [--hook] | vivac session others",
         )),
     }
+}
+
+/// `session others` (`d4222`): the sessions that ran a hook in this lane in
+/// the last 30 minutes, as minutes ago. The session the harness names in
+/// the environment is left out; with none, or with two harnesses at once,
+/// every one is listed and the line says this shell's own may be among
+/// them. Reads only, so the hooks' notice is not spent here.
+fn others(located: &crate::store::Located) -> R {
+    let ids = folder::harness_ids();
+    let own = match ids.as_slice() {
+        [id] => Some(id.as_str()),
+        _ => None,
+    };
+    let minutes = crate::store::store_dir()
+        .map(|store| {
+            folder::working_minutes(&store, own, &located.lane_dir, std::time::SystemTime::now())
+        })
+        .unwrap_or_default();
+    let ago = match minutes.as_slice() {
+        [] => String::new(),
+        [only] => format!("{only} min ago"),
+        [rest @ .., last] => {
+            let rest: Vec<String> = rest.iter().map(u64::to_string).collect();
+            format!("{} and {last} min ago", rest.join(", "))
+        }
+    };
+    let other = if own.is_some() { " other" } else { "" };
+    match minutes.len() {
+        0 => outln!("  No{other} session in this lane ran a hook in the last 30 min."),
+        1 => outln!("  1{other} session in this lane ran a hook {ago}."),
+        n => outln!("  {n}{other} sessions in this lane ran a hook in the last 30 min: {ago}."),
+    }
+    if own.is_none() && !minutes.is_empty() {
+        outln!("  No harness names this shell's session, so its own may be counted here.");
+    }
+    Ok(())
 }
 
 /// `d779`: the thread has to have gone quiet for a while before the nudge

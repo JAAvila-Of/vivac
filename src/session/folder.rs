@@ -143,13 +143,51 @@ fn is_digest(name: &str) -> bool {
 /// with the sessions running and not with the files kept. `None` when there
 /// are none, or when the store cannot be read: no notice, never a failure.
 fn others(store: &Path, session: &str, folder: &Path, now: SystemTime) -> Option<Others> {
-    let own = digest_of(session);
+    let working = working(store, Some(session), folder, now)?;
+    let newest = working.iter().map(|(_, age)| *age).min()?;
+    Some(Others {
+        digests: working.into_iter().map(|(digest, _)| digest).collect(),
+        minutes: newest.as_secs() / 60,
+    })
+}
+
+/// How many whole minutes ago each session working in `folder`'s lane ran a
+/// hook, newest first, leaving out `own` when it is given. For
+/// `session others` (`d4222`): reads the same files [`others`] reads, and
+/// writes nothing, so the next hook's notice is still there to give.
+pub(super) fn working_minutes(
+    store: &Path,
+    own: Option<&str>,
+    folder: &Path,
+    now: SystemTime,
+) -> Vec<u64> {
+    let mut minutes: Vec<u64> = working(store, own, folder, now)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(_, age)| age.as_secs() / 60)
+        .collect();
+    minutes.sort_unstable();
+    minutes
+}
+
+/// Every session but `own` whose kept folder is in `folder`'s lane and was
+/// refreshed within [`ACTIVE_WITHIN`], with how long ago. `None` when the
+/// store or the lane cannot be read.
+fn working(
+    store: &Path,
+    own: Option<&str>,
+    folder: &Path,
+    now: SystemTime,
+) -> Option<Vec<(String, Duration)>> {
+    let own = own.map(digest_of);
     let here = crate::store::locate(folder).ok()??;
-    let mut digests = Vec::new();
-    let mut newest: Option<Duration> = None;
+    let mut found = Vec::new();
     for entry in std::fs::read_dir(store.join(DIR)).ok()?.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if !is_digest(&name) || name == own || !entry.file_type().is_ok_and(|t| t.is_file()) {
+        if !is_digest(&name)
+            || own.as_ref() == Some(&name)
+            || !entry.file_type().is_ok_and(|t| t.is_file())
+        {
             continue;
         }
         let Ok(at) = entry.metadata().and_then(|m| m.modified()) else {
@@ -168,14 +206,10 @@ fn others(store: &Path, session: &str, folder: &Path, now: SystemTime) -> Option
         if crate::anchor::same_folder(&here.root, &there.root)
             && crate::anchor::same_folder(&here.lane_dir, &there.lane_dir)
         {
-            digests.push(name);
-            newest = Some(newest.map_or(age, |n| n.min(age)));
+            found.push((name, age));
         }
     }
-    Some(Others {
-        digests,
-        minutes: newest?.as_secs() / 60,
-    })
+    Some(found)
 }
 
 fn seen_path(store: &Path, session: &str) -> PathBuf {
