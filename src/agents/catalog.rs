@@ -335,6 +335,29 @@ fn claude_at(root: &Path, home: Option<&Path>) -> ModelCatalog {
         note: "Configured local model choices only. Managed model restrictions, supported effort levels and runtime access are unverified; local availableModels is not an operative restriction.".into() }
 }
 
+/// The model names Antigravity documents for custom agents. A fixed list:
+/// nothing is read from the network, the account or the machine.
+pub fn antigravity() -> ModelCatalog {
+    let named = |id: &str, label: &str| ModelOption {
+        id: id.into(),
+        label: label.into(),
+        efforts: Vec::new(),
+        default_effort: None,
+    };
+    ModelCatalog {
+        models: vec![
+            named("flash_lite", "Flash Lite"),
+            named("flash", "Flash"),
+            named("pro", "Pro"),
+        ],
+        ..ModelCatalog::empty(
+            "antigravity-documented",
+            "documented",
+            "Fixed list of the documented model names. No account, network or local file was read; availability and runtime access are unverified, and the agent format has no effort setting.",
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -502,6 +525,23 @@ mod tests {
         .unwrap();
         assert_eq!(codex_at(&root, &home).status, "unavailable");
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn antigravity_lists_the_documented_models_without_reading_anything() {
+        let result = antigravity();
+        assert_eq!(result.status, "documented");
+        assert_eq!(result.source, "antigravity-documented");
+        let names: Vec<_> = result
+            .models
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect();
+        assert_eq!(names, ["flash_lite", "flash", "pro"]);
+        assert!(result.models.iter().all(|model| model.efforts.is_empty()));
+        assert!(result.configured_models.is_empty());
+        assert!(result.revision.is_none() && result.fetched_at.is_none());
+        assert!(result.note.contains("unverified"));
     }
 
     #[test]

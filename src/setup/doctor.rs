@@ -717,12 +717,8 @@ pub(crate) fn run(cwd: &Path, args: &Args) -> Result<i32, Failure> {
         Some((at, detail, status)) => report.add("observed Stop", status, &format!("{at}: {detail}; shared lane evidence on this machine, harness not identified"), if status == "ok" { None } else { Some("Run vivac session end --dry-run to inspect the close hook's result.") }),
         None => report.add("observed Stop", "warning", "no readable close-hook record for this lane on this machine", Some("Let a turn finish in the harness, then run vivac doctor again; vivac session end --dry-run explains the close hook.")),
     }
-    // Antigravity and OpenCode have no agents adapter, so there is nothing to
-    // narrow to.
-    match crate::agents::diagnosis(
-        cwd,
-        chosen.filter(|name| !matches!(*name, "antigravity" | "opencode")),
-    ) {
+    // OpenCode has no agents adapter, so there is nothing to narrow to.
+    match crate::agents::diagnosis(cwd, chosen.filter(|name| *name != "opencode")) {
         Ok(agents) => {
             let count = |key: &str| agents[key].as_array().map_or(0, Vec::len);
             let errors = count("errors");
