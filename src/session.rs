@@ -664,9 +664,9 @@ fn now(a: &Args) -> String {
         .unwrap_or_else(crate::clock::now_rfc3339)
 }
 
-/// The verdict file of this project and lane: one per lane and not per
+/// The verdict file of this tree and lane: one per lane and not per
 /// session, since the person asking has no session id to give. Keyed the
-/// way `d787`'s turn clock is, so it holds no path of the project's own.
+/// way `d787`'s turn clock is.
 fn verdict_path(located: &crate::store::Located) -> std::path::PathBuf {
     let key = state_key(&located.root, &hook_lane(located), &None);
     let hash = crate::setup::fnv1a64(key.as_bytes());
@@ -986,17 +986,20 @@ fn hook_lane(located: &crate::store::Located) -> String {
 /// The turn/cooldown key `prompt` and the `Stop` hook both index their
 /// state by, built the one way so the two can never resolve two different
 /// files for what is really the same thread: the project's own opaque
-/// first identifier, the lane, and the session id the harness sent on
-/// stdin.
+/// first identifier, the tree's folder, the lane, and the session id the
+/// harness sent on stdin.
 ///
-/// The key never carries the project's own path: `first_event_id` is the
-/// log's own opaque first identifier, the same one the registry keys
-/// projects by.
+/// A copy of a tree shares its first identifier with the original, so the
+/// folder is what keeps their state apart (`d4220`). It is canonical, so
+/// two spellings of one folder find one file. Every key goes through a
+/// hash before it names a file, so the folder never reaches a filename.
 fn state_key(root: &std::path::Path, lane: &str, session: &Option<String>) -> String {
     let project_id = crate::store::first_event_id(root).unwrap_or_default();
+    let folder = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let folder = folder.to_string_lossy();
     match session {
-        Some(s) => format!("{project_id}\u{0}{lane}\u{0}{s}"),
-        None => format!("{project_id}\u{0}{lane}"),
+        Some(s) => format!("{project_id}\u{0}{folder}\u{0}{lane}\u{0}{s}"),
+        None => format!("{project_id}\u{0}{folder}\u{0}{lane}"),
     }
 }
 
