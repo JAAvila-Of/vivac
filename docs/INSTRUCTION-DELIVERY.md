@@ -335,6 +335,10 @@ on `PreInvocation`, before every model call, and only the call numbered `0`
 opens a turn; the rest exit before locating a tree. Whatever it injects stays
 in the conversation's history, so it prints nothing when there is nothing new.
 
+In the Antigravity app, a step injected this way reaches the model and is not
+shown to the person. A rejection therefore ends by asking the model to tell
+the person at the start of its reply; whether it does is up to the model.
+
 Antigravity has no event for a resume or a compaction, and nothing in the
 payload marks either. The call that opens a turn therefore keeps a small state
 per conversation outside the tree: a digest-named file holding the identity of
@@ -402,6 +406,13 @@ takes more than 30 seconds, the opening is a fixed line saying that vivac could
 not run, so the agent knows it has no project context. Child sessions, which
 is how OpenCode runs subagents, are skipped: no command runs for them and
 nothing is added to their calls.
+
+A plugin reaches the model and not the person. On OpenCode 2.4.4 its server
+plugin interface offers no toast or notice for the TUI, and a message added
+with `session.synthetic` reached the model while the person, looking at the
+TUI, saw nothing and the history kept nothing. So a rejection and the line
+saying vivac could not run both end by asking the model to tell the person at
+the start of its reply. Whether it does is up to the model.
 
 A control on OpenCode 2.4.4, through `opencode run` in a disposable project with
 its own `VIVAC_HOME`, its own data folders and a minimal environment, checked

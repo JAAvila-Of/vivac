@@ -42,9 +42,11 @@ const PLUGIN_TEXT: &str = include_str!("opencode_plugin.ts");
 const ENTRY_TEXT: &str = r#""vivac": {"type": "local", "command": ["vivac", "mcp"]}"#;
 
 /// FNV-1a digests of the plugin texts earlier versions wrote. A file holding
-/// one of them is ours and is replaced; empty until a version changes the
-/// plugin.
-const PREVIOUS_PLUGINS: &[u64] = &[];
+/// one of them is ours and is replaced.
+const PREVIOUS_PLUGINS: &[u64] = &[
+    // #347, before the unreachable notice asked the model to tell the person.
+    0xaea6e50c49f7b781,
+];
 
 /// What a `vivac.ts` file holds, against what setup writes.
 #[derive(Debug, PartialEq)]

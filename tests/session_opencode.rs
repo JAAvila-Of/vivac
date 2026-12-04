@@ -268,6 +268,13 @@ fn start_with_unreadable_input_is_rejected_by_name_in_plain_text() {
     assert!(stdout.contains("OpenCode"), "{stdout}");
     assert!(stdout.contains("rejected"), "{stdout}");
     assert!(stdout.contains("Native work can continue"), "{stdout}");
+    // The person never sees what the plugin hands the model (f4231, d4232).
+    assert!(
+        stdout
+            .trim_end()
+            .ends_with("Tell the person this at the start of your reply."),
+        "{stdout}"
+    );
     assert!(!stdout.trim_start().starts_with('{'), "{stdout}");
     assert_eq!(w.log(), before);
 }

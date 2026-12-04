@@ -288,6 +288,11 @@ fn start_with_a_foreign_event_name_is_rejected_by_name_without_a_receipt() {
     assert!(message.contains("Antigravity"), "{message}");
     assert!(message.contains("rejected"), "{message}");
     assert!(message.contains("Native work can continue"), "{message}");
+    // The app shows the person none of what the hook injects (f4223, d4232).
+    assert!(
+        message.ends_with("Tell the person this at the start of your reply."),
+        "{message}"
+    );
     assert_eq!(w.log(), before);
 }
 
