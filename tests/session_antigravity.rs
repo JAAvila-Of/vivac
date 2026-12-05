@@ -346,6 +346,11 @@ fn prompt_on_the_first_call_of_a_turn_hands_over_what_there_is_to_say() {
         text.contains("Another session is working in this lane"),
         "{text}"
     );
+    // The app never shows this text to the person, so it asks the model to.
+    assert!(
+        text.contains("keep them apart. Tell the person this at the start of your reply."),
+        "{text}"
+    );
     // The same notice is told once: the next turn has nothing new.
     let (stdout, _, code) = w.prompt("first", r#","invocationNum":0,"initialNumSteps":5"#);
     assert_eq!(code, 0);

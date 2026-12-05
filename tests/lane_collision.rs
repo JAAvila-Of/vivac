@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
 const BIN: &str = env!("CARGO_BIN_EXE_vivac");
-const NOTICE: &str = "  Another session is working in this lane (seen 10 min ago): stack and focus are shared. Start each agent in its own worktree to keep them apart.";
+const NOTICE: &str = "  Another session is working in this lane (seen 10 min ago): stack and focus are shared. Start each agent in its own worktree to keep them apart. Tell the person this at the start of your reply.";
 
 fn unique(name: &str) -> PathBuf {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
