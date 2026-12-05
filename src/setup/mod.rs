@@ -108,10 +108,17 @@ const MOVED_TO_INIT: &[&str] = &["join", "new-tree", "lane-name", "name"];
 /// two commands to paste, not prose.
 fn moved_to_init_tombstone(a: &Args, h: Harness) -> Option<Failure> {
     let flag = MOVED_TO_INIT.iter().find(|f| a.has(f))?;
+    // `f4259`: three of the four take a value, and `init` refuses them
+    // without one, so the command to run shows where it goes.
+    let value = match *flag {
+        "join" => " <name|path>",
+        "lane-name" | "name" => " <name>",
+        _ => "",
+    };
     let message = format!(
         "  --{flag} is vivac init's, not setup's: which tree this folder belongs to \
          reads the same wherever an agent is opened, so it is not a harness's question \
-         to answer.\n\n  Run vivac init --{flag} first, then vivac setup {} here.",
+         to answer.\n\n  Run vivac init --{flag}{value} first, then vivac setup {} here.",
         h.word()
     );
     Some(Failure::Usage(message))
