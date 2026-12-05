@@ -242,7 +242,8 @@ fn write_seen(path: &Path, seen: &[String]) {
 /// or `None` when none does. With `only_new`, `None` too unless some of them
 /// is one this session has not been told about; either way every one of them
 /// is remembered as told. The line carries a number of minutes and nothing
-/// that names a session or a folder.
+/// that names a session or a folder. No harness shows hook output to the
+/// person, so the line asks the model to tell them (`d4238`).
 pub(super) fn collision_notice(
     store: &Path,
     session: &str,
@@ -266,7 +267,7 @@ pub(super) fn collision_notice(
     }
     (fresh || !only_new).then(|| {
         format!(
-            "  Another session is working in this lane (seen {} min ago): stack and focus are shared. Start each agent in its own worktree to keep them apart.",
+            "  Another session is working in this lane (seen {} min ago): stack and focus are shared. Start each agent in its own worktree to keep them apart. Tell the person this at the start of your reply.",
             found.minutes
         )
     })

@@ -295,6 +295,11 @@ fn a_collision_tells_each_of_the_two_sessions_once_in_plain_text() {
     assert_eq!(code, 0, "{stdout}{stderr}");
     assert!(stderr.is_empty(), "{stderr}");
     assert!(stdout.contains(notice), "{stdout}");
+    // The TUI never shows this text to the person, so it asks the model to.
+    assert!(
+        stdout.contains("keep them apart. Tell the person this at the start of your reply."),
+        "{stdout}"
+    );
     assert!(!stdout.trim_start().starts_with('{'), "{stdout}");
     // Each is told once: neither has anything new on the turns after.
     for session in ["first", "second"] {
