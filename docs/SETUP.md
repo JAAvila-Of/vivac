@@ -423,7 +423,9 @@ exit 0 where there is no `.vivac/`. Claude's module producer instead returns
 JSON with `status: absent`, and the command fallback prints nothing. Its
 independent guard checks the module status: a valid `absent` status is silent,
 while a missing or invalid status adds an unverified-context warning, once per
-session. All of them permit native continuation.
+session, except where neither the working folder nor `CLAUDE_PROJECT_DIR` has a
+tree: there it only answers `{"continue":true}`. All of them permit native
+continuation. `vivac mcp` also starts where there is no tree, serving no tools.
 
 ---
 

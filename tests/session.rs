@@ -98,7 +98,8 @@ fn opening_guard_checks_receipts_without_opening_the_tree_or_home() {
             assert_eq!(code, 0, "{stdout}{stderr}");
             assert!(stderr.is_empty(), "{stderr}");
             let response: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-            let expected = if allowed {
+            let expected = if allowed || !seeded {
+                // `f4260`: no tree, nothing to verify.
                 serde_json::json!({"continue":true})
             } else {
                 serde_json::json!({"continue":true,"systemMessage":"Vivac opening context is unverified. Native work can continue; check the integration before relying on project context.","hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"The vivac opening context was not delivered. Before relying on project context, call vivac_brief (MCP) or run vivac brief."}})
@@ -108,6 +109,53 @@ fn opening_guard_checks_receipts_without_opening_the_tree_or_home() {
             assert_eq!(directory_snapshot(c.global_home()), home_before);
         }
     }
+}
+
+fn guard_with_project_dir(c: &Sandbox, project_dir: Option<&std::path::Path>) -> (String, i32) {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_vivac"));
+    command
+        .env_remove("CLAUDE_PROJECT_DIR")
+        .current_dir(&c.0)
+        .env("VIVAC_HOME", c.global_home())
+        .env("TZ", "UTC")
+        .args(["session", "guard", "--hook"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    if let Some(dir) = project_dir {
+        command.env("CLAUDE_PROJECT_DIR", dir);
+    }
+    let (stdout, _, code) = finish_stdin_split(command.spawn().unwrap(), "{}");
+    (stdout, code)
+}
+
+#[test]
+fn guard_is_silent_in_a_folder_with_no_tree() {
+    let c = Sandbox::new_empty("guard-no-tree");
+    let before = directory_snapshot(&c.0);
+    let (stdout, code) = guard_with_project_dir(&c, None);
+    assert_eq!(code, 0);
+    assert_eq!(stdout.trim(), r#"{"continue":true}"#);
+    assert_eq!(directory_snapshot(&c.0), before);
+}
+
+#[test]
+fn guard_still_warns_when_only_the_project_dir_has_a_tree() {
+    let c = Sandbox::new_empty("guard-drifted");
+    let tree = Sandbox::new_seeded("guard-drifted-tree");
+    let (stdout, code) = guard_with_project_dir(&c, Some(&tree.0));
+    assert_eq!(code, 0);
+    let response: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert!(response.get("systemMessage").is_some(), "{stdout}");
+}
+
+#[test]
+fn guard_still_warns_inside_a_tree_with_no_receipt() {
+    let c = Sandbox::new_seeded("guard-in-tree");
+    let (stdout, code) = guard_with_project_dir(&c, None);
+    assert_eq!(code, 0);
+    let response: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert!(response.get("systemMessage").is_some(), "{stdout}");
 }
 
 #[test]

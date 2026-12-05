@@ -1332,7 +1332,7 @@ mod unknown_argument_tests {
 /// One line in, at most one line out. `None` is a notification, which by
 /// definition is not answered: a reply nobody is waiting for would be read as
 /// the answer to whatever comes next.
-fn handle(project: &mut Project, line: &str) -> Option<String> {
+fn handle(project: Option<&mut Project>, line: &str) -> Option<String> {
     let message: Value = match serde_json::from_str(line) {
         Ok(v) => v,
         Err(e) => {
@@ -1362,11 +1362,14 @@ fn handle(project: &mut Project, line: &str) -> Option<String> {
         "ping" => Some(ok(&id, json!({}))),
         "tools/list" => Some(ok(
             &id,
-            json!({ "tools": TOOLS.iter().map(schema).collect::<Vec<_>>() }),
+            json!({ "tools": TOOLS.iter().filter(|_| project.is_some()).map(schema).collect::<Vec<_>>() }),
         )),
-        "tools/call" => Some(match call(project, &params) {
-            Ok(text) => tool_ok(&id, text),
-            Err(e) => tool_error(&id, e.message()),
+        "tools/call" => Some(match project {
+            Some(project) => match call(project, &params) {
+                Ok(text) => tool_ok(&id, text),
+                Err(e) => tool_error(&id, e.message()),
+            },
+            None => tool_error(&id, NO_TREE_TOOLS.to_string()),
         }),
         other => Some(rpc_error(
             &id,
@@ -1375,6 +1378,9 @@ fn handle(project: &mut Project, line: &str) -> Option<String> {
         )),
     }
 }
+
+/// `f4261`: what a call gets where the server runs with no tree.
+const NO_TREE_TOOLS: &str = "No vivac tree here or further up: this folder has no vivac tools.";
 
 /// Writes one reply and flushes it, the two calls `serve` used to make
 /// inline. Pulled out only so the two call sites below share one place to
@@ -1385,6 +1391,17 @@ fn write_reply(output: &mut impl Write, reply: &str) -> std::io::Result<()> {
 }
 
 pub fn serve(root: PathBuf, located: Option<store::Located>) -> R {
+    serve_with(Some((root, located)))
+}
+
+/// `f4261`: a server started in a folder with no tree still starts, so a
+/// user-level declaration does not fail in every unrelated project.
+pub fn serve_without_tree() -> R {
+    eprintln!("vivac mcp: no tree here or further up; serving no tools.");
+    serve_with(None)
+}
+
+fn serve_with(tree: Option<(PathBuf, Option<store::Located>)>) -> R {
     // Every reply on this channel is JSON-RPC read by a program, never a
     // terminal a person is looking at, even where the harness that spawned
     // this process exported `CLICOLOR_FORCE` or `COLUMNS` for its own
@@ -1400,8 +1417,15 @@ pub fn serve(root: PathBuf, located: Option<store::Located>) -> R {
     // every `vivac_brief` call for as long as it lives, not a one-shot
     // echo made for a process that runs once and is gone (`t594`).
     store::mark_resident();
-    let mut registry = Registry::open(vec![root.clone()], vec![], located.map(|l| (root, l)))?;
-    let project = registry.first();
+    let mut registry = match tree {
+        Some((root, located)) => Some(Registry::open(
+            vec![root.clone()],
+            vec![],
+            located.map(|l| (root, l)),
+        )?),
+        None => None,
+    };
+    let mut project = registry.as_mut().map(|r| r.first());
     let stdin = std::io::stdin();
     let mut input = stdin.lock();
     let mut output = std::io::stdout();
@@ -1450,7 +1474,7 @@ pub fn serve(root: PathBuf, located: Option<store::Located>) -> R {
         if line.trim().is_empty() {
             continue;
         }
-        if let Some(reply) = handle(project, line) {
+        if let Some(reply) = handle(project.as_deref_mut(), line) {
             if let Err(e) = write_reply(&mut output, &reply) {
                 eprintln!("vivac mcp: writing to the client failed ({e}), stopping.");
                 return Err(Failure::Io(e));

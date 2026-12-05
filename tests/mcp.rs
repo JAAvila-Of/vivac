@@ -3161,3 +3161,58 @@ fn agent_review_mcp_refuses_stale_targets_without_any_event_or_overwrite() {
         "Changed after the reviewed plan.\n"
     );
 }
+
+#[test]
+fn outside_a_tree_the_server_starts_and_offers_no_tools() {
+    let c = Sandbox::new_empty("mcp-no-tree");
+    let mut child = Command::new(BIN)
+        .current_dir(&c.0)
+        .env("VIVAC_HOME", c.global_home())
+        .env("TZ", "UTC")
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    fn ask(input: &mut ChildStdin, output: &mut BufReader<ChildStdout>, line: &str) -> Value {
+        writeln!(input, "{line}").unwrap();
+        input.flush().unwrap();
+        let mut buf = String::new();
+        output.read_line(&mut buf).unwrap();
+        serde_json::from_str(&buf).unwrap_or_else(|e| {
+            panic!(
+                "not JSON-RPC: {e}
+{buf}"
+            )
+        })
+    }
+    let init = ask(&mut input, &mut output, HELLO);
+    assert_eq!(init["result"]["serverInfo"]["name"], "vivac");
+    writeln!(
+        input,
+        r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#
+    )
+    .unwrap();
+    let list = ask(
+        &mut input,
+        &mut output,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+    );
+    assert_eq!(list["result"]["tools"], json!([]));
+    let call = ask(
+        &mut input,
+        &mut output,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"vivac_brief","arguments":{}}}"#,
+    );
+    assert_eq!(call["result"]["isError"], true);
+    assert_eq!(
+        text_of(&call),
+        "No vivac tree here or further up: this folder has no vivac tools."
+    );
+    drop(input);
+    let status = child.wait().unwrap();
+    assert!(status.success());
+}
