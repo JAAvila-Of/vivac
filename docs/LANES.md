@@ -229,7 +229,10 @@ of this lane has run a hook in the last 30 minutes, and with the next prompt
 the first time a new one turns up, so the session that was there first hears
 about it too. It names no session and no folder, only how many minutes ago the
 other one was last seen. It counts sessions of this user on this machine,
-because that is where the files it reads live. The way out it suggests is a
+because that is where the files it reads live, and only once a session has
+had a turn: a session nobody has written to cannot move the stack yet, and
+some harnesses start sessions of their own that nobody ever writes to, as
+the agent panel in JetBrains IDEs does to check its sign-in. The way out it suggests is a
 worktree for each agent: a session that starts in one has a lane of its own.
 Only the person can act on that. Claude Code and Codex show the person a
 hook's `systemMessage`, so there the prompt hook shows them the notice the

@@ -286,6 +286,8 @@ fn a_collision_tells_each_of_the_two_sessions_once_in_plain_text() {
     let (first_opening, _, code) = w.start("first");
     assert_eq!(code, 0);
     assert!(!first_opening.contains(notice), "{first_opening}");
+    // A session counts as working once it has had a turn.
+    assert_eq!(w.prompt("first").2, 0);
     // The second one arrives to a lane that is already taken: its opening says so.
     let (second_opening, _, code) = w.start("second");
     assert_eq!(code, 0);
@@ -295,6 +297,9 @@ fn a_collision_tells_each_of_the_two_sessions_once_in_plain_text() {
             .contains("keep them apart. Tell the person this at the start of your reply."),
         "{second_opening}"
     );
+    let (stdout, _, code) = w.prompt("second");
+    assert_eq!(code, 0);
+    assert!(!stdout.contains(notice), "{stdout}");
     // The first one is told on its next turn, in plain text.
     let (stdout, stderr, code) = w.prompt("first");
     assert_eq!(code, 0, "{stdout}{stderr}");

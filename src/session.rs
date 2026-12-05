@@ -1132,6 +1132,13 @@ fn prompt_text(n: i64) -> String {
 /// import and synchronization before the nudge. Custody failures are reported
 /// without failing the turn or writing a session trace for this hook.
 pub fn prompt(cwd: &std::path::Path, a: &Args) {
+    if a.has("hook") {
+        if let (Some(store), Some(session)) =
+            (crate::store::store_dir(), HookInput::read(a).session)
+        {
+            folder::had_turn(&store, &session);
+        }
+    }
     if a.opt("context") == Some(opening::ANTIGRAVITY_CONTEXT) {
         return antigravity_prompt(cwd, a);
     }
