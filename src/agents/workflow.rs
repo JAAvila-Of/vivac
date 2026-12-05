@@ -608,14 +608,14 @@ pub(super) fn selection<T: serde::de::DeserializeOwned>(
     let raw = if input.trim_start().starts_with('{') {
         input.to_string()
     } else {
-        // The person chose where to save the file, so the advice is about
-        // where else it can go rather than how to reword it.
-        if let Some(mut finding) = crate::redact::check_field("agent selection path", input) {
-            finding.advice =
-                "Save the selection outside the user home directory, or pass its JSON inline.";
-            return Err(Failure::Redaction(Box::new(finding)));
+        // The path is only read from: nothing keeps it, so the redaction
+        // guard has nothing to protect here (`d4241`). What the file holds
+        // still goes through it.
+        if input.trim().is_empty() || input.len() > 4096 || input.chars().any(char::is_control) {
+            return Err(Failure::usage(
+                "Selection path must be one nonempty line of at most 4096 bytes.",
+            ));
         }
-        checked("agent selection path", input, 4096)?;
         let path = cwd.join(input);
         if fs::metadata(&path)?.len() > 128 * 1024 {
             return Err(Failure::usage("Selection exceeds its 128 KiB limit."));

@@ -323,25 +323,31 @@ fn three_custom_agents_transfer_together_and_reviewed_changes_can_be_resolved() 
 }
 
 #[test]
-fn a_refused_selection_path_says_it_was_the_path_and_how_to_pass_it_instead() {
+fn a_selection_file_under_a_home_directory_is_read() {
     let c = Sandbox::new_seeded("workflow-selection-path");
+    let chosen = selection(&c);
+    std::fs::create_dir_all(c.0.join("home/somebody")).unwrap();
+    std::fs::write(c.0.join("home/somebody/selection.json"), chosen.to_string()).unwrap();
     let before = c.log();
     let (output, code) = c.run(&[
         "agents",
         "plan",
         "--selection",
-        "/home/somebody/selection.json",
+        "./home/somebody/selection.json",
     ]);
-    assert_eq!(code, 3, "{output}");
-    let error = serde_json::from_str::<Value>(&output).unwrap()["error"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert!(error.contains("agent selection path"), "{error}");
-    assert!(error.contains("user home directory"), "{error}");
-    assert!(error.contains("inline"), "{error}");
-    assert!(!error.contains("somebody"), "{error}");
+    assert_eq!(code, 0, "{output}");
+    assert!(!output.contains("somebody"), "{output}");
     assert_eq!(before, c.log());
+}
+
+#[test]
+fn a_selection_path_still_has_to_be_one_bounded_line() {
+    let c = Sandbox::new_seeded("workflow-selection-shape");
+    let long = "x".repeat(4097);
+    for path in [" ", "a\u{7}b", long.as_str()] {
+        let (output, code) = c.run(&["agents", "plan", "--selection", path]);
+        assert_eq!(code, 2, "{output}");
+    }
 }
 
 #[test]
