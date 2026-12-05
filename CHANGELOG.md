@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.1](https://github.com/JAAvila-Of/vivac/compare/v0.23.0...v0.23.1) - 2026-12-05
+
+### Added
+
+- *(session)* show the person the other-session notice ([#359](https://github.com/JAAvila-Of/vivac/pull/359))
+- *(session)* ask the model to relay the other-session notice ([#355](https://github.com/JAAvila-Of/vivac/pull/355))
+
+### Fixed
+
+- keep the guard hook and the mcp server quiet outside a tree ([#361](https://github.com/JAAvila-Of/vivac/pull/361))
+- *(session)* count a session as working after its first turn ([#360](https://github.com/JAAvila-Of/vivac/pull/360))
+- *(agents)* read a selection file wherever it is saved ([#358](https://github.com/JAAvila-Of/vivac/pull/358))
+- *(agents)* name the field the redaction guard refused ([#357](https://github.com/JAAvila-Of/vivac/pull/357))
+
 ## [0.23.0](https://github.com/JAAvila-Of/vivac/compare/v0.22.5...v0.23.0) - 2026-12-04
 
 ### Upgrading
