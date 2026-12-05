@@ -290,6 +290,11 @@ fn a_collision_tells_each_of_the_two_sessions_once_in_plain_text() {
     let (second_opening, _, code) = w.start("second");
     assert_eq!(code, 0);
     assert!(second_opening.contains(notice), "{second_opening}");
+    assert!(
+        second_opening
+            .contains("keep them apart. Tell the person this at the start of your reply."),
+        "{second_opening}"
+    );
     // The first one is told on its next turn, in plain text.
     let (stdout, stderr, code) = w.prompt("first");
     assert_eq!(code, 0, "{stdout}{stderr}");

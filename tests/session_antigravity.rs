@@ -337,7 +337,14 @@ fn prompt_without_an_invocation_number_says_nothing() {
 fn prompt_on_the_first_call_of_a_turn_hands_over_what_there_is_to_say() {
     let w = Workspace::new("prompt-collision");
     w.start("first");
-    w.start("second");
+    let (opening, _, code) = w.start("second");
+    assert_eq!(code, 0, "{opening}");
+    // The second one's opening says so too, and asks the model to pass it on.
+    let opening = injected(&opening);
+    assert!(
+        opening.contains("keep them apart. Tell the person this at the start of your reply."),
+        "{opening}"
+    );
     let (stdout, stderr, code) = w.prompt("first", r#","invocationNum":0,"initialNumSteps":1"#);
     assert_eq!(code, 0, "{stdout}{stderr}");
     assert!(stderr.is_empty(), "{stderr}");

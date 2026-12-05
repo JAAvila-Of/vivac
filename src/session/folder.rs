@@ -212,8 +212,23 @@ fn working(
     Some(found)
 }
 
-fn seen_path(store: &Path, session: &str) -> PathBuf {
-    store.join(DIR).join(format!("{}.seen", digest_of(session)))
+/// Who a collision notice is for. Each keeps its own record of the sessions
+/// it has been told about, because the model reading a notice in the
+/// opening does not mean the person saw it (`d4243`).
+#[derive(Clone, Copy)]
+pub(super) enum Reader {
+    Model,
+    Person,
+}
+
+fn seen_path(store: &Path, session: &str, reader: Reader) -> PathBuf {
+    let extension = match reader {
+        Reader::Model => "seen",
+        Reader::Person => "shown",
+    };
+    store
+        .join(DIR)
+        .join(format!("{}.{extension}", digest_of(session)))
 }
 
 fn read_seen(path: &Path) -> Vec<String> {
@@ -238,21 +253,21 @@ fn write_seen(path: &Path, seen: &[String]) {
     }
 }
 
-/// The line that tells a session another one works in its lane (`d4167`),
-/// or `None` when none does. With `only_new`, `None` too unless some of them
-/// is one this session has not been told about; either way every one of them
-/// is remembered as told. The line carries a number of minutes and nothing
-/// that names a session or a folder. No harness shows hook output to the
-/// person, so the line asks the model to tell them (`d4238`).
-pub(super) fn collision_notice(
+/// How many minutes ago the newest other session of `folder`'s lane ran a
+/// hook (`d4167`), or `None` when none did. With `only_new`, `None` too
+/// unless one of them has not been told to `reader` yet; either way every
+/// one of them is remembered as told to it. The caller words the notice,
+/// which carries this number and nothing that names a session or a folder.
+pub(super) fn collision_minutes(
     store: &Path,
     session: &str,
     folder: &Path,
     now: SystemTime,
     only_new: bool,
-) -> Option<String> {
+    reader: Reader,
+) -> Option<u64> {
     let found = others(store, session, folder, now)?;
-    let path = seen_path(store, session);
+    let path = seen_path(store, session, reader);
     let mut seen = read_seen(&path);
     let new: Vec<String> = found
         .digests
@@ -265,12 +280,7 @@ pub(super) fn collision_notice(
         seen.extend(new);
         write_seen(&path, &seen);
     }
-    (fresh || !only_new).then(|| {
-        format!(
-            "  Another session is working in this lane (seen {} min ago): stack and focus are shared. Start each agent in its own worktree to keep them apart. Tell the person this at the start of your reply.",
-            found.minutes
-        )
-    })
+    (fresh || !only_new).then_some(found.minutes)
 }
 
 /// The kept folder, if there is one and it is still a folder.

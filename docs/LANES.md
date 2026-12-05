@@ -231,9 +231,12 @@ about it too. It names no session and no folder, only how many minutes ago the
 other one was last seen. It counts sessions of this user on this machine,
 because that is where the files it reads live. The way out it suggests is a
 worktree for each agent: a session that starts in one has a lane of its own.
-Only the person can act on that, and no harness shows them what a hook says,
-so the line ends by asking the model to tell them at the start of its reply.
-Whether it does is up to the model.
+Only the person can act on that. Claude Code and Codex show the person a
+hook's `systemMessage`, so there the prompt hook shows them the notice the
+first time each other session turns up, opening included, while the model
+reads its own copy. Antigravity and OpenCode show the person nothing a hook
+says, so there the model's copy ends by asking it to tell them at the start
+of its reply; whether it does is up to the model.
 
 ```sh
 vivac session others

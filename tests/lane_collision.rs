@@ -10,7 +10,9 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
 const BIN: &str = env!("CARGO_BIN_EXE_vivac");
-const NOTICE: &str = "  Another session is working in this lane (seen 10 min ago): stack and focus are shared. Start each agent in its own worktree to keep them apart. Tell the person this at the start of your reply.";
+const NOTICE: &str = "  Another session is working in this lane (seen 10 min ago): stack and focus are shared. Start each agent in its own worktree to keep them apart.";
+/// What the person sees in Claude Code and Codex, as the hook's `systemMessage` (`d4243`).
+const SHOWN: &str = "vivac: another session worked in this lane 10 min ago and shares its stack and focus. Start each agent in its own worktree to keep them apart.";
 
 fn unique(name: &str) -> PathBuf {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -182,6 +184,21 @@ fn payload(event: &str, source: Option<&str>, session: Option<&str>) -> String {
     v.to_string()
 }
 
+/// A prompt hook's answer, split into what the person is shown and what
+/// the model reads. Plain text is all for the model.
+fn turn(out: &str) -> (Option<String>, String) {
+    if !out.trim_start().starts_with('{') {
+        return (None, out.to_owned());
+    }
+    let v: serde_json::Value = serde_json::from_str(out).unwrap();
+    let shown = v["systemMessage"].as_str().map(str::to_owned);
+    let model = v["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    (shown, model)
+}
+
 fn notice_count(out: &str) -> usize {
     out.matches("Another session is working in this lane")
         .count()
@@ -245,9 +262,22 @@ fn the_first_prompt_after_a_new_session_appears_carries_the_notice_and_the_secon
     assert_eq!(notice_count(&f.prompt(Some("own"))), 0);
     f.plant("second", &f.root, TEN_MINUTES);
     let first = f.prompt(Some("own"));
-    assert!(first.lines().any(|l| l == NOTICE), "{first}");
-    assert_eq!(notice_count(&f.prompt(Some("own"))), 0);
-    assert_eq!(notice_count(&f.prompt(Some("own"))), 0);
+    let (shown, model) = turn(&first);
+    assert_eq!(shown.as_deref(), Some(SHOWN), "{first}");
+    assert!(model.lines().any(|l| l == NOTICE), "{first}");
+    for _ in 0..2 {
+        let next = f.prompt(Some("own"));
+        assert_eq!(notice_count(&next), 0, "{next}");
+        assert_eq!(turn(&next).0, None, "{next}");
+    }
+}
+
+#[test]
+fn a_prompt_with_nothing_to_show_stays_plain_text() {
+    let f = Fixture::new("plain");
+    f.start(Some("own"));
+    let out = f.prompt(Some("own"));
+    assert!(!out.trim_start().starts_with('{'), "{out}");
 }
 
 #[test]
@@ -267,7 +297,12 @@ fn a_session_the_opening_already_announced_is_not_announced_again_by_the_prompt(
     let f = Fixture::new("announced");
     f.plant("other", &f.root, TEN_MINUTES);
     assert_eq!(notice_count(&f.start(Some("own"))), 1);
-    assert_eq!(notice_count(&f.prompt(Some("own"))), 0);
+    // The model read it in the opening; the person has not been shown it yet.
+    let first = f.prompt(Some("own"));
+    assert_eq!(turn(&first).0.as_deref(), Some(SHOWN), "{first}");
+    assert_eq!(notice_count(&first), 0, "{first}");
+    let next = f.prompt(Some("own"));
+    assert_eq!(turn(&next).0, None, "{next}");
 }
 
 #[test]
@@ -327,6 +362,7 @@ fn no_notice_names_a_session_or_a_folder() {
     f.plant("third-session-id", &f.root, TEN_MINUTES);
     let out = f.prompt(Some("own-session-id"));
     assert_eq!(notice_count(&out), 1, "{out}");
+    assert!(turn(&out).0.is_some(), "{out}");
     assert!(!out.contains("session-id"), "{out}");
     assert!(!out.contains(&marker), "{out}");
 }

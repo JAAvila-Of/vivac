@@ -262,9 +262,12 @@ pub fn start(ctx: &mut crate::ops::Ctx, a: &Args, project: &str) -> R {
     let text = crate::brief::to_text(&ctx.tree, &ctx.store.root, &ctx.lane_dir, a, project, true)?;
     print!("{text}");
     reconciliation(&ctx.lane_dir);
-    if let Some(notice) =
-        collision_notice(HookInput::read(a).session.as_deref(), &ctx.lane_dir, false)
-    {
+    if let Some(notice) = collision_notice(
+        HookInput::read(a).session.as_deref(),
+        &ctx.lane_dir,
+        false,
+        false,
+    ) {
         outln!("{notice}");
     }
     // The brief goes out **first**, and the write cannot take it down. A
@@ -315,21 +318,50 @@ pub fn supports_opening_context(context: &str) -> bool {
     opening::supports_context(context)
 }
 
-/// The notice that another session works in `folder`'s lane, for the session
-/// the hook belongs to (`d4167`). `None` without a session id, without a
-/// store, or when there is nothing to say.
+/// The notice that another session works in `folder`'s lane, for the model
+/// of the session the hook belongs to (`d4167`). `None` without a session
+/// id, without a store, or when there is nothing to say. With `pass_on`, for
+/// the harnesses that show the person nothing a hook says, it asks the
+/// model to pass it on (`d4243`).
 fn collision_notice(
     session: Option<&str>,
     folder: &std::path::Path,
     only_new: bool,
+    pass_on: bool,
 ) -> Option<String> {
-    folder::collision_notice(
+    let minutes = folder::collision_minutes(
         &crate::store::store_dir()?,
         session?,
         folder,
         std::time::SystemTime::now(),
         only_new,
-    )
+        folder::Reader::Model,
+    )?;
+    let pass_on = if pass_on {
+        " Tell the person this at the start of your reply."
+    } else {
+        ""
+    };
+    Some(format!(
+        "  Another session is working in this lane (seen {minutes} min ago): stack and focus are shared. Start each agent in its own worktree to keep them apart.{pass_on}"
+    ))
+}
+
+/// The same notice, written for the person, the first time each other
+/// session turns up: Claude Code and Codex show a hook's `systemMessage` to
+/// the person and not to the model (`f4242`, `d4243`).
+fn shown_notice(session: Option<&str>, folder: &std::path::Path) -> Option<String> {
+    let minutes = folder::collision_minutes(
+        &crate::store::store_dir()?,
+        session?,
+        folder,
+        std::time::SystemTime::now(),
+        true,
+        folder::Reader::Person,
+    )?;
+    Some(format!(
+        "vivac: another session worked in this lane {minutes} min ago and shares its stack and focus. Start each agent in its own worktree to keep them apart."
+    ))
 }
 
 /// A `claude-fallback` run whose input already carries the module's receipt:
@@ -424,7 +456,11 @@ fn build_opening(
         }
         Err(_) => {}
     }
-    if let Some(notice) = collision_notice(notice_session, &ctx.lane_dir, false) {
+    let pass_on = matches!(
+        a.opt("context"),
+        Some(opening::ANTIGRAVITY_CONTEXT | opening::OPENCODE_CONTEXT)
+    );
+    if let Some(notice) = collision_notice(notice_session, &ctx.lane_dir, false, pass_on) {
         text.push_str(&notice);
         text.push('\n');
         if too_large(&text) {
@@ -1103,8 +1139,12 @@ pub fn prompt(cwd: &std::path::Path, a: &Args) {
         return opencode_prompt(cwd, a);
     }
     if a.has("hook") {
+        let session = HookInput::read(a).session;
+        if let Some(shown) = shown_notice(session.as_deref(), cwd) {
+            return shown_prompt(cwd, a, session.as_deref(), shown);
+        }
         reconciliation(cwd);
-        if let Some(notice) = collision_notice(HookInput::read(a).session.as_deref(), cwd, true) {
+        if let Some(notice) = collision_notice(session.as_deref(), cwd, true, false) {
             outln!("{notice}");
         }
     }
@@ -1112,6 +1152,27 @@ pub fn prompt(cwd: &std::path::Path, a: &Args) {
         return;
     };
     print!("{text}");
+}
+
+/// [`prompt`] in Claude Code and Codex on a turn with something to show
+/// the person: one JSON answer, whose `systemMessage` they see and whose
+/// `additionalContext` carries to the model what the plain text would have.
+fn shown_prompt(cwd: &std::path::Path, a: &Args, session: Option<&str>, shown: String) {
+    let mut text = reconciliation_text(cwd);
+    if let Some(notice) = collision_notice(session, cwd, true, false) {
+        text.push_str(&notice);
+        text.push('\n');
+    }
+    if let Some(nudge) = prompt_text_for(cwd, a) {
+        text.push_str(&nudge);
+    }
+    let mut response = serde_json::json!({ "systemMessage": shown });
+    let text = text.trim_end_matches('\n');
+    if !text.is_empty() {
+        response["hookSpecificOutput"] =
+            serde_json::json!({"hookEventName": "UserPromptSubmit", "additionalContext": text});
+    }
+    outln!("{response}");
 }
 
 /// Whether this payload is the first model call of a turn: Antigravity runs
@@ -1173,7 +1234,7 @@ fn opencode_prompt(cwd: &std::path::Path, a: &Args) {
 /// told once. Empty when there is nothing to say.
 fn turn_text(cwd: &std::path::Path, a: &Args) -> String {
     let mut text = reconciliation_text(cwd);
-    if let Some(notice) = collision_notice(HookInput::read(a).session.as_deref(), cwd, true) {
+    if let Some(notice) = collision_notice(HookInput::read(a).session.as_deref(), cwd, true, true) {
         text.push_str(&notice);
         text.push('\n');
     }
