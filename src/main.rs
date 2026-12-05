@@ -1268,6 +1268,9 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
             }
             return Ok(0);
         }
+        if cmd == "mcp" {
+            return mcp::serve_without_tree().map(|_| 0);
+        }
         return Err(Failure::NoStore);
     };
     located.visited = visited;

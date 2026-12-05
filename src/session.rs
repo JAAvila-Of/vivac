@@ -211,7 +211,9 @@ pub fn guard() {
     let input: serde_json::Value =
         serde_json::from_str(hook_stdin()).unwrap_or(serde_json::Value::Null);
     let mut response = serde_json::json!({"continue": true});
-    if !opening::valid_receipt(&input) {
+    // `f4260`: user-level hooks run in every folder; with no tree above the
+    // working folder or the project folder there is nothing to verify.
+    if !opening::valid_receipt(&input) && !no_tree_anywhere() {
         let session = input.get("session_id").and_then(serde_json::Value::as_str);
         let key = session.map(opening::session_key);
         let delivered = key
@@ -235,6 +237,24 @@ pub fn guard() {
         }
     }
     outln!("{response}");
+}
+
+/// True only when the walk found no tree from the working folder and none
+/// from `CLAUDE_PROJECT_DIR`. A failed walk counts as "maybe a tree", so the
+/// guard keeps warning. `locate` and not `find_root`, so a linked worktree
+/// outside the folder holding its tree still counts. Read-only.
+fn no_tree_anywhere() -> bool {
+    let mut folders = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        folders.push(cwd);
+    }
+    if let Some(dir) = std::env::var_os("CLAUDE_PROJECT_DIR").filter(|d| !d.is_empty()) {
+        folders.push(std::path::PathBuf::from(dir));
+    }
+    !folders.is_empty()
+        && folders
+            .iter()
+            .all(|p| matches!(crate::store::locate(p), Ok(None)))
 }
 
 const FALLBACK_DELIVERED: &str = "fallback-delivered";
