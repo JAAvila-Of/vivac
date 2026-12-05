@@ -653,7 +653,19 @@ fn lane_name_is_a_tombstone_pointing_at_init() {
         out.contains("--lane-name is vivac init's, not setup's"),
         "{out}"
     );
-    assert!(out.contains("vivac init --lane-name"), "{out}");
+    assert!(out.contains("vivac init --lane-name <name> first"), "{out}");
+}
+
+/// `f4259`: `init --join` refuses to run without the project to join, so
+/// the command the tombstone gives has to carry where that value goes.
+#[test]
+fn join_is_a_tombstone_that_shows_the_value_init_needs() {
+    let c = Sandbox::new_empty("setup-codex-flag-join");
+    c.ok(&["init", "--yes"]);
+    let (out, code) = c.run(&["setup", "codex", "--yes", "--join"]);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("--join is vivac init's, not setup's"), "{out}");
+    assert!(out.contains("vivac init --join <name|path> first"), "{out}");
 }
 
 /// `t640`: `--name` used to be claude-code's own too, and codex's as well.
@@ -665,7 +677,7 @@ fn name_is_a_tombstone_pointing_at_init() {
     let (out, code) = c.run(&["setup", "codex", "--yes", "--name", "IQuorum"]);
     assert_eq!(code, 2, "{out}");
     assert!(out.contains("--name is vivac init's, not setup's"), "{out}");
-    assert!(out.contains("vivac init --name"), "{out}");
+    assert!(out.contains("vivac init --name <name> first"), "{out}");
 }
 
 // ---------------------------------------------------------------------------
