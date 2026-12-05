@@ -118,10 +118,19 @@ impl Fixture {
         names.sort();
         names
     }
-    /// Starts `session` from `dir`, which keeps its folder, then sets the
-    /// modified time of the file it kept to `age` ago.
-    /// file it kept to `age` ago.
+    /// Starts `session` from `dir`, which keeps its folder, gives it one
+    /// turn, then sets the modified time of the file it kept to `age` ago.
     fn plant(&self, session: &str, dir: &Path, age: Duration) {
+        self.plant_session(session, dir, age, true);
+    }
+
+    /// [`Fixture::plant`] without the turn: a session the harness started
+    /// and nobody ever wrote to.
+    fn plant_quiet(&self, session: &str, dir: &Path, age: Duration) {
+        self.plant_session(session, dir, age, false);
+    }
+
+    fn plant_session(&self, session: &str, dir: &Path, age: Duration, turn: bool) {
         let before = self.kept();
         let (out, code) = run(
             dir,
@@ -136,6 +145,15 @@ impl Fixture {
             .filter(|n| !before.contains(n))
             .collect();
         assert_eq!(added.len(), 1, "{added:?}");
+        if turn {
+            let (out, code) = run(
+                dir,
+                &self.home,
+                &["session", "prompt", "--hook"],
+                &payload("UserPromptSubmit", None, Some(session)),
+            );
+            assert_eq!(code, 0, "{out}");
+        }
         std::fs::File::options()
             .write(true)
             .open(self.home.join("sessions").join(&added[0]))
@@ -463,4 +481,29 @@ fn others_writes_nothing_and_leaves_the_next_prompt_its_notice() {
     others(&f, Some("own"));
     assert_eq!(session_files(&f), before);
     assert_eq!(notice_count(&f.prompt(Some("own"))), 1);
+}
+
+#[test]
+fn a_session_that_never_had_a_turn_is_not_counted_until_it_has_one() {
+    let f = Fixture::new("quiet");
+    f.plant_quiet("probe", &f.root, TEN_MINUTES);
+    assert_eq!(notice_count(&f.start(Some("own"))), 0);
+    assert_eq!(
+        others(&f, Some("own")),
+        "  No other session in this lane ran a hook in the last 30 min.\n"
+    );
+    let first = f.prompt(Some("own"));
+    assert_eq!(notice_count(&first), 0, "{first}");
+    assert_eq!(turn(&first).0, None, "{first}");
+    // Its first turn is when it can start moving the stack and the focus.
+    let (out, code) = run(
+        &f.root,
+        &f.home,
+        &["session", "prompt", "--hook"],
+        &payload("UserPromptSubmit", None, Some("probe")),
+    );
+    assert_eq!(code, 0, "{out}");
+    let next = f.prompt(Some("own"));
+    assert_eq!(notice_count(&next), 1, "{next}");
+    assert!(turn(&next).0.is_some(), "{next}");
 }

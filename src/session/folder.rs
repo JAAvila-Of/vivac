@@ -114,6 +114,19 @@ fn kept_path(store: &Path, session: &str) -> PathBuf {
     store.join(DIR).join(digest_of(session))
 }
 
+/// Marks that `session` has had a turn: a person or an agent wrote to it,
+/// so it can start moving the lane's stack and focus. Only a session with a
+/// kept folder is marked. A harness starts sessions of its own that nobody
+/// writes to -- one checks its sign-in that way (`f4250`) -- and
+/// until a turn they are not counted as working in the lane.
+pub(super) fn had_turn(store: &Path, session: &str) {
+    let kept = kept_path(store, session);
+    let mark = kept.with_extension("turn");
+    if kept.is_file() && !mark.exists() {
+        std::fs::write(mark, "").ok();
+    }
+}
+
 fn digest_of(session: &str) -> String {
     let digest = Sha256::digest(format!("vivac.session-folder.v1:{session}").as_bytes());
     format!("{digest:x}")
@@ -170,8 +183,9 @@ pub(super) fn working_minutes(
     minutes
 }
 
-/// Every session but `own` whose kept folder is in `folder`'s lane and was
-/// refreshed within [`ACTIVE_WITHIN`], with how long ago. `None` when the
+/// Every session but `own` whose kept folder is in `folder`'s lane, that
+/// has had a turn and was refreshed within [`ACTIVE_WITHIN`], with how long
+/// ago. `None` when the
 /// store or the lane cannot be read.
 fn working(
     store: &Path,
@@ -194,7 +208,7 @@ fn working(
             continue;
         };
         let age = now.duration_since(at).unwrap_or(Duration::ZERO);
-        if age >= ACTIVE_WITHIN {
+        if age >= ACTIVE_WITHIN || !entry.path().with_extension("turn").is_file() {
             continue;
         }
         let Some(kept) = read_kept(&entry.path()) else {
