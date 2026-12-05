@@ -1000,9 +1000,12 @@ pub(crate) fn response(result: Result<(Value, i32), Failure>) -> (Value, i32) {
                 | Failure::Busy(message)
                 | Failure::NotALane(message) => message,
                 Failure::NewerVivac(_) => "The tree's config requires a newer vivac; update vivac before managing agents. Configuration values are withheld.".into(),
-                Failure::Redaction(_) => {
-                    "The redaction guard refused agent data; nothing was recorded.".into()
-                }
+                // The field names and rules are fixed words, and the advice
+                // too; the sample is left out because it quotes the value.
+                Failure::Redaction(finding) => format!(
+                    "The redaction guard refused the {}: {}; nothing was recorded. {}",
+                    finding.field, finding.rule, finding.advice
+                ),
                 _ => {
                     "Agent custody could not complete the operation; inspect tree and file access."
                         .into()

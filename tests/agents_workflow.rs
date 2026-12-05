@@ -321,3 +321,42 @@ fn three_custom_agents_transfer_together_and_reviewed_changes_can_be_resolved() 
             .contains("Inspect the changed scope.")
     );
 }
+
+#[test]
+fn a_refused_selection_path_says_it_was_the_path_and_how_to_pass_it_instead() {
+    let c = Sandbox::new_seeded("workflow-selection-path");
+    let before = c.log();
+    let (output, code) = c.run(&[
+        "agents",
+        "plan",
+        "--selection",
+        "/home/somebody/selection.json",
+    ]);
+    assert_eq!(code, 3, "{output}");
+    let error = serde_json::from_str::<Value>(&output).unwrap()["error"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(error.contains("agent selection path"), "{error}");
+    assert!(error.contains("user home directory"), "{error}");
+    assert!(error.contains("inline"), "{error}");
+    assert!(!error.contains("somebody"), "{error}");
+    assert_eq!(before, c.log());
+}
+
+#[test]
+fn a_refused_agent_setting_names_the_field_and_never_the_value() {
+    let c = Sandbox::new_seeded("workflow-setting-refused");
+    let mut chosen = selection(&c);
+    let secret = format!("ghp_{}", "b".repeat(36));
+    chosen["items"][0]["destinations"][0]["assignment"]["settings"]["sandbox_mode"] = json!(secret);
+    let (output, code) = c.run(&["agents", "plan", "--selection", &chosen.to_string()]);
+    assert_eq!(code, 3, "{output}");
+    let error = serde_json::from_str::<Value>(&output).unwrap()["error"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(error.contains("agent setting"), "{error}");
+    assert!(!error.contains(&secret), "{error}");
+    assert!(!error.contains("bbbb"), "{error}");
+}

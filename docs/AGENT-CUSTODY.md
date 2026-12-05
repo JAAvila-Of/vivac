@@ -394,7 +394,10 @@ through the reviewed plan.
 Explicit operations and `--json` return JSON. Status returns exit code 1 for pending,
 diverged or unverified assignments; diff and preview sync return 1 when
 materialization work remains. Invalid arguments return 2, redaction refusals 3 and
-file or receipt failures 5. A contract without a bound destination is
+file or receipt failures 5. A redaction refusal names the field and the rule it
+broke, never the value. The guard checks the selection's path as well as its
+contents, so a selection file saved under the user home directory is refused:
+save it elsewhere or pass the JSON inline. A contract without a bound destination is
 reported as `unbound`, never as a loaded configuration.
 
 A native file changed since adoption or the last materialization is a

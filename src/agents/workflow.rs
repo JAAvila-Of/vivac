@@ -608,6 +608,13 @@ pub(super) fn selection<T: serde::de::DeserializeOwned>(
     let raw = if input.trim_start().starts_with('{') {
         input.to_string()
     } else {
+        // The person chose where to save the file, so the advice is about
+        // where else it can go rather than how to reword it.
+        if let Some(mut finding) = crate::redact::check_field("agent selection path", input) {
+            finding.advice =
+                "Save the selection outside the user home directory, or pass its JSON inline.";
+            return Err(Failure::Redaction(Box::new(finding)));
+        }
         checked("agent selection path", input, 4096)?;
         let path = cwd.join(input);
         if fs::metadata(&path)?.len() > 128 * 1024 {
