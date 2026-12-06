@@ -18,6 +18,8 @@ permissions:
 
 jobs:
   test:
+    # The main ruleset requires these check names; the scope must not change them.
+    name: test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
