@@ -15,6 +15,7 @@
 mod agents_notice;
 mod agents_skill;
 mod antigravity;
+mod antigravity_user;
 mod artifacts_skill;
 mod claude_code;
 mod claude_user;
@@ -163,15 +164,12 @@ pub fn dispatch(cwd: &Path, a: &Args) -> Result<i32, Failure> {
         return match h {
             Harness::ClaudeCode => claude_user::run(a),
             Harness::Codex => codex_user::run(a),
+            Harness::Antigravity => antigravity_user::run(a),
             Harness::Opencode => Err(Failure::usage(
                 "vivac setup opencode has no --user mode: OpenCode already reads the project \
                  configuration of the parent folder, so run vivac setup opencode in the folder \
                  that holds the tree.",
             )),
-            Harness::Antigravity => Err(Failure::usage(format!(
-                "--user is not available for {} yet.",
-                h.word()
-            ))),
         };
     }
     let code = match h {

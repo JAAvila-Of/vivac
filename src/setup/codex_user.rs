@@ -21,8 +21,6 @@ use std::path::{Path, PathBuf};
 
 const TRAILING_PARAGRAPH: &str = "The hooks run in every folder Codex opens, and the server is how the agent writes to the tree. Nothing outside Codex's home folder is touched, and no project file is written.";
 
-const WRITTEN_PARAGRAPH: &str = "The vivac server, the four session hooks and the three skills are in Codex's home folder. Nothing outside it was touched, and no project file was written.";
-
 const APPROVAL_PARAGRAPH: &str = "Codex runs a hook only after you approve it, and vivac never writes that approval for you. Open Codex and approve the vivac hooks there.";
 
 const TWICE_SENTENCE: &str = "These folders also have the project setup. Until you remove it, every vivac hook runs twice in that tree and the agent sees vivac's tools twice:";
@@ -107,7 +105,7 @@ fn apply(dir: &Path, a: &Args) -> Result<i32, Failure> {
     super::commit(&g.writes())?;
 
     outln!(
-        "\n{}\n\n{WRITTEN_PARAGRAPH}\n\n{APPROVAL_PARAGRAPH}\n\n{}\n\n{} {}",
+        "\n{}\n\n{APPROVAL_PARAGRAPH}\n\n{}\n\n{} {}",
         style::good(Stream::Out, "Written."),
         codex::hook_paragraph(),
         style::bold(Stream::Out, "Undo:"),

@@ -924,7 +924,7 @@ pub(super) fn skill_conflict() -> String {
     skill_conflict_at(SKILL_LABEL)
 }
 
-fn skill_conflict_at(label: &str) -> String {
+pub(super) fn skill_conflict_at(label: &str) -> String {
     format!(
         "  {label} is already there, and either setup did not write it or\n  \
          it was changed since. setup never overwrites it: move it away, then run\n  \

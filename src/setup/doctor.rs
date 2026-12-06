@@ -703,6 +703,20 @@ pub(crate) fn run(cwd: &Path, args: &Args) -> Result<i32, Failure> {
             );
             continue;
         }
+        if name == "antigravity"
+            && !present
+            && (chosen.is_none() || chosen == Some(name))
+            && super::antigravity_user::installed()
+        {
+            found = true;
+            report.add(
+                "antigravity",
+                "ok",
+                "user-level setup: the hooks and the server are in Antigravity's configuration folder; no project files are needed",
+                None,
+            );
+            continue;
+        }
         if chosen == Some(name) || (chosen.is_none() && present) {
             found = true;
             harness(here, name, &mut report);
