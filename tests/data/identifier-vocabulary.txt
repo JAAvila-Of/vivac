@@ -257,6 +257,7 @@ attributes
 attributing
 audit
 auth
+authenticate
 authenticated
 authentication
 authenticator
@@ -1977,6 +1978,7 @@ lists
 literal
 literals
 live
+liveness
 lo
 load
 loaded
@@ -2535,6 +2537,7 @@ pile
 pillar
 pillars
 pin
+ping
 pinned
 pins
 pipe
@@ -2582,6 +2585,7 @@ pollnval
 pollout
 pollpri
 pollrdhup
+pong
 pop
 popped
 populate

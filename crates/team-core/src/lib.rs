@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub mod signed;
 #[cfg(test)]
 mod tests;
+pub mod transport;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Refused;
