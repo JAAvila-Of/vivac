@@ -10,6 +10,9 @@ license = "MIT OR Apache-2.0"
 default = ["coordinator-probe"]
 coordinator-probe = []
 browser-lab = []
+# Reads a published trust fixture so the service can run before first trust exists.
+# Never part of a release build.
+fixture-trust = []
 
 [dependencies]
 sha2 = "=0.10.9"
@@ -27,3 +30,8 @@ vivac-team-core = { path = "../team-core" }
 [target.'cfg(target_os = "linux")'.dependencies]
 libsqlite3-sys = { version = "=0.39.1", features = ["bundled"] }
 libc = "=0.2.191"
+# The team transport. Linux only, like the store it serves: the profile pins
+# `ring`, and `tls12` stays off so no older protocol is even compiled in.
+rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std"] }
+rustls-webpki = { version = "=0.103.17", default-features = false, features = ["ring", "std"] }
+rcgen = { version = "=0.14.11", default-features = false, features = ["crypto", "ring"] }
