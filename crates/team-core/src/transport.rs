@@ -216,6 +216,31 @@ impl Notice {
     }
 }
 
+/// What an Outcome frame says. Commit-unknown carries no hint, so a frame
+/// that breaks the profile's zero rule cannot be built.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Verdict {
+    Admitted(Notice),
+    ExactRetry(Notice),
+    Conflict(Notice),
+    Refused(Notice),
+    Unavailable(Notice),
+    CommitUnknown,
+}
+
+impl Verdict {
+    pub fn code(&self) -> ResultCode {
+        match self {
+            Self::Admitted(_) => ResultCode::Admitted,
+            Self::ExactRetry(_) => ResultCode::ExactRetry,
+            Self::Conflict(_) => ResultCode::Conflict,
+            Self::Refused(_) => ResultCode::Refused,
+            Self::Unavailable(_) => ResultCode::Unavailable,
+            Self::CommitUnknown => ResultCode::CommitUnknown,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Authenticate {
     pub organization: OrganizationId,
@@ -235,10 +260,7 @@ pub enum Frame {
         request: Vec<u8>,
         signature: [u8; 64],
     },
-    Outcome {
-        code: ResultCode,
-        notice: Notice,
-    },
+    Outcome(Verdict),
     Query,
     Advanced(Notice),
     Ping([u8; 8]),
@@ -289,9 +311,16 @@ impl Frame {
                 payload.extend_from_slice(request);
                 payload.extend_from_slice(signature);
             }
-            Self::Outcome { code, notice } => {
-                payload.push(code.as_byte());
-                notice.append_to(&mut payload);
+            Self::Outcome(verdict) => {
+                payload.push(verdict.code().as_byte());
+                match verdict {
+                    Verdict::Admitted(notice)
+                    | Verdict::ExactRetry(notice)
+                    | Verdict::Conflict(notice)
+                    | Verdict::Refused(notice)
+                    | Verdict::Unavailable(notice) => notice.append_to(&mut payload),
+                    Verdict::CommitUnknown => payload.extend_from_slice(&[0; NOTICE_BYTES]),
+                }
             }
             Self::Query => {}
             Self::Ping(bytes) | Self::Pong(bytes) => payload.extend_from_slice(bytes),
@@ -349,10 +378,15 @@ impl Frame {
                 if code == ResultCode::CommitUnknown && payload[1..].iter().any(|&byte| byte != 0) {
                     return Err(Refused);
                 }
-                Self::Outcome {
-                    code,
-                    notice: Notice::parse(&payload[1..])?,
-                }
+                let notice = Notice::parse(&payload[1..])?;
+                Self::Outcome(match code {
+                    ResultCode::Admitted => Verdict::Admitted(notice),
+                    ResultCode::ExactRetry => Verdict::ExactRetry(notice),
+                    ResultCode::Conflict => Verdict::Conflict(notice),
+                    ResultCode::Refused => Verdict::Refused(notice),
+                    ResultCode::Unavailable => Verdict::Unavailable(notice),
+                    ResultCode::CommitUnknown => Verdict::CommitUnknown,
+                })
             }
             FrameKind::Query => Self::Query,
             FrameKind::Ping => Self::Ping(payload.try_into().map_err(|_| Refused)?),

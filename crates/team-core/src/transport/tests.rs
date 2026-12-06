@@ -98,10 +98,8 @@ fn every_frame() -> Vec<Frame> {
             request: vec![7; 200],
             signature: [9; 64],
         },
-        Frame::Outcome {
-            code: ResultCode::Conflict,
-            notice: notice(),
-        },
+        Frame::Outcome(Verdict::Conflict(notice())),
+        Frame::Outcome(Verdict::CommitUnknown),
         Frame::Query,
         Frame::Advanced(notice()),
         Frame::Ping([1, 2, 3, 4, 5, 6, 7, 8]),
@@ -543,16 +541,21 @@ fn an_outcome_names_one_of_the_six_result_codes() {
         let mut payload = vec![byte];
         payload.extend_from_slice(&[0; 40]);
         let bytes = frame_bytes(5, 0, 41, &payload);
-        assert_eq!(
-            Frame::decode(&bytes).unwrap(),
-            Frame::Outcome {
-                code,
-                notice: Notice {
-                    revision: 0,
-                    digest: [0; 32]
-                }
-            }
-        );
+        let zero = Notice {
+            revision: 0,
+            digest: [0; 32],
+        };
+        let verdict = match code {
+            ResultCode::Admitted => Verdict::Admitted(zero),
+            ResultCode::ExactRetry => Verdict::ExactRetry(zero),
+            ResultCode::Conflict => Verdict::Conflict(zero),
+            ResultCode::Refused => Verdict::Refused(zero),
+            ResultCode::Unavailable => Verdict::Unavailable(zero),
+            ResultCode::CommitUnknown => Verdict::CommitUnknown,
+        };
+        assert_eq!(verdict.code(), code);
+        assert_eq!(Frame::decode(&bytes).unwrap(), Frame::Outcome(verdict));
+        assert_eq!(Frame::Outcome(verdict).encode().unwrap(), bytes);
     }
     for byte in [6, 7, 255] {
         assert_eq!(ResultCode::from_byte(byte), None);
@@ -633,4 +636,16 @@ fn other_result_codes_may_carry_any_revision_and_digest() {
         payload.extend_from_slice(&[0xff; 40]);
         assert!(Frame::decode(&frame_bytes(5, 0, 41, &payload)).is_ok());
     }
+}
+
+#[test]
+fn a_commit_unknown_outcome_carries_zeros_and_decodes_back() {
+    let bytes = Frame::Outcome(Verdict::CommitUnknown).encode().unwrap();
+    assert_eq!(bytes[..HEADER_BYTES], [5, 0, 0, 41]);
+    assert_eq!(bytes[HEADER_BYTES], 5);
+    assert!(bytes[HEADER_BYTES + 1..].iter().all(|&byte| byte == 0));
+    assert_eq!(
+        Frame::decode(&bytes).unwrap(),
+        Frame::Outcome(Verdict::CommitUnknown)
+    );
 }
