@@ -16,23 +16,31 @@ contracts. Until those compose with this one, no deployable service is offered
 
 ## Scope
 
-One coordinator process serves one organization's authority store. A client
-opens one connection, authenticates one device credential, and may then submit
-signed changes and receive notices that the authority revision advanced. The
-profile carries no work events, no content and no content keys. Reading and
-synchronizing the work tree need their own profile.
+One coordinator process serves one organization's authority store, in the
+registered-authority storage format (format 4 of the
+[storage contract](TEAM-AUTHORITY-STORAGE.md)). A client opens one connection,
+authenticates one device credential, and may then submit signed changes and
+receive notices that the authority revision advanced. The profile carries no
+work events, no content and no content keys. Reading authority records and
+synchronizing the work tree need their own profiles.
 
 ## TLS
 
-- TLS 1.3 only. A client or server that negotiates anything else closes the
-  connection.
-- ALPN `vivac-team/1` is required on both sides. A connection without it is
-  closed before any frame.
-- The server presents a single self-signed X.509 certificate whose subject
-  public key is Ed25519. Ed25519 is the only accepted handshake signature
-  scheme. The server requests no client certificate.
-- Cipher suites are the TLS 1.3 suites of the TLS library's default provider.
-  No suite is added or removed by configuration.
+- TLS 1.3 only, with the `ring` cryptographic provider. Cipher suites are
+  `TLS13_AES_128_GCM_SHA256`, `TLS13_AES_256_GCM_SHA384` and
+  `TLS13_CHACHA20_POLY1305_SHA256`. Key exchange groups are X25519 and
+  secp256r1.
+- Every connection performs a full handshake. Session resumption is disabled
+  on both sides: the server issues no tickets and keeps no session cache, and
+  the client stores no sessions. Early data (0-RTT) is never sent or accepted.
+  A resumed handshake would skip the pin check below.
+- ALPN `vivac-team/1` names this profile and its version. Both sides check
+  after the handshake that it was negotiated and close without a frame
+  otherwise. A later profile version uses a new ALPN value.
+- The server presents exactly one X.509 v3 certificate, self-signed, whose
+  subject public key is Ed25519. Ed25519 is the only accepted handshake
+  signature scheme. A chain of any other length is refused. The server requests
+  no client certificate.
 
 The server's TLS key authenticates the endpoint only. It is separate from every
 device and content key and signs nothing in the authority history.
@@ -42,21 +50,22 @@ device and content key and signs nothing in the authority history.
 The pin is the SHA-256 digest of the DER-encoded SubjectPublicKeyInfo of the
 server certificate.
 
-The client compares that digest with the pin it was given, in constant time,
-and refuses the handshake on mismatch before sending any frame. The pin
-replaces certificate-authority validation. The client does not consult the
-operating system's trust store and does not check the host name or validity
-dates. It still requires the handshake signature to verify under the pinned
-key. Intermediate certificates are ignored and never used to validate anything.
+The client compares that digest with the pin it was given and refuses the
+handshake on mismatch before sending any frame. The pin replaces
+certificate-authority validation. The client does not consult the operating
+system's trust store and does not check the host name or validity dates. It
+still requires the handshake signature to verify under the pinned key.
 
 For display and transfer, the pin is written in the same lowercase Crockford
 alphabet as identifiers (`0123456789abcdefghjkmnpqrstvwxyz`). The 256 bits are
-padded with four zero bits to 52 characters and grouped by four with hyphens.
-That is 13 groups and 64 characters in total. The decoder accepts only this
-canonical form.
+followed by four appended zero bits, giving 52 characters, grouped by four with
+hyphens: 13 groups and 64 characters in total. The decoder accepts only this
+canonical form. It refuses uppercase letters, other separators or group sizes,
+and nonzero padding bits.
 
 A changed server key is a changed pin. Version 1 has no rotation: clients learn
-a new pin the same way they learned the first one.
+a new pin the same way they learned the first one. Because resumption is
+disabled, a retired key cannot be used to continue an earlier session.
 
 ## Frames
 
@@ -69,42 +78,66 @@ After the TLS handshake every message is a frame:
 | Length | Unsigned 16-bit integer, big-endian: the payload length. |
 | Payload | Exactly `Length` bytes, at most 16,384. |
 
-A receiver refuses an unknown type, a nonzero reserved byte, a length above
-the limit, a payload that does not decode to exactly its length, or a frame
-that is not valid in the current state. Refusal closes the connection with
-reason 1.
-
-| Type | Name | Sender | Payload |
-|---|---|---|---|
-| 1 | Hello | client | Profile version, unsigned 16-bit big-endian, value 1. |
-| 2 | Challenge | server | 32 random bytes. |
-| 3 | Authenticate | client | Organization, device and credential identifiers, then a 64-byte Ed25519 signature. 142 bytes. |
-| 4 | Session | server | Current revision (unsigned 64-bit big-endian) and checkpoint digest (32 bytes). |
-| 5 | Submit | client | Request kind (one byte), request length (unsigned 16-bit big-endian), canonical request bytes, then the request's 64-byte signature. |
-| 6 | Outcome | server | Result code (one byte), revision (unsigned 64-bit big-endian), checkpoint digest (32 bytes). |
-| 7 | Query | client | Empty. |
-| 8 | Advanced | server | Revision (unsigned 64-bit big-endian) and checkpoint digest (32 bytes). |
-| 9 | Ping | either | 8 bytes chosen by the sender. |
-| 10 | Pong | either | The 8 bytes of the Ping it answers. |
-| 11 | Close | either | Reason code, one byte. |
+| Type | Name | Sender | Payload | Bytes |
+|---|---|---|---|---|
+| 1 | Challenge | server | 32 random bytes. | 32 |
+| 2 | Authenticate | client | Organization, principal, device and credential identifiers, then a 64-byte Ed25519 signature. | 168 |
+| 3 | Session | server | Revision (unsigned 64-bit big-endian) and checkpoint digest (32 bytes). | 40 |
+| 4 | Submit | client | Request kind (one byte), request length (unsigned 16-bit big-endian), canonical request bytes, then the request's 64-byte signature. | 67 + request |
+| 5 | Outcome | server | Result code (one byte), revision, checkpoint digest. | 41 |
+| 6 | Query | client | Empty. | 0 |
+| 7 | Advanced | server | Revision and checkpoint digest. | 40 |
+| 8 | Ping | server | 8 bytes chosen by the server. | 8 |
+| 9 | Pong | client | The 8 bytes of the Ping it answers. | 8 |
+| 10 | Close | either | Reason code, one byte. | 1 |
 
 Identifiers are the canonical 26-byte lowercase Crockford form used by the
 [device-signature boundary](TEAM-IDENTITY-PROTOCOL.md#version-1-signed-bytes).
 There are no separators or lengths between fixed-width fields.
 
-The state machine is linear:
+## States
 
-1. The client sends Hello. A version other than 1 is answered with Close
-   reason 6.
-2. The server sends Challenge.
-3. The client sends Authenticate. On success the server sends Session. On
+1. After the handshake the server sends Challenge.
+2. The client sends Authenticate. On success the server sends Session. On
    failure it sends Close reason 2.
-4. The session is open. The client may send Submit and Query; the server answers
-   each in order with Outcome or Session, respectively. The server may send
-   Advanced at any time. Either side may send Ping, and the other answers with
-   Pong.
+3. The session is open. The client may send Submit and Query. The server
+   answers each, in order, with Outcome or Session respectively. The client
+   sends one Submit at a time and waits for its Outcome before sending another
+   Submit. Query may be sent between Submits.
+4. The server may send Advanced and Ping at any time while the session is
+   open. The client answers each Ping with Pong.
 
-A client sends one Submit at a time and waits for its Outcome.
+A receiver closes the connection with reason 1 on any of these:
+
+- an unknown type or nonzero reserved byte;
+- a length above the limit, or different from the type's fixed size;
+- a payload that does not decode to exactly its length;
+- a frame sent by the wrong side;
+- a frame other than Authenticate before Session;
+- a second Submit before its Outcome;
+- a Pong that does not answer the outstanding Ping.
+
+The revision and digest a client receives on one connection never decrease,
+across Session, Outcome and Advanced.
+
+## Closing
+
+The sender of Close follows it with a TLS `close_notify` and stops reading. The
+receiver does not answer. A receiver treats an unknown reason as reason 1. A
+connection that ends without Close and `close_notify` is a lost connection,
+and any Submit without an Outcome is a lost response.
+
+| Code | Reason |
+|---|---|
+| 0 | Normal close |
+| 1 | Protocol violation |
+| 2 | Authentication refused, or the session's authority ended |
+| 3 | Limit or timeout exceeded |
+| 4 | Server shutting down or store unavailable |
+| 5 | Liveness timeout |
+
+When shutting down, the server finishes the admission in progress and sends
+its Outcome before Close reason 4.
 
 ## Session authentication
 
@@ -114,33 +147,45 @@ The client signs these bytes with the device credential's Ed25519 key:
 |---|---|
 | Domain and version | ASCII `vivac.team.session.v1` followed by one zero byte, 22 bytes. |
 | Organization | 26 bytes. |
+| Principal | 26 bytes. |
 | Device | 26 bytes. |
 | Credential | 26 bytes. |
 | Server pin | The 32-byte SHA-256 digest of the server's SubjectPublicKeyInfo. |
-| Channel binding | 32 bytes from the TLS 1.3 exporter (RFC 8446, section 7.5), label `EXPORTER-vivac-session-v1`, no context. |
+| Channel binding | 32 bytes from the TLS 1.3 exporter (RFC 8446, section 7.5), label `EXPERIMENTAL-vivac-team-session-v1`, empty context. |
 | Challenge | The 32 bytes from the Challenge frame. |
 
-The message is 196 bytes. The signature uses `verify_strict`; batch,
-prehashed and legacy interfaces are not used.
+The message is 222 bytes. The signature is verified with `verify_strict`;
+batch, prehashed and legacy interfaces are not used. The device key must
+already be unlocked before the client connects, because unlocking can wait on
+a person and the handshake has a deadline.
 
 The server:
 
 - refuses an organization other than the one it serves;
-- looks up the verification key for the exact organization, device and
-  credential in its admitted authority, never in the frame;
+- looks up the binding for the exact four identifiers in its owner's verified,
+  in-memory authority state, never in the frame and never by replaying the
+  store for an unauthenticated peer;
 - refuses a revoked binding or an inactive principal;
 - computes the pin and the exporter value itself;
-- verifies the signature.
+- verifies the signature. When the lookup fails, it verifies the same message
+  against a fixed internal key, so both paths do one verification.
 
-Every refusal sends the same Close reason 2, so the frame does not reveal which
+Every refusal sends the same Close reason 2. The frame does not reveal which
 check failed.
 
-The exporter ties the signature to this TLS connection, so a signature relayed
-through another connection fails. The challenge is fresh for every connection.
+The exporter value comes from a transcript that includes the server's
+certificate, so it already binds the session to this server and this
+connection. A signature relayed through another connection fails. The pin and
+the fresh challenge are bound as well, as defence in depth.
 
 An open session proves possession of a bound device key at connection time. It
 is not authority: it does not prove a person's presence, grants no permission,
 and does not replace the signature each change carries.
+
+A session lasts only as long as its authority. After each durable admission,
+before sending any Advanced, the store owner closes with reason 2 every session
+whose binding or principal is no longer active
+([revocation](TEAM-AUTHORITY.md#revocation-and-in-flight-delivery)).
 
 ## Change submission and outcomes
 
@@ -151,60 +196,76 @@ Submit carries one request in the exact canonical bytes of its own contract:
 | 2 | Signed authority change, version 2 | [Enrollment policy](TEAM-ENROLLMENT-POLICY.md) |
 | 3 | Credential revocation, version 1 | [Credential revocation](TEAM-CREDENTIAL-REVOCATION.md) |
 
-A server refuses a kind that its store's profile does not admit. The request's
-device and credential must equal the session's. A session cannot submit
-another device's request, even one validly signed. The store then decodes,
-verifies and admits the request against current authority exactly as its own
-contract states. The session adds no permission.
+The request length field must equal the payload length minus 67, and the
+request must decode under the codec its kind names; the decoder never falls
+back to another codec. The request's organization, principal, device and
+credential must equal the session's. A session cannot submit another device's
+request, even one validly signed. A request of an unknown kind, of a kind the
+store's format does not admit, or with a mismatched identity is answered with
+Outcome code 3; the session stays open. The store then decodes, verifies and
+admits the request against current authority exactly as its own contract
+states. The session adds no permission.
 
 | Code | Result | Revision and digest |
 |---|---|---|
 | 0 | Admitted and durable | The new checkpoint. |
-| 1 | Exact retry of an admitted operation | The checkpoint at which it was admitted. |
-| 2 | Conflict with the expected revision | The current checkpoint. |
+| 1 | Exact retry of an admitted operation | The checkpoint at which that operation was admitted. |
+| 2 | Conflict: the expected revision is not current | The current checkpoint. |
 | 3 | Refused | The current checkpoint. |
 | 4 | Unavailable, nothing admitted | The current checkpoint. |
-| 5 | Commit outcome unknown | Zero revision, 32 zero bytes. |
+| 5 | Commit outcome unknown | Zero revision and 32 zero bytes. |
 
-After code 5 the server admits nothing for any session until it has reopened
-its store from the retained checkpoint and reconciled. A client that receives
-code 5, or loses the connection before an Outcome, sends Query on a new session
-and compares checkpoints before resubmitting. An exact resubmission returns code
-1 if the first attempt was admitted. Reusing an operation identifier with
-different bytes is refused.
+Codes 1 and 2 require two properties of the store owner. First, it keeps every
+admitted revision's checkpoint digest from its verified replay. Second, it
+reports a revision conflict separately from other refusals. Neither changes
+which requests are accepted or refused.
+
+After code 5 the server closes every session with reason 4. Until it has
+reopened its store from the retained checkpoint and reconciled, it answers new
+connections with Close reason 4 instead of Session.
+
+**Reconciling a lost or uncertain result.** On a new session, the client sends
+the exact same request again. The store checks for an exact retry before it
+checks the revision, so the answer is decisive:
+
+- code 1 means the first attempt was admitted;
+- code 0 means it was not, and it is admitted now;
+- code 2 means it was not admitted and is stale.
+
+Checkpoints alone cannot answer this, because other sessions also advance the
+revision. Reusing an operation identifier with different bytes is refused.
+
+A credential that revokes itself and receives code 5 cannot open a session to
+reconcile. That result stays uncertain for that credential by design. It is
+settled by another credential of the same principal or by a separately
+authorized audit or recovery flow.
 
 ## Notices and liveness
 
-After an admission becomes durable, the server sends Advanced to every other
-open session of the organization. Advanced is a hint to read the current
-authority, not authority itself: a client verifies what it reads before
-accepting a revision, and never accepts a lower or conflicting one.
+The revision and digest in Session, Outcome and Advanced are hints. A client
+never updates its last accepted authority revision from them. Accepting a
+revision requires reading and verifying authority records, which this profile
+does not carry.
 
-A connection with no frame for 300 seconds is probed with Ping. If no Pong
-arrives within 30 seconds, it is closed with reason 5.
+After an admission becomes durable, and after the session cleanup above, the
+server sends Advanced to every other open session of the organization. It
+sends nothing for code 1.
+
+The server probes a session that has sent no frame for 300 seconds with Ping.
+If no Pong arrives within 30 seconds, it closes with reason 5.
 
 ## Limits and timeouts
 
 - From TCP accept to Session there are at most 10 seconds. Otherwise the
   connection closes with reason 3, or without a frame if TLS did not complete.
-- The server has a configurable ceiling on open connections. A connection over
-  the ceiling is closed after TLS with reason 3.
+- The server has two configurable ceilings: connections that have not reached
+  Session, which is also limited per source address, and open sessions. A
+  connection over either ceiling is closed with reason 3, or without a frame if
+  TLS did not complete.
 - The payload limit is 16,384 bytes. A request that does not fit needs a new
   profile version, not a larger frame.
 - Admission is serialized by a single owner of the store. Its latency and
   memory are measured and recorded before any service is offered.
-
-## Close reasons
-
-| Code | Reason |
-|---|---|
-| 0 | Normal close |
-| 1 | Protocol violation |
-| 2 | Authentication refused |
-| 3 | Limit or timeout exceeded |
-| 4 | Server shutting down |
-| 5 | Liveness timeout |
-| 6 | Unsupported profile version |
 
 ## What this profile does not provide
 
@@ -217,8 +278,8 @@ arrives within 30 seconds, it is closed with reason 5.
   coordinator able to present different histories to different clients is not
   detected by this profile. Binding requests to the checkpoint digest is
   required before real changes are admitted, in its own reviewed version.
-- **Pin rotation, multiple organizations per server, work-tree synchronization
-  and content encryption.**
+- **Reading authority, pin rotation, multiple organizations per server,
+  work-tree synchronization and content encryption.**
 
 ## Test vectors
 
@@ -234,37 +295,55 @@ All values are hexadecimal unless noted.
 | Device Ed25519 seed | `000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f` |
 | Device public key | `03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8` |
 | Organization (text) | `01jx00000000000000000000rg` |
+| Principal (text) | `01jx000000000000000000prnc` |
 | Device (text) | `01jx0000000000000000000dev` |
 | Credential (text) | `01jx000000000000000000cred` |
 | Exporter value (fixed for the vector) | `e0e1e2e3e4e5e6e7e8e9eaebecedeeefe0e1e2e3e4e5e6e7e8e9eaebecedeeef` |
 | Challenge | `c0c1c2c3c4c5c6c7c8c9cacbcccdcecfc0c1c2c3c4c5c6c7c8c9cacbcccdcecf` |
 
-Session message, 196 bytes:
+Session message, 222 bytes:
 
 ```
 76697661632e7465616d2e73657373696f6e2e76310030316a78303030303030
 3030303030303030303030303030726730316a78303030303030303030303030
-3030303030303064657630316a78303030303030303030303030303030303030
-63726564824c89aa8efb95ef93629b4519599129cace4adac9a6180daba31cee
-d41ecee6e0e1e2e3e4e5e6e7e8e9eaebecedeeefe0e1e2e3e4e5e6e7e8e9eaeb
-ecedeeefc0c1c2c3c4c5c6c7c8c9cacbcccdcecfc0c1c2c3c4c5c6c7c8c9cacb
-cccdcecf
+30303030303070726e6330316a78303030303030303030303030303030303030
+3064657630316a7830303030303030303030303030303030303063726564824c
+89aa8efb95ef93629b4519599129cace4adac9a6180daba31ceed41ecee6e0e1
+e2e3e4e5e6e7e8e9eaebecedeeefe0e1e2e3e4e5e6e7e8e9eaebecedeeefc0c1
+c2c3c4c5c6c7c8c9cacbcccdcecfc0c1c2c3c4c5c6c7c8c9cacbcccdcecf
 ```
 
 Signature:
 
 ```
-9534c5610707fd509a638355f7047c7a591493db33598be88dd186b5954810f8
-5866a0874a70175be6ccd1bd8322d12ad85921f4e520fb3e295d5ab4e32b7f0f
+d2a226c812771efe0e4c85ee86dfb83a642144738da35312d280e5d0660a2003
+10292ae94904e2157a83d5961f99af8ef476cfe5a5e8a51898f43708604b1d01
 ```
 
+Frames:
+
+| Frame | Bytes |
+|---|---|
+| Challenge with the challenge above | `01000020` followed by the 32 challenge bytes |
+| Query | `06000000` |
+| Close, protocol violation | `0a00000101` |
+
+Pin strings the decoder refuses (text):
+
+| Input | Why |
+|---|---|
+| `G968-kame-zeay-z4v2-kd2h-jpch-575c-wjpt-s6k1-g3db-mcee-xn0y-svk0` | Uppercase letter. |
+| `g968-kame-zeay-z4v2-kd2h-jpch-575c-wjpt-s6k1-g3db-mcee-xn0y-svk1` | Nonzero padding bits. |
+| `g968kame-zeay-z4v2-kd2h-jpch-575c-wjpt-s6k1-g3db-mcee-xn0y-svk0` | Missing separator. |
+| `g968-kame-zeay-z4v2-kd2h-jpch-575c-wjpt-s6k1-g3db-mcee-xn0y-svk` | Too short. |
+
 The real exporter value depends on the TLS session. Implementations test the
-fixed value above through the message builder and the exporter call
-separately.
+message builder with the fixed value above, and the exporter call separately
+against a recorded TLS 1.3 session.
 
 ## Review
 
 This profile is accepted only after an independent review of its bytes and
 security properties and the maintainer's approval. Changing a field, a domain,
 a label, a limit or a result code after acceptance requires a new profile
-version.
+version and a new ALPN value.
