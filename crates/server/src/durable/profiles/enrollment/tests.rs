@@ -1,4 +1,5 @@
 use super::*;
+use crate::admission::FixturePasskeyAssociation;
 use crate::approval::durable::PublicPasskeyState;
 use crate::approval::tests::{fixture as assertion_fixture, response};
 use crate::approval::TrustedPasskeyBinding;
@@ -6,7 +7,6 @@ use crate::durable::pending::coordinator::additional::existing_client_message;
 use crate::durable::registered_assertion::registered_policy_commitment;
 use crate::durable::tests::{fd, fixture as authority_fixture, root, TestRoot};
 use crate::enrollment_proof::decode_hex;
-use crate::team_authority::signed::v2::registry::admission::FixturePasskeyAssociation;
 use crate::team_authority::signed::v2::V2Action;
 use ed25519_dalek::{Signer, SigningKey};
 use passki::StoredPasskey;

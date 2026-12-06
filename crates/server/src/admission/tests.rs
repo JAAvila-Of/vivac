@@ -1,4 +1,5 @@
 use super::*;
+use crate::team_authority::signed::v2::V2Action;
 use base64ct::{Base64UrlUnpadded, Encoding};
 use ed25519_dalek::{Signer, SigningKey};
 use sha2::{Digest, Sha256};

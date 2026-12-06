@@ -1,12 +1,10 @@
 [package]
-name = "team-coordinator-probe"
+name = "vivac-server"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.89"
 publish = false
 license = "MIT OR Apache-2.0"
-
-[workspace]
 
 [features]
 default = ["coordinator-probe"]
@@ -24,7 +22,8 @@ graviola = "=0.4.5"
 base64ct = { version = "=1.8.3", features = ["alloc"] }
 url = "=2.5.9"
 ciborium = "=0.2.2"
+vivac-team-core = { path = "../team-core" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libsqlite3-sys = { version = "=0.39.1", features = ["bundled"] }
-libc = "=0.2.189"
+libc = "=0.2.191"

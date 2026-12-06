@@ -1,9 +1,7 @@
 use ed25519_dalek::{Signer, SigningKey};
 
 use super::*;
-use crate::team_authority::{
-    Action, Admission, OperationId, OrganizationCapability, ProjectId, ProjectPermission,
-};
+use crate::{Action, Admission, OperationId, OrganizationCapability, ProjectId, ProjectPermission};
 
 const ORGANIZATION: &str = "00000000000000000000000001";
 const PRINCIPAL: &str = "00000000000000000000000002";

@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-pub(crate) mod v2;
+pub mod v2;
 
 use ed25519_dalek::{Signature, VerifyingKey};
 
@@ -14,19 +14,19 @@ use super::{
 mod tests;
 
 const DOMAIN: &[u8] = b"vivac.team.change.v1\0";
-pub(crate) const MAX_ENVELOPE_BYTES: usize = DOMAIN.len() + 5 * 26 + 8 + 1 + 2 * 26 + 1;
+pub const MAX_ENVELOPE_BYTES: usize = DOMAIN.len() + 5 * 26 + 8 + 1 + 2 * 26 + 1;
 
 #[derive(Clone, Debug)]
-pub(crate) struct KnownDevice {
-    organization: OrganizationId,
-    principal: PrincipalId,
-    device: DeviceId,
-    credential: CredentialId,
-    key: VerifyingKey,
+pub struct KnownDevice {
+    pub organization: OrganizationId,
+    pub principal: PrincipalId,
+    pub device: DeviceId,
+    pub credential: CredentialId,
+    pub key: VerifyingKey,
 }
 
 impl KnownDevice {
-    pub(crate) fn binding_fields(
+    pub fn binding_fields(
         &self,
     ) -> (
         &OrganizationId,
@@ -44,7 +44,7 @@ impl KnownDevice {
         )
     }
 
-    pub(crate) fn new(
+    pub fn new(
         organization: OrganizationId,
         principal: PrincipalId,
         device: DeviceId,
@@ -66,14 +66,14 @@ impl KnownDevice {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct DeviceRequest {
+pub struct DeviceRequest {
     pub change: Change,
     pub device: DeviceId,
     pub credential: CredentialId,
 }
 
 impl DeviceRequest {
-    pub(crate) fn parse_canonical(bytes: &[u8]) -> Result<Self> {
+    pub fn parse_canonical(bytes: &[u8]) -> Result<Self> {
         fn take<'a>(remaining: &mut &'a [u8], length: usize) -> Result<&'a [u8]> {
             let value = remaining.get(..length).ok_or(Refused)?;
             *remaining = &remaining[length..];
@@ -170,7 +170,7 @@ impl DeviceRequest {
         Ok(request)
     }
 
-    pub(crate) fn canonical_bytes(&self) -> Vec<u8> {
+    pub fn canonical_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(MAX_ENVELOPE_BYTES);
         bytes.extend_from_slice(DOMAIN);
         for value in [
@@ -235,13 +235,13 @@ impl DeviceRequest {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct SignedRequest {
+pub struct SignedRequest {
     pub request: DeviceRequest,
     pub signature: [u8; 64],
 }
 
 impl SignedRequest {
-    pub(crate) fn verify(&self, device: &KnownDevice) -> Result<Change> {
+    pub fn verify(&self, device: &KnownDevice) -> Result<Change> {
         let (organization, principal, device_id, credential, _) = device.binding_fields();
         if &self.request.change.organization != organization
             || &self.request.change.actor != principal
@@ -268,13 +268,13 @@ struct SignedReceipt {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct SignedAuthority {
+pub struct SignedAuthority {
     authority: Authority,
     receipts: BTreeMap<OperationId, SignedReceipt>,
 }
 
 impl SignedAuthority {
-    pub(crate) fn bootstrap(organization: OrganizationId, initial: PrincipalId) -> Self {
+    pub fn bootstrap(organization: OrganizationId, initial: PrincipalId) -> Self {
         Self {
             authority: Authority::bootstrap(
                 organization,
@@ -292,11 +292,11 @@ impl SignedAuthority {
         }
     }
 
-    pub(crate) fn revision(&self) -> u64 {
+    pub fn revision(&self) -> u64 {
         self.authority.revision()
     }
 
-    pub(crate) fn can_manage_members(
+    pub fn can_manage_members(
         &self,
         organization: &OrganizationId,
         principal: &PrincipalId,
@@ -309,7 +309,7 @@ impl SignedAuthority {
             })
     }
 
-    pub(crate) fn is_active_principal(
+    pub fn is_active_principal(
         &self,
         organization: &OrganizationId,
         principal: &PrincipalId,
@@ -317,7 +317,7 @@ impl SignedAuthority {
         organization == &self.authority.organization && self.authority.active(principal).is_ok()
     }
 
-    pub(crate) fn allows(
+    pub fn allows(
         &self,
         organization: &OrganizationId,
         principal: &PrincipalId,
@@ -328,7 +328,7 @@ impl SignedAuthority {
             .allows(organization, principal, project, permission)
     }
 
-    pub(crate) fn apply_signed(
+    pub fn apply_signed(
         &mut self,
         request: &SignedRequest,
         device: &KnownDevice,

@@ -3,7 +3,8 @@
 This is the transaction contract for the [installation root](LINUX-CUSTODY-ROOT.md).
 The Linux provisioning command and its [disposable fixture](../tools/native-key-store-probe/review/RUST-PROVISION.md)
 share the transaction. The fixture keeps administrative and unprivileged
-reading phases separate. Linux credential creation is still gated separately.
+reading phases separate. Linux credential creation is a separate transaction,
+specified in [Linux creation admission](LINUX-CREATION-ADMISSION.md).
 
 Provisioning establishes a new installation instance for an explicitly selected
 numeric OS UID/GID. It creates no key, secret, enrollment, membership or credential

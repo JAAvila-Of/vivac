@@ -1,20 +1,16 @@
 // These candidates remain outside the product's runtime and SQLite process.
-#[allow(dead_code)]
-#[path = "../../../src/team_authority/mod.rs"]
-mod team_authority;
+use vivac_team_core as team_authority;
 
 #[cfg(target_os = "linux")]
 #[allow(dead_code)]
-#[path = "../../../src/team_authority/signed/durable.rs"]
 mod durable;
 
-#[cfg(all(target_os = "linux", test))]
-#[path = "../../../src/output.rs"]
-mod output;
-
 #[allow(dead_code)]
-#[path = "../../../src/team_authority/signed/approval.rs"]
 mod approval;
+
+#[cfg(all(target_os = "linux", feature = "coordinator-probe"))]
+#[allow(dead_code)]
+mod admission;
 
 #[cfg_attr(not(test), allow(dead_code))]
 mod registration;
