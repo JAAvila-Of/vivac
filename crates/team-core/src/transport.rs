@@ -344,10 +344,16 @@ impl Frame {
                     signature: payload[3 + declared..].try_into().map_err(|_| Refused)?,
                 }
             }
-            FrameKind::Outcome => Self::Outcome {
-                code: ResultCode::from_byte(payload[0]).ok_or(Refused)?,
-                notice: Notice::parse(&payload[1..])?,
-            },
+            FrameKind::Outcome => {
+                let code = ResultCode::from_byte(payload[0]).ok_or(Refused)?;
+                if code == ResultCode::CommitUnknown && payload[1..].iter().any(|&byte| byte != 0) {
+                    return Err(Refused);
+                }
+                Self::Outcome {
+                    code,
+                    notice: Notice::parse(&payload[1..])?,
+                }
+            }
             FrameKind::Query => Self::Query,
             FrameKind::Ping => Self::Ping(payload.try_into().map_err(|_| Refused)?),
             FrameKind::Pong => Self::Pong(payload.try_into().map_err(|_| Refused)?),

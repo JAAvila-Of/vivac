@@ -597,3 +597,40 @@ fn the_notice_fields_are_written_high_byte_first() {
     );
     assert_eq!(&session[HEADER_BYTES + 8..], &[0xab; 32]);
 }
+
+#[test]
+fn an_outcome_with_unknown_commit_carries_a_zero_revision() {
+    for offset in 0..8 {
+        let mut payload = vec![5];
+        payload.extend_from_slice(&[0; 40]);
+        payload[1 + offset] = 1;
+        assert_eq!(
+            Frame::decode(&frame_bytes(5, 0, 41, &payload)),
+            Err(Refused),
+            "revision byte {offset}"
+        );
+    }
+}
+
+#[test]
+fn an_outcome_with_unknown_commit_carries_a_zero_digest() {
+    for offset in 0..32 {
+        let mut payload = vec![5];
+        payload.extend_from_slice(&[0; 40]);
+        payload[9 + offset] = 0x80;
+        assert_eq!(
+            Frame::decode(&frame_bytes(5, 0, 41, &payload)),
+            Err(Refused),
+            "digest byte {offset}"
+        );
+    }
+}
+
+#[test]
+fn other_result_codes_may_carry_any_revision_and_digest() {
+    for code in 0..5 {
+        let mut payload = vec![code];
+        payload.extend_from_slice(&[0xff; 40]);
+        assert!(Frame::decode(&frame_bytes(5, 0, 41, &payload)).is_ok());
+    }
+}
