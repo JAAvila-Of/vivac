@@ -167,6 +167,14 @@ impl RegisteredAuthority {
     }
 
     pub fn apply_signed(&mut self, signed: &SignedRequestV2) -> Result<Outcome> {
+        self.apply_signed_classified(signed).map_err(|_| Refused)
+    }
+
+    /// `apply_signed`, naming a stale revision apart from other refusals.
+    pub fn apply_signed_classified(
+        &mut self,
+        signed: &SignedRequestV2,
+    ) -> std::result::Result<Outcome, Rejection> {
         let request = &signed.request;
         let device = self
             .known_device(
@@ -180,12 +188,21 @@ impl RegisteredAuthority {
             || (!self.authority.receipts.contains_key(&request.operation)
                 && self.authority.receipts.len() + self.revocations.len() >= MAX_OPERATIONS)
         {
-            return Err(Refused);
+            return Err(Refused.into());
         }
-        self.authority.apply_signed(signed, &device)
+        self.authority.apply_signed_classified(signed, &device)
     }
 
     pub fn apply_revocation(&mut self, signed: &SignedRevocation) -> Result<Outcome> {
+        self.apply_revocation_classified(signed)
+            .map_err(|_| Refused)
+    }
+
+    /// `apply_revocation`, naming a stale revision apart from other refusals.
+    pub fn apply_revocation_classified(
+        &mut self,
+        signed: &SignedRevocation,
+    ) -> std::result::Result<Outcome, Rejection> {
         let request = &signed.request;
         let signer = self.known_device(
             &request.organization,
@@ -202,7 +219,7 @@ impl RegisteredAuthority {
             .map_err(|_| Refused)?;
         let key = signer.key.to_bytes();
         if self.authority.receipts.contains_key(&request.operation) {
-            return Err(Refused);
+            return Err(Refused.into());
         }
         if let Some(receipt) = self.revocations.get(&request.operation) {
             return if receipt.request == *request && receipt.key == key {
@@ -211,13 +228,14 @@ impl RegisteredAuthority {
                     revision: receipt.revision,
                 })
             } else {
-                Err(Refused)
+                Err(Refused.into())
             };
         }
-        if request.base_revision != self.authority.revision()
-            || self.authority.receipts.len() + self.revocations.len() >= MAX_OPERATIONS
-        {
-            return Err(Refused);
+        if request.base_revision != self.authority.revision() {
+            return Err(Rejection::Stale);
+        }
+        if self.authority.receipts.len() + self.revocations.len() >= MAX_OPERATIONS {
+            return Err(Refused.into());
         }
         let target = self
             .bindings
@@ -245,6 +263,28 @@ impl RegisteredAuthority {
             admission: Admission::NewlyAdmitted,
             revision,
         })
+    }
+
+    /// The binding for exactly these four identifiers, and whether it still
+    /// authenticates: no revocation applies and its principal is active.
+    pub fn binding_state(
+        &self,
+        organization: &OrganizationId,
+        principal: &PrincipalId,
+        device: &DeviceId,
+        credential: &CredentialId,
+    ) -> Option<(&KnownDevice, bool)> {
+        if organization != &self.authority.core.organization {
+            return None;
+        }
+        let binding = self.bindings.iter().find(|binding| {
+            &binding.known.organization == organization
+                && &binding.known.principal == principal
+                && &binding.known.device == device
+                && &binding.known.credential == credential
+        })?;
+        let active = !binding.revoked && self.authority.core.active(principal).is_ok();
+        Some((&binding.known, active))
     }
 
     pub fn revision(&self) -> u64 {

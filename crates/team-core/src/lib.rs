@@ -12,6 +12,20 @@ pub struct Refused;
 
 pub type Result<T> = std::result::Result<T, Refused>;
 
+/// Why a change was refused, for callers that must tell a stale revision
+/// from every other refusal. It never changes which changes are refused.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Rejection {
+    Stale,
+    Other,
+}
+
+impl From<Refused> for Rejection {
+    fn from(_: Refused) -> Self {
+        Self::Other
+    }
+}
+
 const MAX_PRINCIPALS: usize = 128;
 const MAX_PROJECTS: usize = 64;
 pub const MAX_OPERATIONS: usize = 1024;

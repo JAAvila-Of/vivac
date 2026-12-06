@@ -220,10 +220,20 @@ impl SignedAuthorityV2 {
         signed: &SignedRequestV2,
         device: &KnownDevice,
     ) -> Result<Outcome> {
+        self.apply_signed_classified(signed, device)
+            .map_err(|_| Refused)
+    }
+
+    /// `apply_signed`, naming a stale revision apart from other refusals.
+    pub fn apply_signed_classified(
+        &mut self,
+        signed: &SignedRequestV2,
+        device: &KnownDevice,
+    ) -> std::result::Result<Outcome, Rejection> {
         signed.verify(device)?;
         let request = &signed.request;
         if request.organization != self.core.organization {
-            return Err(Refused);
+            return Err(Refused.into());
         }
         let actor = self.core.active(&request.actor)?;
         if let Some(receipt) = self.receipts.get(&request.operation) {
@@ -233,11 +243,14 @@ impl SignedAuthorityV2 {
                     revision: receipt.revision,
                 })
             } else {
-                Err(Refused)
+                Err(Refused.into())
             };
         }
-        if request.base_revision != self.core.revision || self.receipts.len() >= MAX_OPERATIONS {
-            return Err(Refused);
+        if request.base_revision != self.core.revision {
+            return Err(Rejection::Stale);
+        }
+        if self.receipts.len() >= MAX_OPERATIONS {
+            return Err(Refused.into());
         }
         let revision = self.core.revision.checked_add(1).ok_or(Refused)?;
         match &request.action {
@@ -260,7 +273,7 @@ impl SignedAuthorityV2 {
                         .capabilities
                         .contains(&OrganizationCapability::ManageOrganizationCapabilities))
                 {
-                    return Err(Refused);
+                    return Err(Refused.into());
                 }
                 let grants = if matches!(request.action, V2Action::SetOwnAdditionalDevice { .. }) {
                     &mut self.own_grants

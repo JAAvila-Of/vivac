@@ -905,3 +905,227 @@ fn registered_live_admission_rejects_forged_keys_and_mismatched_bindings() {
     assert!(active(&mut store, &trust, 3, 4));
     assert!(active(&mut store, &trust, 6, 7));
 }
+
+fn admitted(store: &mut AuthorityStoreRegistered, request: &RegisteredRequest) -> Admitted {
+    store.admit_with_checkpoint(request).unwrap()
+}
+
+#[test]
+fn an_exact_retry_reports_the_checkpoint_at_which_the_operation_was_admitted() {
+    let root = root();
+    let (trust, key, _) = fixture_registered();
+    let bootstrap = trust.bootstrap_checkpoint().unwrap();
+    let first = policy(&trust, &key, 3, 4, 5, 0, true);
+    let second = revoke(&trust, &key, 8, 1);
+    let third = policy(&trust, &key, 3, 4, 9, 2, false);
+    let mut store = AuthorityStoreRegistered::create_new(fd(&root), trust.clone()).unwrap();
+    let at_one = admitted(&mut store, &first);
+    let at_two = admitted(&mut store, &second);
+    let at_three = admitted(&mut store, &third);
+    assert_eq!(at_one.outcome.admission, Admission::NewlyAdmitted);
+    assert_eq!(at_one.checkpoint.revision, 1);
+    assert_eq!(at_three.checkpoint, store.checkpoint().unwrap());
+    assert_ne!(at_one.checkpoint.digest, at_two.checkpoint.digest);
+    for (request, expected) in [(&first, at_one), (&second, at_two), (&third, at_three)] {
+        let retry = admitted(&mut store, request);
+        assert_eq!(retry.outcome.admission, Admission::Historical);
+        assert_eq!(retry.outcome.revision, expected.checkpoint.revision);
+        assert_eq!(retry.checkpoint, expected.checkpoint);
+    }
+    assert_eq!(store.checkpoint().unwrap(), at_three.checkpoint);
+    drop(store);
+    let mut store = AuthorityStoreRegistered::open_existing(fd(&root), trust, bootstrap).unwrap();
+    assert_eq!(admitted(&mut store, &first).checkpoint, at_one.checkpoint);
+    assert_eq!(admitted(&mut store, &second).checkpoint, at_two.checkpoint);
+    assert_eq!(store.checkpoint().unwrap(), at_three.checkpoint);
+}
+
+#[test]
+fn every_admitted_revision_keeps_its_checkpoint_digest_for_the_owner() {
+    let root = root();
+    let (trust, key, _) = fixture_registered();
+    let bootstrap = trust.bootstrap_checkpoint().unwrap();
+    let mut store = AuthorityStoreRegistered::create_new(fd(&root), trust.clone()).unwrap();
+    assert_eq!(store.retained_checkpoint(0).unwrap(), Some(bootstrap));
+    let one = admitted(&mut store, &policy(&trust, &key, 3, 4, 5, 0, true)).checkpoint;
+    let two = admitted(&mut store, &revoke(&trust, &key, 8, 1)).checkpoint;
+    assert_eq!(store.retained_checkpoint(1).unwrap(), Some(one));
+    assert_eq!(store.retained_checkpoint(2).unwrap(), Some(two));
+    assert_eq!(store.retained_checkpoint(3).unwrap(), None);
+    assert_eq!(store.retained_current().unwrap(), two);
+    drop(store);
+    let store = AuthorityStoreRegistered::open_existing(fd(&root), trust, two).unwrap();
+    assert_eq!(store.retained_checkpoint(0).unwrap(), Some(bootstrap));
+    assert_eq!(store.retained_checkpoint(1).unwrap(), Some(one));
+    assert_eq!(store.retained_current().unwrap(), two);
+}
+
+#[test]
+fn a_stale_revision_is_a_conflict_and_every_other_refusal_is_not() {
+    let root = root();
+    let (trust, key, other) = fixture_registered();
+    let mut store = AuthorityStoreRegistered::create_new(fd(&root), trust.clone()).unwrap();
+    let first = policy(&trust, &key, 3, 4, 5, 0, true);
+    admitted(&mut store, &first);
+    let current = store.checkpoint().unwrap();
+    let conflicts = [
+        policy(&trust, &key, 3, 4, 9, 0, true),
+        revoke(&trust, &key, 9, 0),
+        policy(&trust, &key, 3, 4, 9, 7, true),
+    ];
+    for request in &conflicts {
+        assert_eq!(
+            store.admit_with_checkpoint(request),
+            Err(Rejected::Conflict)
+        );
+        assert_eq!(store.admit(request), Err(StoreError::Refused));
+        assert_eq!(store.checkpoint().unwrap(), current);
+    }
+    let mut unknown_target = revocation_request(revoke(&trust, &key, 9, 1));
+    unknown_target.target_device = DeviceId::parse(&identifier(9)).unwrap();
+    let mut other_organization = policy_request(policy(&trust, &key, 3, 4, 9, 1, true));
+    other_organization.organization = OrganizationId::parse(&identifier(99)).unwrap();
+    let refusals = [
+        sign_revocation(unknown_target, &key),
+        sign_policy(other_organization, &key),
+        policy(&trust, &other, 3, 4, 9, 1, true),
+        policy(&trust, &other, 3, 4, 9, 0, true),
+        policy(&trust, &key, 3, 4, 5, 1, false),
+        policy(&trust, &key, 3, 4, 5, 0, false),
+        revoke(&trust, &key, 5, 1),
+    ];
+    for request in &refusals {
+        assert_eq!(
+            store.admit_with_checkpoint(request),
+            Err(Rejected::Store(StoreError::Refused))
+        );
+        assert_eq!(store.admit(request), Err(StoreError::Refused));
+        assert_eq!(store.checkpoint().unwrap(), current);
+    }
+}
+
+#[test]
+fn the_exact_retry_check_stays_before_the_revision_check() {
+    let root = root();
+    let (trust, key, _) = fixture_registered();
+    let mut store = AuthorityStoreRegistered::create_new(fd(&root), trust.clone()).unwrap();
+    let first = policy(&trust, &key, 3, 4, 5, 0, true);
+    let second = revoke(&trust, &key, 8, 0);
+    admitted(&mut store, &first);
+    assert_eq!(
+        store.admit_with_checkpoint(&second),
+        Err(Rejected::Conflict)
+    );
+    let again = revoke(&trust, &key, 8, 1);
+    admitted(&mut store, &again);
+    let retry = store.admit_with_checkpoint(&first).unwrap();
+    assert_eq!(retry.outcome.admission, Admission::Historical);
+    assert_eq!(retry.checkpoint.revision, 1);
+    let retry = store.admit_with_checkpoint(&again).unwrap();
+    assert_eq!(retry.outcome.admission, Admission::Historical);
+    assert_eq!(retry.checkpoint.revision, 2);
+}
+
+fn binding(
+    store: &AuthorityStoreRegistered,
+    trust: &FixtureRegisteredTrust,
+    device: u64,
+    credential: u64,
+) -> Option<BindingLookup> {
+    store
+        .binding(
+            &trust.base.organization,
+            &trust.base.initial_principal,
+            &DeviceId::parse(&identifier(device)).unwrap(),
+            &CredentialId::parse(&identifier(credential)).unwrap(),
+        )
+        .unwrap()
+}
+
+#[test]
+fn the_binding_lookup_reports_the_key_and_whether_the_binding_is_active() {
+    let root = root();
+    let (trust, key, other) = fixture_registered();
+    let mut store = AuthorityStoreRegistered::create_new(fd(&root), trust.clone()).unwrap();
+    let first = binding(&store, &trust, 3, 4).unwrap();
+    assert_eq!(first.key, key.verifying_key());
+    assert!(first.active);
+    let second = binding(&store, &trust, 6, 7).unwrap();
+    assert_eq!(second.key, other.verifying_key());
+    assert!(second.active);
+    assert!(binding(&store, &trust, 3, 7).is_none());
+    assert!(binding(&store, &trust, 9, 4).is_none());
+    let organization = OrganizationId::parse(&identifier(99)).unwrap();
+    let unknown_principal = PrincipalId::parse(&identifier(98)).unwrap();
+    let device = DeviceId::parse(&identifier(3)).unwrap();
+    let credential = CredentialId::parse(&identifier(4)).unwrap();
+    for (organization, principal) in [
+        (&organization, &trust.base.initial_principal),
+        (&trust.base.organization, &unknown_principal),
+    ] {
+        assert!(store
+            .binding(organization, principal, &device, &credential)
+            .unwrap()
+            .is_none());
+    }
+    admitted(&mut store, &revoke(&trust, &key, 8, 0));
+    let revoked = binding(&store, &trust, 6, 7).unwrap();
+    assert_eq!(revoked.key, other.verifying_key());
+    assert!(!revoked.active);
+    assert!(binding(&store, &trust, 3, 4).unwrap().active);
+    let mut request = policy_request(policy(&trust, &key, 3, 4, 9, 1, false));
+    request.action = V2Action::Classic(Action::RevokePrincipal {
+        principal: trust.policy_admin.clone(),
+    });
+    admitted(&mut store, &sign_policy(request, &key));
+    assert!(!binding(&store, &trust, 3, 4).unwrap().active);
+    assert_eq!(
+        binding(&store, &trust, 3, 4).unwrap().key,
+        key.verifying_key()
+    );
+}
+
+#[test]
+fn the_binding_lookup_answers_from_memory_without_reading_the_store() {
+    let root = root();
+    let (trust, key, _) = fixture_registered();
+    let mut store = AuthorityStoreRegistered::create_new(fd(&root), trust.clone()).unwrap();
+    admitted(&mut store, &revoke(&trust, &key, 8, 0));
+    store
+        .database
+        .execute("UPDATE meta SET head=zeroblob(32)")
+        .unwrap();
+    assert_eq!(store.checkpoint(), Err(StoreError::Refused));
+    assert!(binding(&store, &trust, 3, 4).unwrap().active);
+    assert!(!binding(&store, &trust, 6, 7).unwrap().active);
+    assert!(binding(&store, &trust, 9, 9).is_none());
+}
+
+#[test]
+fn the_binding_lookup_follows_the_store_after_reopening_and_stops_after_a_poisoned_commit() {
+    let root = root();
+    let (trust, key, _) = fixture_registered();
+    let bootstrap = trust.bootstrap_checkpoint().unwrap();
+    let mut store = AuthorityStoreRegistered::create_new(fd(&root), trust.clone()).unwrap();
+    admitted(&mut store, &revoke(&trust, &key, 8, 0));
+    drop(store);
+    let mut store =
+        AuthorityStoreRegistered::open_existing(fd(&root), trust.clone(), bootstrap).unwrap();
+    assert!(!binding(&store, &trust, 6, 7).unwrap().active);
+    store.set_fault_hook(Some(|point| point == FaultPoint::AfterCommit));
+    assert_eq!(
+        store.admit_with_checkpoint(&policy(&trust, &key, 3, 4, 9, 1, true)),
+        Err(Rejected::Store(StoreError::CommitUnknown))
+    );
+    let lookup = store.binding(
+        &trust.base.organization,
+        &trust.base.initial_principal,
+        &DeviceId::parse(&identifier(3)).unwrap(),
+        &CredentialId::parse(&identifier(4)).unwrap(),
+    );
+    assert_eq!(lookup.err(), Some(StoreError::CommitUnknown));
+    assert_eq!(
+        store.retained_current().err(),
+        Some(StoreError::CommitUnknown)
+    );
+}

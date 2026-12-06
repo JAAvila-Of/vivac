@@ -2,11 +2,26 @@ use super::*;
 use crate::team_authority::signed::v2::registry::{
     RegisteredAuthority, RevocationRequest, SignedRevocation, REVOCATION_BYTES,
 };
-use crate::team_authority::{CredentialId, DeviceId};
+use crate::team_authority::{CredentialId, DeviceId, Rejection};
+use ed25519_dalek::VerifyingKey;
 
 #[cfg(test)]
 #[path = "registered/tests.rs"]
 mod tests;
+
+fn classify(
+    authority: &mut RegisteredAuthority,
+    request: &RegisteredRequest,
+) -> Result<Outcome, Rejected> {
+    match request {
+        RegisteredRequest::Policy(signed) => authority.apply_signed_classified(signed),
+        RegisteredRequest::Revoke(signed) => authority.apply_revocation_classified(signed),
+    }
+    .map_err(|rejection| match rejection {
+        Rejection::Stale => Rejected::Conflict,
+        Rejection::Other => Rejected::Store(StoreError::Refused),
+    })
+}
 
 impl Profile for RegisteredProfile {
     type Trust = FixtureRegisteredTrust;
@@ -50,14 +65,16 @@ impl Profile for RegisteredProfile {
         authority: &mut RegisteredAuthority,
         request: &RegisteredRequest,
     ) -> StoreResult<Outcome> {
-        match request {
-            RegisteredRequest::Policy(signed) => authority
-                .apply_signed(signed)
-                .map_err(|_| StoreError::Refused),
-            RegisteredRequest::Revoke(signed) => authority
-                .apply_revocation(signed)
-                .map_err(|_| StoreError::Refused),
-        }
+        classify(authority, request).map_err(|_| StoreError::Refused)
+    }
+
+    fn apply_classified(
+        _trust: &FixtureRegisteredTrust,
+        authority: &mut RegisteredAuthority,
+        request: &RegisteredRequest,
+        _checkpoint: Checkpoint,
+    ) -> Result<Outcome, Rejected> {
+        classify(authority, request)
     }
 
     fn parse_signed(bytes: &[u8], signature: [u8; 64]) -> StoreResult<RegisteredRequest> {
@@ -141,7 +158,33 @@ impl Profile for RegisteredProfile {
     }
 }
 
+pub(crate) struct BindingLookup {
+    pub(crate) key: VerifyingKey,
+    pub(crate) active: bool,
+}
+
 impl AuthorityStoreRegistered {
+    /// The binding for exactly these four identifiers, from the owner's
+    /// verified memory, with no read of the store. The owner holds the only
+    /// handle: a second handle that admits changes is not seen by this one.
+    pub(crate) fn binding(
+        &self,
+        organization: &OrganizationId,
+        principal: &PrincipalId,
+        device: &DeviceId,
+        credential: &CredentialId,
+    ) -> StoreResult<Option<BindingLookup>> {
+        self.validate_files()?;
+        let verified = self.verified.as_ref().ok_or(StoreError::Unavailable)?;
+        Ok(verified
+            .authority
+            .binding_state(organization, principal, device, credential)
+            .map(|(known, active)| BindingLookup {
+                key: known.key,
+                active,
+            }))
+    }
+
     pub(crate) fn binding_is_active(
         &mut self,
         organization: &OrganizationId,
