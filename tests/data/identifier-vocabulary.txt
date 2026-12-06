@@ -257,6 +257,7 @@ attributes
 attributing
 audit
 auth
+authenticate
 authenticated
 authentication
 authenticator
@@ -553,6 +554,7 @@ class
 classes
 classic
 classification
+classified
 classifies
 classify
 claude
@@ -1977,6 +1979,7 @@ lists
 literal
 literals
 live
+liveness
 lo
 load
 loaded
@@ -2535,6 +2538,7 @@ pile
 pillar
 pillars
 pin
+ping
 pinned
 pins
 pipe
@@ -2582,6 +2586,7 @@ pollnval
 pollout
 pollpri
 pollrdhup
+pong
 pop
 popped
 populate

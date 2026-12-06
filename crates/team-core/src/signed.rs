@@ -7,7 +7,7 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use super::{
     Action, Admission, Authority, Change, CredentialId, DeviceId, OperationId,
     OrganizationCapability, OrganizationId, Outcome, PrincipalId, ProjectId, ProjectPermission,
-    Refused, Result, MAX_OPERATIONS,
+    Refused, Rejection, Result, MAX_OPERATIONS,
 };
 
 #[cfg(test)]

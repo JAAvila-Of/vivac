@@ -121,6 +121,40 @@ pub(crate) enum StoreError {
 
 type StoreResult<T> = std::result::Result<T, StoreError>;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Admitted {
+    pub(crate) outcome: Outcome,
+    pub(crate) checkpoint: Checkpoint,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Rejected {
+    Conflict,
+    Store(StoreError),
+}
+
+impl From<StoreError> for Rejected {
+    fn from(error: StoreError) -> Self {
+        Self::Store(error)
+    }
+}
+
+/// What one admission leaves behind once its transaction commits.
+struct Applied<P: Profile> {
+    outcome: Outcome,
+    reported: Checkpoint,
+    current: Checkpoint,
+    verified: Verified<P>,
+}
+
+/// What the last verified read or admission produced, kept in memory by the
+/// one owner of the store: the authority, and one checkpoint digest for each
+/// revision from bootstrap on.
+struct Verified<P: Profile> {
+    authority: P::Authority,
+    digests: Vec<[u8; 32]>,
+}
+
 impl FixtureTrust {
     pub(crate) fn bootstrap_checkpoint(&self) -> StoreResult<Checkpoint> {
         if self.known.len() > 128 {
@@ -203,6 +237,7 @@ pub(crate) struct ProfileStore<P: Profile> {
     expected: Checkpoint,
     poisoned: bool,
     fault: Option<fn(FaultPoint) -> bool>,
+    verified: Option<Verified<P>>,
 }
 
 impl<P: Profile> ProfileStore<P> {
@@ -222,6 +257,7 @@ impl<P: Profile> ProfileStore<P> {
             expected,
             poisoned: false,
             fault: None,
+            verified: None,
         };
         store.validate_files()?;
         store.database.configure(true)?;
@@ -249,7 +285,7 @@ impl<P: Profile> ProfileStore<P> {
             store.poisoned = true;
             return Err(StoreError::CommitUnknown);
         }
-        if store.validate_files().is_err() || store.checkpoint().is_err() {
+        if store.validate_files().is_err() || store.retain().is_err() {
             store.poisoned = true;
             return Err(StoreError::CommitUnknown);
         }
@@ -276,10 +312,11 @@ impl<P: Profile> ProfileStore<P> {
             expected,
             poisoned: false,
             fault: None,
+            verified: None,
         };
         store.validate_files()?;
         store.database.configure(false)?;
-        store.checkpoint()?;
+        store.retain()?;
         Ok(store)
     }
 
@@ -292,28 +329,47 @@ impl<P: Profile> ProfileStore<P> {
     }
 
     pub(crate) fn admit(&mut self, request: &P::SignedRequest) -> StoreResult<Outcome> {
+        self.admit_with_checkpoint(request)
+            .map(|admitted| admitted.outcome)
+            .map_err(|rejected| match rejected {
+                Rejected::Conflict => StoreError::Refused,
+                Rejected::Store(error) => error,
+            })
+    }
+
+    /// `admit`, with the checkpoint at which the operation was admitted --
+    /// the current one for a new admission, the earlier one for an exact
+    /// retry -- and a stale revision named apart from other refusals.
+    pub(crate) fn admit_with_checkpoint(
+        &mut self,
+        request: &P::SignedRequest,
+    ) -> Result<Admitted, Rejected> {
         self.validate_files()?;
         self.database
             .execute("BEGIN IMMEDIATE")
             .map_err(|_| StoreError::Unpublished)?;
         let mut transaction = Transaction::new(&self.database);
-        match self.admit_in_transaction(request) {
-            Ok((outcome, checkpoint)) => {
+        match self.apply_in_transaction(request) {
+            Ok(applied) => {
                 if self.fault(FaultPoint::BeforeCommit) {
                     self.rollback()?;
-                    return Err(StoreError::Unpublished);
+                    return Err(StoreError::Unpublished.into());
                 }
                 transaction.disarm();
                 if self.database.execute("COMMIT").is_err() {
                     self.poisoned = true;
-                    return Err(StoreError::CommitUnknown);
+                    return Err(StoreError::CommitUnknown.into());
                 }
                 if self.fault(FaultPoint::AfterCommit) || self.validate_files().is_err() {
                     self.poisoned = true;
-                    return Err(StoreError::CommitUnknown);
+                    return Err(StoreError::CommitUnknown.into());
                 }
-                self.expected = checkpoint;
-                Ok(outcome)
+                self.expected = applied.current;
+                self.verified = Some(applied.verified);
+                Ok(Admitted {
+                    outcome: applied.outcome,
+                    checkpoint: applied.reported,
+                })
             }
             Err(error) => {
                 self.rollback()?;
@@ -326,12 +382,36 @@ impl<P: Profile> ProfileStore<P> {
         &mut self,
         request: &P::SignedRequest,
     ) -> StoreResult<(Outcome, Checkpoint)> {
+        // A caller that commits on its own never refreshes the retained state.
+        self.verified = None;
+        self.apply_in_transaction(request)
+            .map(|applied| (applied.outcome, applied.current))
+            .map_err(|rejected| match rejected {
+                Rejected::Conflict => StoreError::Refused,
+                Rejected::Store(error) => error,
+            })
+    }
+
+    fn apply_in_transaction(&mut self, request: &P::SignedRequest) -> Result<Applied<P>, Rejected> {
         self.validate_files()?;
-        let (mut authority, current) = self.replay()?;
+        let (mut authority, current, mut digests) = self.replay_verified()?;
         self.expected = current;
-        let outcome = P::apply_live(&self.trust, &mut authority, request, current)?;
+        let outcome = P::apply_classified(&self.trust, &mut authority, request, current)?;
         if outcome.admission == Admission::Historical {
-            return Ok((outcome, current));
+            let digest = usize::try_from(outcome.revision)
+                .ok()
+                .and_then(|revision| digests.get(revision))
+                .copied()
+                .ok_or(StoreError::Refused)?;
+            return Ok(Applied {
+                outcome,
+                reported: Checkpoint {
+                    revision: outcome.revision,
+                    digest,
+                },
+                current,
+                verified: Verified { authority, digests },
+            });
         }
         let bytes = P::canonical_bytes(request);
         let checkpoint = advance(current, &bytes, P::signature(request));
@@ -345,7 +425,7 @@ impl<P: Profile> ProfileStore<P> {
         insert.done().map_err(|_| StoreError::Unpublished)?;
         drop(insert);
         if self.fault(FaultPoint::AfterInsert) {
-            return Err(StoreError::Unpublished);
+            return Err(StoreError::Unpublished.into());
         }
         let mut update = self
             .database
@@ -355,7 +435,34 @@ impl<P: Profile> ProfileStore<P> {
         update.done().map_err(|_| StoreError::Unpublished)?;
         drop(update);
         self.validate_files()?;
-        Ok((outcome, checkpoint))
+        digests.push(checkpoint.digest);
+        Ok(Applied {
+            outcome,
+            reported: checkpoint,
+            current: checkpoint,
+            verified: Verified { authority, digests },
+        })
+    }
+
+    /// The checkpoint of an admitted revision, from the owner's verified
+    /// memory, with no read of the store.
+    pub(crate) fn retained_checkpoint(&self, revision: u64) -> StoreResult<Option<Checkpoint>> {
+        self.validate_files()?;
+        let verified = self.verified.as_ref().ok_or(StoreError::Unavailable)?;
+        Ok(usize::try_from(revision)
+            .ok()
+            .and_then(|index| verified.digests.get(index))
+            .map(|&digest| Checkpoint { revision, digest }))
+    }
+
+    pub(crate) fn retained_current(&self) -> StoreResult<Checkpoint> {
+        self.validate_files()?;
+        let verified = self.verified.as_ref().ok_or(StoreError::Unavailable)?;
+        let digest = *verified.digests.last().ok_or(StoreError::Unavailable)?;
+        Ok(Checkpoint {
+            revision: verified.digests.len() as u64 - 1,
+            digest,
+        })
     }
 
     pub(crate) fn checkpoint(&mut self) -> StoreResult<Checkpoint> {
@@ -382,10 +489,22 @@ impl<P: Profile> ProfileStore<P> {
 
 impl<P: Profile> ProfileStore<P> {
     fn snapshot(&mut self) -> StoreResult<(P::Authority, Checkpoint)> {
+        self.read_state()
+            .map(|(authority, checkpoint, _)| (authority, checkpoint))
+    }
+
+    /// A verified read that keeps its result in memory for the owner.
+    fn retain(&mut self) -> StoreResult<Checkpoint> {
+        let (authority, checkpoint, digests) = self.read_state()?;
+        self.verified = Some(Verified { authority, digests });
+        Ok(checkpoint)
+    }
+
+    fn read_state(&mut self) -> StoreResult<(P::Authority, Checkpoint, Vec<[u8; 32]>)> {
         self.validate_files()?;
         self.database.execute("BEGIN")?;
         let mut transaction = Transaction::new(&self.database);
-        let result = self.replay().and_then(|snapshot| {
+        let result = self.replay_verified().and_then(|snapshot| {
             self.validate_files()?;
             Ok(snapshot)
         });
@@ -444,6 +563,11 @@ impl<P: Profile> ProfileStore<P> {
     }
 
     fn replay(&self) -> StoreResult<(P::Authority, Checkpoint)> {
+        self.replay_verified()
+            .map(|(authority, checkpoint, _)| (authority, checkpoint))
+    }
+
+    fn replay_verified(&self) -> StoreResult<(P::Authority, Checkpoint, Vec<[u8; 32]>)> {
         self.validate_schema()?;
         let mut check = self.database.prepare("PRAGMA quick_check(1)")?;
         if !check.row()? || check.text(0, 2)? != b"ok" || check.row()? {
@@ -477,6 +601,7 @@ impl<P: Profile> ProfileStore<P> {
         drop(metadata_row);
         let mut authority = P::bootstrap(&self.trust)?;
         let mut checkpoint = bootstrap;
+        let mut digests = vec![bootstrap.digest];
         let mut matched = checkpoint == self.expected;
         let mut entries = self
             .database
@@ -504,13 +629,14 @@ impl<P: Profile> ProfileStore<P> {
                 return Err(StoreError::Refused);
             }
             checkpoint = advance(checkpoint, &bytes, &signature);
+            digests.push(checkpoint.digest);
             matched |= checkpoint == self.expected;
         }
         if !matched || metadata != checkpoint || P::revision(&authority) != checkpoint.revision {
             return Err(StoreError::Refused);
         }
         P::validate_auxiliary(self, checkpoint.revision)?;
-        Ok((authority, checkpoint))
+        Ok((authority, checkpoint, digests))
     }
 
     fn validate_schema(&self) -> StoreResult<()> {

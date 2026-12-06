@@ -74,6 +74,14 @@ pub(crate) trait Profile: sealed::Sealed + Sized {
     ) -> StoreResult<Outcome> {
         Self::apply_at(trust, authority, request, checkpoint)
     }
+    fn apply_classified(
+        trust: &Self::Trust,
+        authority: &mut Self::Authority,
+        request: &Self::SignedRequest,
+        checkpoint: Checkpoint,
+    ) -> Result<Outcome, Rejected> {
+        Self::apply_live(trust, authority, request, checkpoint).map_err(Rejected::Store)
+    }
     fn parse_signed(bytes: &[u8], signature: [u8; 64]) -> StoreResult<Self::SignedRequest>;
     fn canonical_bytes(request: &Self::SignedRequest) -> Vec<u8>;
     fn signature(request: &Self::SignedRequest) -> &[u8; 64];
