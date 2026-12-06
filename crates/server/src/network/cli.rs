@@ -136,11 +136,11 @@ impl Signals {
 
 fn run(state: &std::path::Path, listen: SocketAddr, limits: Limits) -> Result<(), Failure> {
     let identity = Identity::load(state)?;
-    let (open, expected) = state::open(state)?;
+    let (open, retain, expected) = state::open(state)?;
     let listener = TcpListener::bind(listen)
         .map_err(|error| Failure(format!("cannot listen on {listen}: {}", error.kind())))?;
     let signals = Signals::install()?;
-    let mut server = Server::start(listener, &identity, open, expected, limits)?;
+    let mut server = Server::start(listener, &identity, open, retain, expected, limits)?;
     let _ = writeln!(std::io::stdout(), "listening on {}", server.address());
     signals.wait();
     server.stop();

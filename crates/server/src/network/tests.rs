@@ -147,8 +147,19 @@ impl Harness {
         let fixture = directory.with_extension("trust");
         fs::write(&fixture, trust_text()).unwrap();
         let pin = state::init(&directory, Some(&fixture)).unwrap();
-        let identity = identity::Identity::load(&directory).unwrap();
-        let (mut inner, expected) = state::open(&directory).unwrap();
+        let server = Self::launch(&directory, plan).unwrap();
+        let _ = fs::remove_file(&fixture);
+        Self {
+            server: Some(server),
+            pin,
+            directory,
+        }
+    }
+
+    /// Starts a server on an initialised state directory.
+    fn launch(directory: &Path, plan: Plan) -> Result<Server, crate::failure::Failure> {
+        let identity = identity::Identity::load(directory).unwrap();
+        let (mut inner, retain, expected) = state::open(directory)?;
         let hook = plan.hook;
         let gate = plan.reopen_gate;
         let opened = AtomicBool::new(false);
@@ -162,20 +173,21 @@ impl Harness {
             Ok(store)
         });
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let server = Server::start(
+        Server::start(
             listener,
             &identity,
             reopen,
+            retain,
             expected,
             plan.limits.unwrap_or_default(),
         )
-        .unwrap();
-        let _ = fs::remove_file(&fixture);
-        Self {
-            server: Some(server),
-            pin,
-            directory,
-        }
+    }
+
+    /// Stops the server and starts it again on the same state.
+    fn restart(&mut self) -> Result<(), crate::failure::Failure> {
+        self.stop();
+        self.server = Some(Self::launch(&self.directory, Plan::default())?);
+        Ok(())
     }
 
     fn address(&self) -> SocketAddr {
@@ -849,4 +861,76 @@ fn the_latency_and_memory_of_admission_are_recorded() {
     let path: &Path = &std::env::temp_dir().join("vivac-admission-measurement.txt");
     fs::write(path, &text).unwrap();
     println!("{text}recorded in {}", path.display());
+}
+
+fn first_admission(harness: &Harness) {
+    let mut client = harness.session(Who::First);
+    client.send(&submit_policy(Who::First, 200, 0, own_device(true)));
+    assert_eq!(revision(outcome(client.recv())), 1);
+}
+
+fn session_revision(harness: &Harness) -> u64 {
+    let mut client = harness.connect();
+    match client.authenticate(&Who::First.identity(), &Who::First.key()) {
+        Frame::Session(notice) => notice.revision,
+        other => panic!("expected Session, got {:?}", other.kind()),
+    }
+}
+
+#[test]
+fn a_restart_keeps_the_revision_and_retains_each_admission() {
+    let mut harness = Harness::start();
+    first_admission(&harness);
+    assert_eq!(
+        state::read_checkpoint(&harness.directory).unwrap().revision,
+        1
+    );
+    harness.restart().unwrap();
+    assert_eq!(session_revision(&harness), 1);
+}
+
+#[test]
+fn an_older_copy_of_the_store_is_refused_at_start() {
+    let mut harness = Harness::start();
+    let database = harness.directory.join("store").join("authority.sqlite3");
+    let bootstrap = state::read_checkpoint(&harness.directory).unwrap();
+    harness.stop();
+    let old = fs::read(&database).unwrap();
+    harness.server = Some(Harness::launch(&harness.directory, Plan::default()).unwrap());
+    first_admission(&harness);
+    harness.stop();
+    fs::write(&database, &old).unwrap();
+    assert!(Harness::launch(&harness.directory, Plan::default()).is_err());
+    // The copy itself is sound: it starts when nothing newer was retained.
+    state::write_checkpoint(&harness.directory, bootstrap).unwrap();
+    assert!(Harness::launch(&harness.directory, Plan::default()).is_ok());
+}
+
+#[test]
+fn a_retained_checkpoint_from_another_history_is_refused() {
+    let mut harness = Harness::start();
+    first_admission(&harness);
+    harness.stop();
+    let mut forged = state::read_checkpoint(&harness.directory).unwrap();
+    forged.digest[0] ^= 1;
+    state::write_checkpoint(&harness.directory, forged).unwrap();
+    assert!(Harness::launch(&harness.directory, Plan::default()).is_err());
+    fs::remove_file(harness.directory.join("checkpoint")).unwrap();
+    assert!(Harness::launch(&harness.directory, Plan::default()).is_err());
+}
+
+#[test]
+fn a_store_newer_than_the_retained_checkpoint_starts_and_is_accepted() {
+    let mut harness = Harness::start();
+    let bootstrap = state::read_checkpoint(&harness.directory).unwrap();
+    first_admission(&harness);
+    harness.stop();
+    // The process died after the commit and before the write.
+    state::write_checkpoint(&harness.directory, bootstrap).unwrap();
+    harness.server = Some(Harness::launch(&harness.directory, Plan::default()).unwrap());
+    assert_eq!(session_revision(&harness), 1);
+    assert_eq!(
+        state::read_checkpoint(&harness.directory).unwrap().revision,
+        1
+    );
 }

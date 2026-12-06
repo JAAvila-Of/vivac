@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use super::connection::{fixed_key, serve, Shared};
 use super::identity::Identity;
-use super::owner::{self, Handle, Reopen};
+use super::owner::{self, Handle, Reopen, Retain};
 use super::Limits;
 use crate::durable::Checkpoint;
 use crate::failure::Failure;
@@ -161,14 +161,20 @@ impl Server {
         listener: TcpListener,
         identity: &Identity,
         open: Reopen,
+        retain: Retain,
         expected: Checkpoint,
         limits: Limits,
     ) -> Result<Self, Failure> {
         let fail = |message: &str| Failure(message.to_owned());
         let stopping = Arc::new(AtomicBool::new(false));
-        let (owner, owner_thread) =
-            owner::spawn(open, expected, limits.sessions, Arc::clone(&stopping))
-                .map_err(|_| fail("cannot start the store owner"))?;
+        let (owner, owner_thread) = owner::spawn(
+            open,
+            retain,
+            expected,
+            limits.sessions,
+            Arc::clone(&stopping),
+        )
+        .map_err(|_| fail("cannot start the store owner"))?;
         let gates = Arc::new(Gates::new(&limits));
         let shared = Arc::new(Shared {
             owner: owner.clone(),

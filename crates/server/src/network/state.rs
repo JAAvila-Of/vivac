@@ -7,7 +7,7 @@ use std::path::Path;
 use vivac_team_core::transport::Pin;
 
 use super::identity::Identity;
-use super::owner::Reopen;
+use super::owner::{Reopen, Retain};
 use crate::durable::Checkpoint;
 use crate::failure::Failure;
 
@@ -15,6 +15,8 @@ use crate::failure::Failure;
 const TRUST_FILE: &str = "fixture-trust";
 #[cfg(any(test, feature = "fixture-trust"))]
 const STORE_DIRECTORY: &str = "store";
+#[cfg(any(test, feature = "fixture-trust"))]
+const CHECKPOINT_FILE: &str = "checkpoint";
 
 fn fail(message: &str) -> Failure {
     Failure(message.to_owned())
@@ -57,6 +59,9 @@ fn create_store(state: &Path, fixture: &Path) -> Result<(), Failure> {
     let text =
         fs::read_to_string(fixture).map_err(|_| fail("cannot read the fixture trust file"))?;
     let trust = super::fixture::parse(&text)?;
+    let bootstrap = trust
+        .bootstrap_checkpoint()
+        .map_err(|_| fail("the fixture trust is not valid"))?;
     let directory = state.join(STORE_DIRECTORY);
     DirBuilder::new()
         .mode(0o700)
@@ -73,7 +78,45 @@ fn create_store(state: &Path, fixture: &Path) -> Result<(), Failure> {
         .map_err(|_| fail("cannot keep the fixture trust"))?;
     copy.write_all(text.as_bytes())
         .and_then(|()| copy.sync_all())
-        .map_err(|_| fail("cannot keep the fixture trust"))
+        .map_err(|_| fail("cannot keep the fixture trust"))?;
+    write_checkpoint(state, bootstrap).map_err(|_| fail("cannot keep the checkpoint"))
+}
+
+/// The checkpoint the last run accepted: eight bytes of revision, then the
+/// digest. A missing or malformed file is not a fresh start, it is a refusal.
+#[cfg(any(test, feature = "fixture-trust"))]
+pub(super) fn read_checkpoint(state: &Path) -> Result<Checkpoint, Failure> {
+    let bytes = fs::read(state.join(CHECKPOINT_FILE))
+        .map_err(|_| fail("the state has no retained checkpoint"))?;
+    if bytes.len() != 40 {
+        return Err(fail("the retained checkpoint is malformed"));
+    }
+    Ok(Checkpoint {
+        revision: u64::from_be_bytes(bytes[..8].try_into().expect("eight bytes")),
+        digest: bytes[8..].try_into().expect("thirty-two bytes"),
+    })
+}
+
+/// Write to a temporary file, flush it, rename it over the old one, then
+/// flush the directory, so a crash leaves the old checkpoint or the new one.
+#[cfg(any(test, feature = "fixture-trust"))]
+pub(super) fn write_checkpoint(state: &Path, checkpoint: Checkpoint) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let mut bytes = checkpoint.revision.to_be_bytes().to_vec();
+    bytes.extend_from_slice(&checkpoint.digest);
+    let temporary = state.join(format!("{CHECKPOINT_FILE}.tmp"));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&temporary)?;
+    file.write_all(&bytes)?;
+    file.sync_all()?;
+    fs::rename(&temporary, state.join(CHECKPOINT_FILE))?;
+    fs::File::open(state)?.sync_all()
 }
 
 #[cfg(not(any(test, feature = "fixture-trust")))]
@@ -83,7 +126,7 @@ fn create_store(_state: &Path, _fixture: &Path) -> Result<(), Failure> {
 
 /// Opens the store the state holds, with the way to open it again.
 #[cfg(any(test, feature = "fixture-trust"))]
-pub(crate) fn open(state: &Path) -> Result<(Reopen, Checkpoint), Failure> {
+pub(crate) fn open(state: &Path) -> Result<(Reopen, Retain, Checkpoint), Failure> {
     use std::fs::File;
 
     use crate::durable::AuthorityStoreRegistered;
@@ -92,9 +135,13 @@ pub(crate) fn open(state: &Path) -> Result<(Reopen, Checkpoint), Failure> {
         .map_err(|_| fail("the state has no fixture trust; run init with one"))?;
     let trust = super::fixture::parse(&text)?;
     let directory = state.join(STORE_DIRECTORY);
-    let expected = trust
+    trust
         .bootstrap_checkpoint()
         .map_err(|_| fail("the fixture trust is not valid"))?;
+    // Opening with what an earlier run accepted is what makes an older copy
+    // of the store, or a history that diverged, fail to start.
+    let expected = read_checkpoint(state)?;
+    let kept = state.to_owned();
     let open = {
         let trust = trust.clone();
         move |expected| {
@@ -103,11 +150,12 @@ pub(crate) fn open(state: &Path) -> Result<(Reopen, Checkpoint), Failure> {
             AuthorityStoreRegistered::open_existing(root.into(), trust.clone(), expected)
         }
     };
-    Ok((Box::new(open), expected))
+    let retain = move |checkpoint| write_checkpoint(&kept, checkpoint);
+    Ok((Box::new(open), Box::new(retain), expected))
 }
 
 #[cfg(not(any(test, feature = "fixture-trust")))]
-pub(crate) fn open(_state: &Path) -> Result<(Reopen, Checkpoint), Failure> {
+pub(crate) fn open(_state: &Path) -> Result<(Reopen, Retain, Checkpoint), Failure> {
     Err(fail(
         "this build has no source of first trust, so it cannot open an authority store",
     ))

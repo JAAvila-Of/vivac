@@ -160,6 +160,9 @@ impl Handle {
 pub(super) type Reopen =
     Box<dyn FnMut(Checkpoint) -> Result<AuthorityStoreRegistered, StoreError> + Send>;
 
+/// Writes the checkpoint the owner has accepted where the next run finds it.
+pub(super) type Retain = Box<dyn FnMut(Checkpoint) -> std::io::Result<()> + Send>;
+
 struct Session {
     binding: Binding,
     notify: Notify,
@@ -168,6 +171,9 @@ struct Session {
 struct Owner {
     store: Option<AuthorityStoreRegistered>,
     reopen: Reopen,
+    retain: Retain,
+    /// An accepted checkpoint that could not be written yet.
+    unwritten: Option<Checkpoint>,
     current: Checkpoint,
     sessions: BTreeMap<u64, Session>,
     ceiling: usize,
@@ -178,6 +184,7 @@ struct Owner {
 /// thread, because nothing else may ever hold it.
 pub(super) fn spawn(
     mut open: Reopen,
+    retain: Retain,
     expected: Checkpoint,
     ceiling: usize,
     stopping: Arc<AtomicBool>,
@@ -201,11 +208,19 @@ pub(super) fn spawn(
             let mut owner = Owner {
                 store: Some(store),
                 reopen: open,
+                retain,
+                unwritten: None,
                 current,
                 sessions: BTreeMap::new(),
                 ceiling,
                 stopping,
             };
+            // The store may be ahead of what an earlier run retained, if that
+            // run stopped between the commit and the write: catch up first.
+            if (owner.retain)(current).is_err() {
+                let _ = ready.send(Err(StoreError::Unavailable));
+                return;
+            }
             let _ = ready.send(Ok(()));
             owner.run(&receiver);
         })
@@ -362,6 +377,14 @@ impl Owner {
             self.sessions.remove(&id);
             return;
         }
+        if self.unwritten.is_some() {
+            self.retain_current();
+            if self.unwritten.is_some() {
+                let verdict = Verdict::Unavailable(notice(self.current));
+                self.tell(id, Event::Outcome(verdict));
+                return;
+            }
+        }
         let Some(request) = decode(kind, request, signature, &binding) else {
             let verdict = Verdict::Refused(notice(self.current));
             self.tell(id, Event::Outcome(verdict));
@@ -377,6 +400,7 @@ impl Owner {
             }) => match outcome.admission {
                 Admission::NewlyAdmitted => {
                     self.current = checkpoint;
+                    self.retain_current();
                     self.tell(id, Event::Outcome(Verdict::Admitted(notice(checkpoint))));
                     self.advance(id);
                 }
@@ -401,6 +425,13 @@ impl Owner {
                 self.recover();
             }
         }
+    }
+
+    fn retain_current(&mut self) {
+        self.unwritten = match (self.retain)(self.current) {
+            Ok(()) => None,
+            Err(_) => Some(self.current),
+        };
     }
 
     /// After a durable admission: sessions whose authority ended are closed
