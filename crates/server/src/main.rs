@@ -5,6 +5,9 @@ use vivac_team_core as team_authority;
 #[allow(dead_code)]
 mod durable;
 
+#[cfg(target_os = "linux")]
+mod network;
+
 #[allow(dead_code)]
 mod approval;
 
@@ -37,7 +40,13 @@ fn refused(message: &str) -> failure::Failure {
     failure::Failure(message.to_owned())
 }
 
+#[cfg(target_os = "linux")]
+fn main() -> std::process::ExitCode {
+    network::main()
+}
+
+#[cfg(not(target_os = "linux"))]
 fn main() {
-    eprintln!("This isolated coordinator probe exposes no network or account commands.");
+    eprintln!("The authority store is not supported on this platform.");
     std::process::exit(2);
 }

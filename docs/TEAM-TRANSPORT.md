@@ -5,8 +5,8 @@ coordinator: TLS settings, how the client pins the server, how a device
 authenticates a session, and the frames that carry signed authority changes.
 It is written for review before any implementation, as the
 [shared-authority contract](TEAM-AUTHORITY.md#separate-authority-records) and
-the [initial-trust contract](TEAM-BOOTSTRAP.md) require. Nothing here is
-implemented yet.
+the [initial-trust contract](TEAM-BOOTSTRAP.md) require. `vivac-server`
+implements it on Linux, with fixture trust only.
 
 It does not establish trust. A session can only authenticate a device that the
 coordinator's admitted authority already binds. How the first administrator and

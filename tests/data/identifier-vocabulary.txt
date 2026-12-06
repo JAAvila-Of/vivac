@@ -87,6 +87,7 @@ advancing
 advertised
 advertises
 advice
+aes
 aes256gcm
 af
 affine
@@ -132,6 +133,7 @@ alpha
 alphabet
 alphabetic
 alphanumeric
+alpn
 already
 also
 altered
@@ -491,6 +493,8 @@ cells
 centres
 ceremonies
 ceremony
+cert
+certificate
 cfdata
 cfg
 cfgetispeed
@@ -500,6 +504,7 @@ cftype
 cgroup
 cgroup2
 ch
+chacha20
 chain
 chains
 challenge
@@ -667,6 +672,7 @@ concat
 concrete
 concurrent
 condition
+condvar
 config
 configs
 configuration
@@ -789,6 +795,7 @@ crosses
 crossing
 crumb
 crypt
+crypto
 cryptography
 cryptprotect
 csp
@@ -818,6 +825,8 @@ dacl
 dalek
 damage
 damaged
+danger
+dangerous
 dangling
 dash
 dashed
@@ -894,6 +903,7 @@ denied
 dense
 deny
 dependencies
+deprecated
 depth
 depths
 der
@@ -953,6 +963,7 @@ diffing
 digest
 digests
 digit
+digitally
 digits
 dim
 dimension
@@ -1068,6 +1079,7 @@ eacces
 each
 eagain
 earlier
+early
 earn
 eats
 ebadf
@@ -1174,6 +1186,7 @@ entered
 enters
 entire
 entirely
+entity
 entries
 entropy
 entry
@@ -1289,6 +1302,7 @@ explanation
 explicit
 explicitly
 export
+exporter
 exports
 expose
 exposes
@@ -1478,6 +1492,7 @@ gaps
 garbage
 gate
 gates
+gcm
 general
 generate
 generated
@@ -1571,6 +1586,7 @@ handles
 handoff
 hands
 handshake
+handshaking
 hang
 hangs
 hangup
@@ -1882,6 +1898,7 @@ key
 keyboard
 keychain
 keychains
+keying
 keypair
 keys
 keyword
@@ -1896,6 +1913,7 @@ know
 knowledge
 known
 knows
+kx
 label
 labels
 lacks
@@ -1910,6 +1928,7 @@ largest
 last
 latches
 late
+latency
 later
 latest
 latin1
@@ -2227,6 +2246,7 @@ nobody
 nocldwait
 noctty
 node
+nodelay
 nodes
 nofile
 nofollow
@@ -2426,6 +2446,7 @@ package
 packages
 packed
 packet
+packets
 pad
 padded
 padding
@@ -2548,6 +2569,10 @@ pipelined
 pixel
 pixels
 pk
+pkcs
+pkcs8
+pkcs8key
+pki
 place
 placed
 placeholder
@@ -2586,6 +2611,7 @@ pollnval
 pollout
 pollpri
 pollrdhup
+poly1305
 pong
 pop
 popped
@@ -2720,6 +2746,7 @@ protected
 protection
 protects
 protocol
+protocols
 prove
 proved
 provenance
@@ -2785,6 +2812,7 @@ rather
 raw
 rbsp
 rc
+rcgen
 rd
 rdlck
 rdonly
@@ -3054,6 +3082,7 @@ restrictive
 result
 results
 resumes
+resumption
 retain
 retained
 retaining
@@ -3155,6 +3184,7 @@ running
 runs
 runtime
 rust
+rustls
 rx
 sa
 safe
@@ -3190,6 +3220,7 @@ scenarios
 schema
 schemas
 scheme
+schemes
 scm
 scope
 scoped
@@ -3213,12 +3244,14 @@ sec1
 seccomp
 second
 seconds
+secp256r1
 secret
 secrets
 secs
 section
 sections
 sector
+secure
 security
 see
 seed
@@ -3302,6 +3335,7 @@ sh
 sha
 sha2
 sha256
+sha384
 shannon
 shape
 shaped
@@ -3567,6 +3601,8 @@ successor
 such
 suffix
 suffixes
+suite
+suites
 sum
 summarize
 summary
@@ -3690,6 +3726,7 @@ three
 threshold
 through
 tick
+tickets
 ticking
 ticks
 tid
@@ -3717,6 +3754,9 @@ tiocsctty
 title
 titles
 tld
+tls
+tls12
+tls13
 tm
 tmp
 to
@@ -4047,6 +4087,7 @@ walking
 walks
 wall
 want
+wants
 warm
 warmup
 warn
@@ -4065,6 +4106,7 @@ weaken
 weakened
 web
 webauthn
+webpki
 week
 weight
 well
@@ -4148,6 +4190,7 @@ wrote
 ws
 wstopped
 x1b
+x25519
 x32
 x86
 x962
