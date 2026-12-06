@@ -361,6 +361,11 @@ The separate [candidate storage experiment](TEAM-AUTHORITY-STORAGE.md) defines
 durable replay and checkpoint requirements using public fixture trust. It runs
 outside the product and does not establish real enrollment or shared admission.
 
+The [transport profile](TEAM-TRANSPORT.md) fixes the bytes between a client and
+the coordinator: TLS with a pinned server key, a device session bound to the
+TLS channel, and frames that carry signed changes. It is a proposal under
+review and is not implemented.
+
 ## Acceptance cases
 
 These are requirements for future integration tests, not executed security
