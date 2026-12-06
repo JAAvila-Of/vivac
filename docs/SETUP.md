@@ -191,6 +191,51 @@ running, run `claude plugin validate .claude/skills/vivac-opening`,
 which reports what the engine refuses to load. The native checks and their
 limits are recorded in [Checking instruction delivery](INSTRUCTION-DELIVERY.md).
 
+### User-level setup
+
+```sh
+vivac setup claude-code --user
+```
+
+For one case: the tree lives in a parent folder that holds several
+repositories, you open Claude Code inside one of them, and you do not want
+vivac files in any repository. Claude Code does not read a parent folder's
+project configuration from a repository of its own, but it reads its own
+configuration folder everywhere. `--user` installs there, once, and needs no
+tree: it resolves none, plants none, and runs from any folder. Everywhere
+else, run plain `vivac setup claude-code` in the folder that holds the tree.
+
+It writes only inside Claude Code's configuration folder, `CLAUDE_CONFIG_DIR`
+when that is set and `~/.claude` otherwise, and never touches `~/.claude.json`:
+
+| Where | What |
+|---|---|
+| `settings.json` | the same hook commands project setup writes, merged into what is there |
+| `skills/vivac-migrate/`, `skills/vivac-agents/`, `skills/vivac-artifacts/` | the three skills |
+| `skills/vivac-opening/` | the opening bundle, whose `plugin.json` also starts `vivac mcp`, so no `.mcp.json` is needed anywhere |
+
+The commands are a bare `vivac`, so it has to be on the `PATH` Claude Code
+sees. Outside a tree the hooks exit quietly and the server starts with no
+tools. It asks first, takes `--dry-run` and `--yes`, merges, refuses what it
+cannot parse, and a second run finds nothing to do, all as above.
+
+**Remove the project setup from the trees you use this way.** While a tree
+keeps it, the agent there sees vivac's tools twice, and Claude Code opened in a
+repository below that tree still finds the tree's `.mcp.json`, asks whether to
+use it, and records the answer in that repository's
+`.claude/settings.local.json`.
+After it writes, and in `--dry-run`, it lists the trees this machine knows
+that have a project `.mcp.json` entry or opening bundle, with the command that
+takes each one off: `cd <folder> && vivac setup claude-code --undo`. It never
+changes them itself.
+
+`vivac setup claude-code --user --undo` removes only what it wrote: its hook
+entries, the three skills and the opening bundle, by the same ownership rules
+as above, so an edited file is kept and reported. It leaves the rest of
+`settings.json` in place, and the configuration folder itself. `vivac doctor`
+reports a tree with no project files as set up at user level when it finds the
+hooks and the bundle there.
+
 ## Codex
 
 ```sh

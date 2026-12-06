@@ -59,7 +59,7 @@ impl ModelCatalog {
     }
 }
 
-fn harness_home(variable: &str, directory: &str) -> Option<PathBuf> {
+pub(crate) fn harness_home(variable: &str, directory: &str) -> Option<PathBuf> {
     std::env::var_os(variable)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)

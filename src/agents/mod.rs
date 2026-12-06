@@ -1,6 +1,7 @@
 //! Agent custody is rebuilt from events; native files are projections.
 pub mod adapters;
 mod catalog;
+pub(crate) use catalog::harness_home;
 mod human;
 mod reconcile;
 mod terminal;

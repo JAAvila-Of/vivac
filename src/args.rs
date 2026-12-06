@@ -42,6 +42,7 @@ pub(crate) const SWITCHES: &[&str] = &[
     "yes",
     "dry-run",
     "undo",
+    "user",
     "new-tree",
     "lanes",
     "store",

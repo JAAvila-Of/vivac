@@ -15,6 +15,8 @@ static AGENTS: Definition = Definition {
 };
 pub(super) const CLAUDE_LABEL: &str = ".claude/skills/vivac-agents/SKILL.md";
 pub(super) const CODEX_LABEL: &str = ".agents/skills/vivac-agents/SKILL.md";
+/// Inside Claude Code's own configuration folder.
+pub(super) const USER_LABEL: &str = "skills/vivac-agents/SKILL.md";
 
 pub(super) fn installed(here: &Path, label: &'static str) -> bool {
     matches!(Skill::read(here, label).state, SkillState::Same)
