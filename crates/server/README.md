@@ -1,9 +1,22 @@
-# Isolated coordinator authority probe
+# vivac-server
 
-This crate exercises the candidate signed authority decoder and Linux persistence
-boundary. Its trust roots and signing seeds are published test fixtures. It
-exposes no network listener, account commands or production bootstrap interface.
-Running the binary prints that limitation and exits with status 2.
+The organization's coordinator. On Linux it serves the [team transport
+profile](../../docs/TEAM-TRANSPORT.md): TLS 1.3 with a pinned server key, device
+sessions bound to the TLS channel, and signed authority changes admitted into the
+durable store by a single owner thread.
+
+It is not a deployable service yet. No first-trust bootstrap exists, so a store
+can only be created from published test fixtures, with the non-default
+`fixture-trust` feature; a default build's `run` refuses with no source of first
+trust. Invitations, enrollment and recovery have to compose with this transport
+before it is offered ([server platform contract](../../docs/SERVER-PLATFORMS.md)).
+Outside Linux the binary reports that its store is unsupported and exits.
+
+- `vivac-server init --state <dir>` creates the TLS identity and prints the pin.
+- `vivac-server run --state <dir> --listen <address>` serves in the foreground
+  until interrupted, finishing the admission in progress. It keeps the last
+  accepted checkpoint beside the store and refuses to start on an older or
+  different history.
 
 The durable module is included only here, outside the product's runtime and
 artifact SQLite process. The product's manifest and dependency policy remain

@@ -363,8 +363,8 @@ outside the product and does not establish real enrollment or shared admission.
 
 The [transport profile](TEAM-TRANSPORT.md) fixes the bytes between a client and
 the coordinator: TLS with a pinned server key, a device session bound to the
-TLS channel, and frames that carry signed changes. It is a proposal under
-review and is not implemented.
+TLS channel, and frames that carry signed changes. `vivac-server` implements it
+on Linux with fixture trust only; it is not a deployable service.
 
 ## Acceptance cases
 
