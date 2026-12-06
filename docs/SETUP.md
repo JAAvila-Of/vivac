@@ -196,17 +196,18 @@ limits are recorded in [Checking instruction delivery](INSTRUCTION-DELIVERY.md).
 ```sh
 vivac setup claude-code --user
 vivac setup codex --user
+vivac setup antigravity --user
 ```
 
 For one case: the tree lives in a parent folder that holds several
-repositories, you open Claude Code or Codex inside one of them, and you do not
-want vivac files in any repository. Neither reads a parent folder's project
-configuration from a repository of its own, but both read their own
-configuration folder everywhere. `--user` installs there, once, and needs no
+repositories, you open Claude Code, Codex or Antigravity inside one of them, and you do not
+want vivac files in any repository. None of them reads a parent folder's
+project configuration from a repository of its own, but all three read their
+own configuration folder everywhere. `--user` installs there, once, and needs no
 tree: it resolves none, plants none, and runs from any folder. Everywhere
-else, run plain `vivac setup claude-code` or `vivac setup codex` in the folder
-that holds the tree. The rest of this section describes Claude Code; Codex is
-at its end.
+else, run plain `vivac setup claude-code`, `vivac setup codex` or
+`vivac setup antigravity` in the folder that holds the tree. The rest of this
+section describes Claude Code; Codex and Antigravity follow it.
 
 It writes only inside Claude Code's configuration folder, `CLAUDE_CONFIG_DIR`
 when that is set and `~/.claude` otherwise, and never touches `~/.claude.json`:
@@ -268,6 +269,38 @@ they are left empty. The approvals Codex stored under `[hooks.state]` in
 `config.toml` are Codex's own and stay. `vivac doctor` reports a tree with no
 project files as set up at user level when the hooks and the server block are
 intact there.
+
+#### Antigravity
+
+`vivac setup antigravity --user` writes only inside `~/.gemini/config`, which
+the CLI, the IDE and the app all read in every folder, and refuses with "Nothing
+written" if that folder does not exist. The home folder is `HOME` or
+`USERPROFILE`; Antigravity has no override for this one. It never writes to a
+project's `.agents/`, to `~/.agents` or to `~/.gemini/antigravity/`:
+
+| Where | What |
+|---|---|
+| `hooks.json` | the `vivac` hook group, as project setup writes it, merged into what is there |
+| `mcp_config.json` | the `vivac` server, merged into what is there; a file that is empty counts as `{"mcpServers": {}}` |
+| `skills/vivac-migrate/`, `skills/vivac-agents/`, `skills/vivac-artifacts/` | the three skills, Antigravity's alone here |
+
+Conflicts, merging, `--dry-run`, `--yes` and a second run work as in project
+mode. Antigravity keeps `~/.gemini/antigravity/mcp_config.json` as a link to
+`mcp_config.json` here, and setup writes through a link, so it stays one. The
+CLI does not read a project's `.agents/mcp_config.json` at all but does read
+this one, so `--user` also gives CLI users the vivac server.
+
+**Remove the project setup from the trees you use this way.** A hook group
+with the same name at both levels is merged and runs once, but the IDE and the
+app may show the vivac server twice in a tree that keeps its `.agents/` setup.
+The run lists the trees this machine knows that have it, with
+`cd <folder> && vivac setup antigravity --undo`, and never changes them itself.
+
+`vivac setup antigravity --user --undo` removes the `vivac` hook group, the
+`vivac` server and the three skills, and keeps both files and the folder even
+when they are left empty (`{}` and `{"mcpServers": {}}`). `vivac doctor`
+reports a tree with no project files as set up at user level when the hook
+group and the server are intact there.
 
 ## Codex
 

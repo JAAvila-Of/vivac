@@ -89,7 +89,7 @@ fn group_state(root: &Value) -> GroupState {
 /// Whether the hook group setup writes is there, as written. The other
 /// harnesses ask before they take the shared skills away.
 pub(super) fn installed(here: &Path) -> bool {
-    let hooks = read_json(&paths(here).hooks);
+    let hooks = read_json(&paths(here, &PROJECT).hooks);
     hooks
         .value
         .is_some_and(|root| matches!(group_state(&root), GroupState::Ours))
@@ -105,8 +105,8 @@ fn without_our_group(root: &Value) -> Value {
 }
 
 /// `root` without the server setup wrote, and without `mcpServers` once that
-/// leaves it empty.
-fn without_our_server(root: &Value) -> Value {
+/// leaves it empty, unless `keep_servers` says the empty object stays.
+fn without_our_server(root: &Value, keep_servers: bool) -> Value {
     let mut root = root.clone();
     let Some(mut servers) = root.get("mcpServers").cloned() else {
         return root;
@@ -114,9 +114,10 @@ fn without_our_server(root: &Value) -> Value {
     if let Some(fields) = servers.as_object_mut() {
         fields.retain(|(key, _)| key != "vivac");
     }
-    if servers
-        .as_object()
-        .is_some_and(<[(String, Value)]>::is_empty)
+    if !keep_servers
+        && servers
+            .as_object()
+            .is_some_and(<[(String, Value)]>::is_empty)
     {
         if let Some(fields) = root.as_object_mut() {
             fields.retain(|(key, _)| key != "mcpServers");
@@ -127,25 +128,25 @@ fn without_our_server(root: &Value) -> Value {
     root
 }
 
-fn servers_conflict() -> String {
+fn servers_conflict(label: &str) -> String {
     format!(
-        "  {MCP_LABEL} has an \"mcpServers\" entry that is not an object, so setup\n  \
+        "  {label} has an \"mcpServers\" entry that is not an object, so setup\n  \
          will not touch it: it could only overwrite it."
     )
 }
 
-fn name_conflict(command_and_args: &str) -> String {
+fn name_conflict(label: &str, command_and_args: &str) -> String {
     format!(
-        "  {MCP_LABEL} already has a server called \"vivac\", and it does not run\n  \
+        "  {label} already has a server called \"vivac\", and it does not run\n  \
          vivac mcp:\n      {command_and_args}\n  \
          setup never rewrites an entry it did not write. Rename or remove that\n  \
          one, then run setup again."
     )
 }
 
-fn group_conflict() -> String {
+fn group_conflict(label: &str) -> String {
     format!(
-        "  {HOOKS_LABEL} already has a group called \"vivac\" that setup did not\n  \
+        "  {label} already has a group called \"vivac\" that setup did not\n  \
          write, and setup never rewrites a group it did not write. Rename or\n  \
          remove it, then run setup again."
     )
@@ -154,13 +155,100 @@ fn group_conflict() -> String {
 struct Paths {
     mcp: PathBuf,
     hooks: PathBuf,
+    skill: PathBuf,
 }
 
-fn paths(root: &Path) -> Paths {
+/// Where a harness-setup run reads and writes: a project's `.agents/` folder,
+/// or Antigravity's own configuration folder, which holds the same three
+/// pieces with other names.
+pub(super) struct Place {
+    mcp: &'static str,
+    hooks: &'static str,
+    skill: &'static str,
+    agents_label: &'static str,
+    artifacts_label: &'static str,
+    /// The person's own configuration folder rather than a project. A file
+    /// there that setup leaves empty stays, a server file with nothing in
+    /// it is a server file with no servers, a file that is a link is written
+    /// through, and the skills are Antigravity's alone.
+    home: bool,
+}
+
+const PROJECT: Place = Place {
+    mcp: MCP_LABEL,
+    hooks: HOOKS_LABEL,
+    skill: super::codex::SKILL_LABEL,
+    agents_label: super::agents_skill::CODEX_LABEL,
+    artifacts_label: super::artifacts_skill::CODEX_LABEL,
+    home: false,
+};
+
+pub(super) const USER: Place = Place {
+    mcp: "mcp_config.json",
+    hooks: "hooks.json",
+    skill: "skills/vivac-migrate/SKILL.md",
+    agents_label: super::agents_skill::USER_LABEL,
+    artifacts_label: super::artifacts_skill::USER_LABEL,
+    home: true,
+};
+
+fn paths(root: &Path, place: &Place) -> Paths {
     Paths {
-        mcp: root.join(".agents").join("mcp_config.json"),
-        hooks: root.join(".agents").join("hooks.json"),
+        mcp: root.join(place.mcp),
+        hooks: root.join(place.hooks),
+        skill: root.join(place.skill),
     }
+}
+
+/// The file `path` stands for, when it is a link: setup writes to what the
+/// link points at, so the link itself stays a link.
+fn through_link(path: &Path, label: &str) -> Result<PathBuf, String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            std::fs::canonicalize(path).map_err(|_| {
+                format!(
+                    "  {label} is a link that points nowhere, so setup will not write\n  \
+                     through it."
+                )
+            })
+        }
+        _ => Ok(path.to_path_buf()),
+    }
+}
+
+/// [`read_json`], except that in a person's own folder a file with nothing
+/// but whitespace in it holds an empty object.
+fn read_config(path: &Path, place: &Place) -> super::claude_code::JsonFile {
+    let mut file = read_json(path);
+    if place.home && file.exists && file.raw.trim().is_empty() {
+        file.value = Some(Value::object(vec![]));
+        file.parse_error = None;
+        file.not_object = false;
+    }
+    file
+}
+
+/// Whether the hook group and the server setup writes are both there, as
+/// written, in the folder `place` names.
+pub(super) fn intact_in(here: &Path, place: &Place) -> bool {
+    let target = paths(here, place);
+    let group = read_config(&target.hooks, place)
+        .value
+        .is_some_and(|root| matches!(group_state(&root), GroupState::Ours));
+    group && server_in(&target.mcp, place)
+}
+
+fn server_in(path: &Path, place: &Place) -> bool {
+    read_config(path, place).value.is_some_and(|root| {
+        root.get("mcpServers").is_some_and(Value::is_object)
+            && matches!(mcp_state(&root), McpState::Ours)
+    })
+}
+
+/// Whether a project holds either piece of the project setup: the hook
+/// group or the server.
+pub(super) fn has_project_setup(here: &Path) -> bool {
+    installed(here) || server_in(&paths(here, &PROJECT).mcp, &PROJECT)
 }
 
 pub fn run(cwd: &Path, a: &Args) -> Result<i32, Failure> {
@@ -184,33 +272,68 @@ pub(super) fn verb(exists: bool, needs_write: bool) -> &'static str {
 }
 
 pub(super) fn migration_skill_item(state: &SkillState) -> PlanItem {
+    migration_skill_item_at(state, super::codex::SKILL_LABEL)
+}
+
+fn migration_skill_item_at(state: &SkillState, label: &str) -> PlanItem {
     let (verb, what) = match state {
         SkillState::Missing => ("create", "how an agent brings another memory into vivac"),
         SkillState::Replaceable => ("replace", "the copy an earlier vivac wrote"),
         SkillState::Same => ("keep", "already there"),
         SkillState::Conflict => unreachable!("a skill conflict never reaches the plan"),
     };
-    PlanItem::new(verb, super::codex::SKILL_LABEL, what)
+    PlanItem::new(verb, label, what)
 }
 
-fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
-    let here = &roots.here;
-    let target = paths(here);
-    let mcp = read_json(&target.mcp);
-    let hooks = read_json(&target.hooks);
-    let skill_path = here.join(super::codex::SKILL_LABEL);
-    let skill_raw = std::fs::read_to_string(&skill_path).ok();
-    let agents_skill = super::agents_skill::Skill::read(here, super::agents_skill::CODEX_LABEL);
-    let artifacts_skill = super::artifacts_skill::read(here, super::artifacts_skill::CODEX_LABEL);
+fn nothing_written(conflicts: &[String]) -> Failure {
+    let mut message = conflicts.join("\n\n");
+    message.push_str("\n\n  Nothing written.");
+    Failure::Model(message)
+}
 
+/// Everything one setup run reads before it decides anything: the two JSON
+/// files and the three skills of the layout a [`Place`] names, and the state
+/// of each.
+pub(super) struct Inspection {
+    target: Paths,
+    mcp: super::claude_code::JsonFile,
+    mcp_root: Value,
+    hooks: super::claude_code::JsonFile,
+    hooks_root: Value,
+    server_state: McpState,
+    group: GroupState,
+    skill_raw: Option<String>,
+    skill_file_state: SkillState,
+    agents_skill: super::agents_skill::Skill,
+    artifacts_skill: super::agents_skill::Skill,
+}
+
+pub(super) fn inspect(here: &Path, place: &Place) -> Result<Inspection, Failure> {
+    let mut target = paths(here, place);
     let mut conflicts: Vec<String> = Vec::new();
+    let agents_skill = super::agents_skill::Skill::read(here, place.agents_label);
+    let artifacts_skill = super::artifacts_skill::read(here, place.artifacts_label);
     if let Some(conflict) = agents_skill.conflict() {
         conflicts.push(conflict);
     }
     if let Some(conflict) = artifacts_skill.conflict() {
         conflicts.push(conflict);
     }
-    for (label, file) in [(MCP_LABEL, &mcp), (HOOKS_LABEL, &hooks)] {
+    if place.home {
+        for (path, label) in [
+            (&mut target.mcp, place.mcp),
+            (&mut target.hooks, place.hooks),
+        ] {
+            match through_link(path, label) {
+                Ok(resolved) => *path = resolved,
+                Err(conflict) => conflicts.push(conflict),
+            }
+        }
+    }
+    let mcp = read_config(&target.mcp, place);
+    let hooks = read_config(&target.hooks, place);
+    let skill_raw = std::fs::read_to_string(&target.skill).ok();
+    for (label, file) in [(place.mcp, &mcp), (place.hooks, &hooks)] {
         if let Some((line, col)) = file.parse_error {
             conflicts.push(unreadable_conflict(label, line, col));
         } else if file.not_object {
@@ -226,16 +349,16 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
         .get("mcpServers")
         .is_some_and(|servers| !servers.is_object())
     {
-        conflicts.push(servers_conflict());
+        conflicts.push(servers_conflict(place.mcp));
     } else {
         server_state = mcp_state(&mcp_root);
         if let McpState::NameTaken(command) = &server_state {
-            conflicts.push(name_conflict(command));
+            conflicts.push(name_conflict(place.mcp, command));
         }
     }
     let group = group_state(&hooks_root);
     if matches!(group, GroupState::Foreign) {
-        conflicts.push(group_conflict());
+        conflicts.push(group_conflict(place.hooks));
     }
 
     let skill_file_state = match &skill_raw {
@@ -243,67 +366,136 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
         Some(text) => skill_state(text),
     };
     if matches!(skill_file_state, SkillState::Conflict) {
-        conflicts.push(super::codex::skill_conflict());
+        conflicts.push(super::codex::skill_conflict_at(place.skill));
     }
 
     if !conflicts.is_empty() {
-        let mut msg = conflicts.join("\n\n");
-        msg.push_str("\n\n  Nothing written.");
-        return Err(Failure::Model(msg));
+        return Err(nothing_written(&conflicts));
     }
-
-    let mcp_missing = matches!(server_state, McpState::Missing);
-    let group_missing = matches!(group, GroupState::Missing);
-    let skill_missing_or_replaceable = matches!(
+    Ok(Inspection {
+        target,
+        mcp,
+        mcp_root,
+        hooks,
+        hooks_root,
+        server_state,
+        group,
+        skill_raw,
         skill_file_state,
-        SkillState::Missing | SkillState::Replaceable
-    );
+        agents_skill,
+        artifacts_skill,
+    })
+}
 
-    let nothing_to_write = !mcp_missing
-        && !group_missing
-        && !skill_missing_or_replaceable
-        && !agents_skill.needs_write()
-        && !artifacts_skill.needs_write();
+impl Inspection {
+    fn mcp_missing(&self) -> bool {
+        matches!(self.server_state, McpState::Missing)
+    }
 
-    let mut mcp_item = PlanItem::new(
-        verb(mcp.exists, mcp_missing),
-        MCP_LABEL,
+    fn group_missing(&self) -> bool {
+        matches!(self.group, GroupState::Missing)
+    }
+
+    fn skill_missing_or_replaceable(&self) -> bool {
+        matches!(
+            self.skill_file_state,
+            SkillState::Missing | SkillState::Replaceable
+        )
+    }
+
+    pub(super) fn nothing_to_write(&self) -> bool {
+        !self.mcp_missing()
+            && !self.group_missing()
+            && !self.skill_missing_or_replaceable()
+            && !self.agents_skill.needs_write()
+            && !self.artifacts_skill.needs_write()
+    }
+
+    pub(super) fn plan_items(&self, place: &Place) -> Vec<PlanItem> {
+        let mcp_missing = self.mcp_missing();
+        let group_missing = self.group_missing();
+        let mut mcp_item = PlanItem::new(
+            verb(self.mcp.exists, mcp_missing),
+            place.mcp,
+            if mcp_missing {
+                "the \"vivac\" server"
+            } else {
+                "already has the \"vivac\" server"
+            },
+        );
         if mcp_missing {
-            "the \"vivac\" server"
-        } else {
-            "already has the \"vivac\" server"
-        },
-    );
-    if mcp_missing {
-        mcp_item = mcp_item.with_sub("run", "vivac mcp");
-    }
-    let mut hooks_item = PlanItem::new(
-        verb(hooks.exists, group_missing),
-        HOOKS_LABEL,
-        if group_missing {
-            "the \"vivac\" hook group"
-        } else {
-            "already has the \"vivac\" hook group"
-        },
-    );
-    if group_missing {
-        for (event, command) in EVENTS {
-            hooks_item = hooks_item.with_sub(event, command);
+            mcp_item = mcp_item.with_sub("run", "vivac mcp");
         }
+        let mut hooks_item = PlanItem::new(
+            verb(self.hooks.exists, group_missing),
+            place.hooks,
+            if group_missing {
+                "the \"vivac\" hook group"
+            } else {
+                "already has the \"vivac\" hook group"
+            },
+        );
+        if group_missing {
+            for (event, command) in EVENTS {
+                hooks_item = hooks_item.with_sub(event, command);
+            }
+        }
+        vec![
+            mcp_item,
+            hooks_item,
+            migration_skill_item_at(&self.skill_file_state, place.skill),
+            self.agents_skill.plan(),
+            self.artifacts_skill.plan(),
+        ]
     }
+
+    pub(super) fn writes(&self) -> Vec<super::PlannedWrite> {
+        let mut writes = Vec::new();
+        if self.mcp_missing() {
+            let mut new_mcp = self.mcp_root.clone();
+            let mut servers = new_mcp
+                .get("mcpServers")
+                .cloned()
+                .unwrap_or_else(|| Value::object(vec![]));
+            servers.set("vivac", our_server());
+            new_mcp.set("mcpServers", servers);
+            writes.push(json_write(
+                &self.target.mcp,
+                &self.mcp,
+                &self.mcp_root,
+                &new_mcp,
+            ));
+        }
+        if self.group_missing() {
+            let mut new_hooks = self.hooks_root.clone();
+            new_hooks.set(GROUP, our_group());
+            writes.push(json_write(
+                &self.target.hooks,
+                &self.hooks,
+                &self.hooks_root,
+                &new_hooks,
+            ));
+        }
+        if self.skill_missing_or_replaceable() {
+            writes.push(super::PlannedWrite::write(
+                self.target.skill.clone(),
+                skill_text(),
+                self.skill_raw.clone().map(String::into_bytes),
+            ));
+        }
+        self.agents_skill.write(&mut writes);
+        self.artifacts_skill.write(&mut writes);
+        writes
+    }
+}
+
+fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
+    let here = &roots.here;
+    let g = inspect(here, &PROJECT)?;
     let plan_block = format!(
         "{}{}",
         heading(Stream::Out, "vivac setup antigravity", here),
-        render_items(
-            Stream::Out,
-            &[
-                mcp_item,
-                hooks_item,
-                migration_skill_item(&skill_file_state),
-                agents_skill.plan(),
-                artifacts_skill.plan(),
-            ],
-        )
+        render_items(Stream::Out, &g.plan_items(&PROJECT))
     );
 
     if a.has("dry-run") {
@@ -314,7 +506,7 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
         return Ok(0);
     }
 
-    if nothing_to_write {
+    if g.nothing_to_write() {
         tree::note_registry(roots);
         outln!(
             "{}",
@@ -344,32 +536,7 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
         return Ok(0);
     }
 
-    let mut writes = Vec::new();
-    if mcp_missing {
-        let mut new_mcp = mcp_root.clone();
-        let mut servers = new_mcp
-            .get("mcpServers")
-            .cloned()
-            .unwrap_or_else(|| Value::object(vec![]));
-        servers.set("vivac", our_server());
-        new_mcp.set("mcpServers", servers);
-        writes.push(json_write(&target.mcp, &mcp, &mcp_root, &new_mcp));
-    }
-    if group_missing {
-        let mut new_hooks = hooks_root.clone();
-        new_hooks.set(GROUP, our_group());
-        writes.push(json_write(&target.hooks, &hooks, &hooks_root, &new_hooks));
-    }
-    if skill_missing_or_replaceable {
-        writes.push(super::PlannedWrite::write(
-            skill_path,
-            skill_text(),
-            skill_raw.clone().map(String::into_bytes),
-        ));
-    }
-    agents_skill.write(&mut writes);
-    artifacts_skill.write(&mut writes);
-    super::commit(&writes)?;
+    super::commit(&g.writes())?;
 
     tree::note_registry(roots);
 
@@ -413,10 +580,21 @@ pub(super) fn json_removal(
     before: &Value,
     after: &Value,
 ) -> super::PlannedWrite {
-    let original = file.raw.clone().into_bytes();
     if after.as_object().is_some_and(<[(String, Value)]>::is_empty) {
-        return super::PlannedWrite::delete(path.to_path_buf(), original);
+        return super::PlannedWrite::delete(path.to_path_buf(), file.raw.clone().into_bytes());
     }
+    json_taking_off(path, file, before, after)
+}
+
+/// The write that takes setup's part off a JSON file and keeps the file,
+/// whatever is left in it.
+fn json_taking_off(
+    path: &Path,
+    file: &super::claude_code::JsonFile,
+    before: &Value,
+    after: &Value,
+) -> super::PlannedWrite {
+    let original = file.raw.clone().into_bytes();
     let rendered = json::finalize(
         &json::render(after, &file.indent),
         file.eol,
@@ -433,20 +611,40 @@ pub(super) fn json_removal(
     }
 }
 
-/// `--undo`: takes off what this harness wrote and leaves the rest. Like the
-/// other harnesses' it reads `here` alone: undoing what an earlier setup
-/// wrote is always safe, whatever the tree above is doing.
-fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
-    let target = paths(here);
-    let mcp = read_json(&target.mcp);
-    let hooks = read_json(&target.hooks);
-    let skill_path = here.join(super::codex::SKILL_LABEL);
-    let skill_raw = std::fs::read_to_string(&skill_path).ok();
-    let agents_skill = super::agents_skill::Skill::read(here, super::agents_skill::CODEX_LABEL);
-    let artifacts_skill = super::artifacts_skill::read(here, super::artifacts_skill::CODEX_LABEL);
+/// What `--undo` reads before it decides anything, and what of it is
+/// setup's.
+pub(super) struct UndoInspection {
+    target: Paths,
+    mcp: super::claude_code::JsonFile,
+    mcp_root: Value,
+    hooks: super::claude_code::JsonFile,
+    hooks_root: Value,
+    server_ours: bool,
+    group: GroupState,
+    group_ours: bool,
+    skill_raw: Option<String>,
+    skill_intact: bool,
+    agents_skill: super::agents_skill::Skill,
+    artifacts_skill: super::agents_skill::Skill,
+}
 
+pub(super) fn inspect_undo(here: &Path, place: &Place) -> Result<UndoInspection, Failure> {
+    let mut target = paths(here, place);
     let mut conflicts: Vec<String> = Vec::new();
-    for (label, file) in [(MCP_LABEL, &mcp), (HOOKS_LABEL, &hooks)] {
+    if place.home {
+        for (path, label) in [
+            (&mut target.mcp, place.mcp),
+            (&mut target.hooks, place.hooks),
+        ] {
+            match through_link(path, label) {
+                Ok(resolved) => *path = resolved,
+                Err(conflict) => conflicts.push(conflict),
+            }
+        }
+    }
+    let mcp = read_config(&target.mcp, place);
+    let hooks = read_config(&target.hooks, place);
+    for (label, file) in [(place.mcp, &mcp), (place.hooks, &hooks)] {
         if let Some((line, col)) = file.parse_error {
             conflicts.push(unreadable_conflict(label, line, col));
         } else if file.not_object {
@@ -454,11 +652,10 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
         }
     }
     if !conflicts.is_empty() {
-        let mut msg = conflicts.join("\n\n");
-        msg.push_str("\n\n  Nothing written.");
-        return Err(Failure::Model(msg));
+        return Err(nothing_written(&conflicts));
     }
 
+    let skill_raw = std::fs::read_to_string(&target.skill).ok();
     let mcp_root = mcp.value.clone().unwrap_or_else(|| Value::object(vec![]));
     let hooks_root = hooks.value.clone().unwrap_or_else(|| Value::object(vec![]));
     let server_ours = mcp.exists
@@ -466,87 +663,176 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
         && matches!(mcp_state(&mcp_root), McpState::Ours);
     let group = group_state(&hooks_root);
     let group_ours = hooks.exists && matches!(group, GroupState::Ours);
-
-    // The skills are the other harnesses' too: they stay while one is set up.
-    let shared_reason = super::skills_shared_with(here, super::Harness::Antigravity);
-    let shared = shared_reason.is_some();
     let skill_intact = skill_raw.as_deref().is_some_and(skill_fingerprint_intact);
-    let skill_ours = !shared && skill_intact;
-    let agents_ours = !shared && agents_skill.ours();
-    let artifacts_ours = !shared && artifacts_skill.ours();
+    Ok(UndoInspection {
+        agents_skill: super::agents_skill::Skill::read(here, place.agents_label),
+        artifacts_skill: super::artifacts_skill::read(here, place.artifacts_label),
+        target,
+        mcp,
+        mcp_root,
+        hooks,
+        hooks_root,
+        server_ours,
+        group,
+        group_ours,
+        skill_raw,
+        skill_intact,
+    })
+}
 
-    if !server_ours && !group_ours && !skill_ours && !agents_ours && !artifacts_ours {
-        outln!("Nothing to undo: none of what setup writes is here.");
-        return Ok(0);
+impl UndoInspection {
+    fn after_mcp(&self, place: &Place) -> Value {
+        without_our_server(&self.mcp_root, place.home)
     }
 
-    let after_mcp = without_our_server(&mcp_root);
-    let after_hooks = without_our_group(&hooks_root);
-    let is_empty = |value: &Value| value.as_object().is_some_and(<[(String, Value)]>::is_empty);
+    fn after_hooks(&self) -> Value {
+        without_our_group(&self.hooks_root)
+    }
 
-    let mcp_item = if server_ours && is_empty(&after_mcp) {
-        PlanItem::new(
-            "remove",
-            MCP_LABEL,
-            "the \"vivac\" server; nothing else is left, so it goes",
-        )
-    } else if server_ours {
-        PlanItem::new("remove", MCP_LABEL, "the \"vivac\" server")
-    } else {
-        PlanItem::new("keep", MCP_LABEL, "left as it is")
-    };
-    let hooks_item = if group_ours && is_empty(&after_hooks) {
-        PlanItem::new(
-            "remove",
-            HOOKS_LABEL,
-            "the \"vivac\" hook group; nothing else is left, so it goes",
-        )
-    } else if group_ours {
-        PlanItem::new("remove", HOOKS_LABEL, "the \"vivac\" hook group")
-    } else if matches!(group, GroupState::Foreign) {
-        PlanItem::new(
-            "keep",
-            HOOKS_LABEL,
-            "a \"vivac\" group setup did not write; left as it is",
-        )
-    } else {
-        PlanItem::new("keep", HOOKS_LABEL, "left as it is")
-    };
-    let skill_item = if skill_ours {
-        PlanItem::new("remove", super::codex::SKILL_LABEL, "the skill setup wrote")
-    } else if shared && skill_intact {
-        PlanItem::new(
-            "keep",
-            super::codex::SKILL_LABEL,
-            shared_reason.as_deref().unwrap_or_default(),
-        )
-    } else if skill_raw.is_some() {
-        PlanItem::new(
-            "keep",
-            super::codex::SKILL_LABEL,
-            "changed since setup wrote it; left as it is",
-        )
-    } else {
-        PlanItem::new("keep", super::codex::SKILL_LABEL, "left as it is")
-    };
-    let mut s = heading(Stream::Out, "vivac setup antigravity --undo", here);
-    s.push_str(&render_items(
-        Stream::Out,
-        &[
+    /// The skills are the other harnesses' too: with `shared`, they stay.
+    fn skill_ours(&self, shared: bool) -> bool {
+        !shared && self.skill_intact
+    }
+
+    pub(super) fn nothing_to_undo(&self, shared: bool) -> bool {
+        !self.server_ours
+            && !self.group_ours
+            && !self.skill_ours(shared)
+            && (shared || !self.agents_skill.ours())
+            && (shared || !self.artifacts_skill.ours())
+    }
+
+    pub(super) fn plan_items(&self, place: &Place, shared_reason: Option<&str>) -> Vec<PlanItem> {
+        let shared = shared_reason.is_some();
+        let is_empty = |value: &Value| value.as_object().is_some_and(<[(String, Value)]>::is_empty);
+        let goes_with_it = |emptied: bool| emptied && !place.home;
+
+        let mcp_item = if self.server_ours && goes_with_it(is_empty(&self.after_mcp(place))) {
+            PlanItem::new(
+                "remove",
+                place.mcp,
+                "the \"vivac\" server; nothing else is left, so it goes",
+            )
+        } else if self.server_ours {
+            PlanItem::new("remove", place.mcp, "the \"vivac\" server")
+        } else {
+            PlanItem::new("keep", place.mcp, "left as it is")
+        };
+        let hooks_item = if self.group_ours && goes_with_it(is_empty(&self.after_hooks())) {
+            PlanItem::new(
+                "remove",
+                place.hooks,
+                "the \"vivac\" hook group; nothing else is left, so it goes",
+            )
+        } else if self.group_ours {
+            PlanItem::new("remove", place.hooks, "the \"vivac\" hook group")
+        } else if matches!(self.group, GroupState::Foreign) {
+            PlanItem::new(
+                "keep",
+                place.hooks,
+                "a \"vivac\" group setup did not write; left as it is",
+            )
+        } else {
+            PlanItem::new("keep", place.hooks, "left as it is")
+        };
+        let skill_item = if self.skill_ours(shared) {
+            PlanItem::new("remove", place.skill, "the skill setup wrote")
+        } else if shared && self.skill_intact {
+            PlanItem::new("keep", place.skill, shared_reason.unwrap_or_default())
+        } else if self.skill_raw.is_some() {
+            PlanItem::new(
+                "keep",
+                place.skill,
+                "changed since setup wrote it; left as it is",
+            )
+        } else {
+            PlanItem::new("keep", place.skill, "left as it is")
+        };
+        vec![
             mcp_item,
             hooks_item,
             skill_item,
             if shared {
-                agents_skill.shared_plan(shared_reason.as_deref().unwrap_or_default())
+                self.agents_skill
+                    .shared_plan(shared_reason.unwrap_or_default())
             } else {
-                agents_skill.undo_plan()
+                self.agents_skill.undo_plan()
             },
             if shared {
-                artifacts_skill.shared_plan(shared_reason.as_deref().unwrap_or_default())
+                self.artifacts_skill
+                    .shared_plan(shared_reason.unwrap_or_default())
             } else {
-                artifacts_skill.undo_plan()
+                self.artifacts_skill.undo_plan()
             },
-        ],
+        ]
+    }
+
+    pub(super) fn writes(&self, place: &Place, shared: bool) -> Vec<super::PlannedWrite> {
+        let removal = if place.home {
+            json_taking_off
+        } else {
+            json_removal
+        };
+        let mut writes = Vec::new();
+        if self.server_ours {
+            writes.push(removal(
+                &self.target.mcp,
+                &self.mcp,
+                &self.mcp_root,
+                &self.after_mcp(place),
+            ));
+        }
+        if self.group_ours {
+            writes.push(removal(
+                &self.target.hooks,
+                &self.hooks,
+                &self.hooks_root,
+                &self.after_hooks(),
+            ));
+        }
+        if self.skill_ours(shared) {
+            writes.push(super::PlannedWrite::delete(
+                self.target.skill.clone(),
+                self.skill_raw.clone().unwrap().into_bytes(),
+            ));
+        }
+        if !shared {
+            self.agents_skill.delete(&mut writes);
+            self.artifacts_skill.delete(&mut writes);
+        }
+        writes
+    }
+
+    /// Best-effort, and only once the commit is known to have succeeded.
+    pub(super) fn clean_empty_directories(&self, shared: bool) {
+        if !shared {
+            self.agents_skill.clean_empty_directory();
+            self.artifacts_skill.clean_empty_directory();
+        }
+        if self.skill_ours(shared) {
+            remove_if_empty(self.target.skill.parent());
+        }
+    }
+}
+
+/// `--undo`: takes off what this harness wrote and leaves the rest. Like the
+/// other harnesses' it reads `here` alone: undoing what an earlier setup
+/// wrote is always safe, whatever the tree above is doing.
+fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
+    let u = inspect_undo(here, &PROJECT)?;
+    // The skills are the other harnesses' too: they stay while one is set up.
+    let shared_reason = super::skills_shared_with(here, super::Harness::Antigravity);
+    let shared = shared_reason.is_some();
+
+    if u.nothing_to_undo(shared) {
+        outln!("Nothing to undo: none of what setup writes is here.");
+        return Ok(0);
+    }
+
+    let mut s = heading(Stream::Out, "vivac setup antigravity --undo", here);
+    s.push_str(&render_items(
+        Stream::Out,
+        &u.plan_items(&PROJECT, shared_reason.as_deref()),
     ));
 
     if a.has("dry-run") {
@@ -568,36 +854,8 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
         return Ok(0);
     }
 
-    let mut writes = Vec::new();
-    if server_ours {
-        writes.push(json_removal(&target.mcp, &mcp, &mcp_root, &after_mcp));
-    }
-    if group_ours {
-        writes.push(json_removal(
-            &target.hooks,
-            &hooks,
-            &hooks_root,
-            &after_hooks,
-        ));
-    }
-    if skill_ours {
-        writes.push(super::PlannedWrite::delete(
-            skill_path,
-            skill_raw.clone().unwrap().into_bytes(),
-        ));
-    }
-    if !shared {
-        agents_skill.delete(&mut writes);
-        artifacts_skill.delete(&mut writes);
-    }
-    super::commit(&writes)?;
-    if !shared {
-        agents_skill.clean_empty_directory();
-        artifacts_skill.clean_empty_directory();
-    }
-    if skill_ours {
-        remove_if_empty(here.join(super::codex::SKILL_LABEL).parent());
-    }
+    super::commit(&u.writes(&PROJECT, shared))?;
+    u.clean_empty_directories(shared);
 
     outln!("\nUndone. The tree in .vivac/ is untouched.");
     Ok(0)
