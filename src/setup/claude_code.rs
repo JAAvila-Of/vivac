@@ -228,7 +228,7 @@ fn managed_hook_state(
                 if command != exact
                     || handler.get("type").and_then(Value::as_str) != Some("command")
                 {
-                    return Err(Failure::Model("Conflicting Claude Code opening or guard command. Review project hooks before setup.\n\n  Nothing written.".into()));
+                    return Err(Failure::Model("Conflicting Claude Code opening or guard command. Review the existing hooks before setup.\n\n  Nothing written.".into()));
                 }
                 found = true;
             }
@@ -285,7 +285,7 @@ fn managed_start_handlers(
         } else if command_type && legacy_allowed && command == SESSION_START_COMMAND {
             found.legacy = true;
         } else {
-            return Err(Failure::Model("Conflicting Claude Code opening or guard command. Review project hooks before setup.\n\n  Nothing written.".into()));
+            return Err(Failure::Model("Conflicting Claude Code opening or guard command. Review the existing hooks before setup.\n\n  Nothing written.".into()));
         }
     }
     Ok(found)
@@ -341,7 +341,148 @@ fn remove_managed_hook(root: &mut Value, event: &str, command: &str) -> bool {
     true
 }
 
-fn bundle_items(plan: &opening_bundle::Plan, here: &Path) -> Vec<PlanItem> {
+/// What the hooks in a settings file already say about the commands setup
+/// owns, read once so project and user setup judge them the same way.
+pub(super) struct HookNeeds {
+    pub(super) guard_state: HookState,
+    pub(super) stop_state: HookState,
+    pub(super) prompt_state: HookState,
+    /// The legacy `SessionStart` command an earlier setup wrote.
+    pub(super) legacy: bool,
+    pub(super) session_fallback_missing: bool,
+    pub(super) subagent_fallback_missing: bool,
+}
+
+impl HookNeeds {
+    /// Refuses a custom opening or guard command rather than rewriting
+    /// around it.
+    pub(super) fn read(root: &Value) -> Result<HookNeeds, Failure> {
+        let session_start_handlers = managed_start_handlers(root, "SessionStart", true)?;
+        let subagent_start_handlers = managed_start_handlers(root, "SubagentStart", false)?;
+        let guard_state =
+            managed_hook_state(root, "UserPromptSubmit", "guard", SESSION_GUARD_COMMAND)?;
+        Ok(HookNeeds {
+            guard_state,
+            stop_state: hook_state(root, "Stop", "end", SESSION_END_COMMAND),
+            prompt_state: hook_state(root, "UserPromptSubmit", "prompt", SESSION_PROMPT_COMMAND),
+            legacy: session_start_handlers.legacy,
+            session_fallback_missing: !session_start_handlers.fallback,
+            subagent_fallback_missing: !subagent_start_handlers.fallback,
+        })
+    }
+
+    pub(super) fn guard_missing(&self) -> bool {
+        matches!(self.guard_state, HookState::Missing)
+    }
+
+    pub(super) fn stop_missing(&self) -> bool {
+        matches!(self.stop_state, HookState::Missing)
+    }
+
+    pub(super) fn prompt_missing(&self) -> bool {
+        matches!(self.prompt_state, HookState::Missing)
+    }
+
+    pub(super) fn any_to_write(&self) -> bool {
+        self.guard_missing()
+            || self.stop_missing()
+            || self.prompt_missing()
+            || self.legacy
+            || self.session_fallback_missing
+            || self.subagent_fallback_missing
+    }
+
+    pub(super) fn additions(&self) -> HookAdditions {
+        HookAdditions {
+            guard: self.guard_missing(),
+            stop: self.stop_missing(),
+            prompt: self.prompt_missing(),
+            session_fallback: self.session_fallback_missing,
+            subagent_fallback: self.subagent_fallback_missing,
+        }
+    }
+}
+
+/// Which of the hook entries setup owns a run adds.
+pub(super) struct HookAdditions {
+    guard: bool,
+    stop: bool,
+    prompt: bool,
+    session_fallback: bool,
+    subagent_fallback: bool,
+}
+
+/// Drops the legacy `SessionStart` command, then appends what is missing,
+/// in the order every setup has written it.
+pub(super) fn add_missing_hooks(root: &mut Value, add: &HookAdditions) {
+    remove_managed_hook(root, "SessionStart", SESSION_START_COMMAND);
+    if add.guard {
+        append_hook(root, "UserPromptSubmit", SESSION_GUARD_COMMAND, None);
+    }
+    if add.stop {
+        append_hook(root, "Stop", SESSION_END_COMMAND, None);
+    }
+    if add.prompt {
+        append_hook(root, "UserPromptSubmit", SESSION_PROMPT_COMMAND, None);
+    }
+    if add.session_fallback {
+        append_hook(root, "SessionStart", SESSION_FALLBACK_COMMAND, None);
+    }
+    if add.subagent_fallback {
+        append_hook(root, "SubagentStart", SESSION_FALLBACK_COMMAND, None);
+    }
+}
+
+/// What taking setup's hooks off a settings value removed.
+#[derive(Default)]
+pub(super) struct HooksTaken {
+    pub(super) session_start: bool,
+    pub(super) subagent_start: bool,
+    pub(super) guard: bool,
+    pub(super) stop: bool,
+    pub(super) prompt: bool,
+}
+
+impl HooksTaken {
+    pub(super) fn any(&self) -> bool {
+        self.session_start || self.subagent_start || self.guard || self.stop || self.prompt
+    }
+}
+
+/// Removes exactly the commands setup writes and reports which were there.
+pub(super) fn take_off_hooks(root: &mut Value) -> HooksTaken {
+    let session_start = remove_managed_hook(root, "SessionStart", SESSION_START_COMMAND)
+        | remove_managed_hook(root, "SessionStart", SESSION_FALLBACK_COMMAND);
+    HooksTaken {
+        session_start,
+        subagent_start: remove_managed_hook(root, "SubagentStart", SESSION_FALLBACK_COMMAND),
+        guard: remove_managed_hook(root, "UserPromptSubmit", SESSION_GUARD_COMMAND),
+        stop: remove_hook(root, "Stop", SESSION_END_COMMAND),
+        prompt: remove_hook(root, "UserPromptSubmit", SESSION_PROMPT_COMMAND),
+    }
+}
+
+/// `root` without the legacy `SessionStart` command an earlier setup wrote:
+/// what a written settings file must still contain.
+pub(super) fn without_legacy_opening(root: &Value) -> Value {
+    let mut before = root.clone();
+    remove_managed_hook(&mut before, "SessionStart", SESSION_START_COMMAND);
+    before
+}
+
+/// Whether `root` already holds every hook setup writes, exactly.
+pub(super) fn hooks_complete(root: &Value) -> bool {
+    HookNeeds::read(root).is_ok_and(|needs| {
+        matches!(needs.guard_state, HookState::Exact)
+            && matches!(needs.stop_state, HookState::Exact)
+            && matches!(needs.prompt_state, HookState::Exact)
+            && !needs.legacy
+            && !needs.session_fallback_missing
+            && !needs.subagent_fallback_missing
+    })
+}
+
+pub(super) fn bundle_items(plan: &opening_bundle::Plan, here: &Path) -> Vec<PlanItem> {
     plan.writes
         .iter()
         .map(|write| {
@@ -364,7 +505,7 @@ fn bundle_items(plan: &opening_bundle::Plan, here: &Path) -> Vec<PlanItem> {
         .collect()
 }
 
-fn print_bundle_cleanup(applied: &opening_bundle::ApplyResult) {
+pub(super) fn print_bundle_cleanup(applied: &opening_bundle::ApplyResult) {
     for path in &applied.cleanup_failures {
         outln!(
             "Warning: an empty opening bundle directory could not be removed: {}",
@@ -691,14 +832,19 @@ fn paths(root: &Path) -> Paths {
 }
 
 fn read_migration_skill(here: &Path) -> Result<Option<String>, Failure> {
+    read_migration_skill_at(here, SKILL_LABEL)
+}
+
+/// `pub(super)`: user-level setup reads the same skill from Claude Code's
+/// own configuration folder, under another label.
+pub(super) fn read_migration_skill_at(here: &Path, label: &str) -> Result<Option<String>, Failure> {
     let conflict = || {
-        Failure::Model(
-            "  .claude/skills/vivac-migrate/SKILL.md cannot be read safely: a path component is linked, has the wrong type, or is unreadable.\n\n  Nothing written."
-                .to_string(),
-        )
+        Failure::Model(format!(
+            "  {label} cannot be read safely: a path component is linked, has the wrong type, or is unreadable.\n\n  Nothing written."
+        ))
     };
     let mut path = here.to_path_buf();
-    let parts: Vec<_> = Path::new(SKILL_LABEL).components().collect();
+    let parts: Vec<_> = Path::new(label).components().collect();
     for (index, part) in parts.iter().enumerate() {
         path.push(part.as_os_str());
         match std::fs::symlink_metadata(&path) {
@@ -887,24 +1033,14 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
     }
 
     let settings_root = settings.value.clone().unwrap();
-    let session_start_handlers = managed_start_handlers(&settings_root, "SessionStart", true)?;
-    let subagent_start_handlers = managed_start_handlers(&settings_root, "SubagentStart", false)?;
-    let guard_hook_state = managed_hook_state(
-        &settings_root,
-        "UserPromptSubmit",
-        "guard",
-        SESSION_GUARD_COMMAND,
-    )?;
-    let legacy_present = session_start_handlers.legacy;
-    let session_fallback_missing = !session_start_handlers.fallback;
-    let subagent_fallback_missing = !subagent_start_handlers.fallback;
-    let stop_hook_state = hook_state(&settings_root, "Stop", "end", SESSION_END_COMMAND);
-    let prompt_hook_state = hook_state(
-        &settings_root,
-        "UserPromptSubmit",
-        "prompt",
-        SESSION_PROMPT_COMMAND,
-    );
+    let HookNeeds {
+        guard_state: guard_hook_state,
+        stop_state: stop_hook_state,
+        prompt_state: prompt_hook_state,
+        legacy: legacy_present,
+        session_fallback_missing,
+        subagent_fallback_missing,
+    } = HookNeeds::read(&settings_root)?;
 
     let guard_missing = matches!(guard_hook_state, HookState::Missing);
     let stop_missing = matches!(stop_hook_state, HookState::Missing);
@@ -1023,42 +1159,16 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
         || subagent_fallback_missing
     {
         let mut new_settings = settings_root.clone();
-        remove_managed_hook(&mut new_settings, "SessionStart", SESSION_START_COMMAND);
-        if guard_missing {
-            append_hook(
-                &mut new_settings,
-                "UserPromptSubmit",
-                SESSION_GUARD_COMMAND,
-                None,
-            );
-        }
-        if stop_missing {
-            append_hook(&mut new_settings, "Stop", SESSION_END_COMMAND, None);
-        }
-        if prompt_missing {
-            append_hook(
-                &mut new_settings,
-                "UserPromptSubmit",
-                SESSION_PROMPT_COMMAND,
-                None,
-            );
-        }
-        if session_fallback_missing {
-            append_hook(
-                &mut new_settings,
-                "SessionStart",
-                SESSION_FALLBACK_COMMAND,
-                None,
-            );
-        }
-        if subagent_fallback_missing {
-            append_hook(
-                &mut new_settings,
-                "SubagentStart",
-                SESSION_FALLBACK_COMMAND,
-                None,
-            );
-        }
+        add_missing_hooks(
+            &mut new_settings,
+            &HookAdditions {
+                guard: guard_missing,
+                stop: stop_missing,
+                prompt: prompt_missing,
+                session_fallback: session_fallback_missing,
+                subagent_fallback: subagent_fallback_missing,
+            },
+        );
         let rendered = json::finalize(
             &json::render(&new_settings, &settings.indent),
             settings.eol,

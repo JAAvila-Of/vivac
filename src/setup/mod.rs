@@ -17,6 +17,7 @@ mod agents_skill;
 mod antigravity;
 mod artifacts_skill;
 mod claude_code;
+mod claude_user;
 mod codex;
 pub(crate) mod doctor;
 mod init;
@@ -156,6 +157,20 @@ pub fn dispatch(cwd: &Path, a: &Args) -> Result<i32, Failure> {
     };
     if let Some(tombstone) = moved_to_init_tombstone(a, h) {
         return Err(tombstone);
+    }
+    if a.has("user") {
+        return match h {
+            Harness::ClaudeCode => claude_user::run(a),
+            Harness::Opencode => Err(Failure::usage(
+                "vivac setup opencode has no --user mode: OpenCode already reads the project \
+                 configuration of the parent folder, so run vivac setup opencode in the folder \
+                 that holds the tree.",
+            )),
+            Harness::Codex | Harness::Antigravity => Err(Failure::usage(format!(
+                "--user is not available for {} yet.",
+                h.word()
+            ))),
+        };
     }
     let code = match h {
         Harness::ClaudeCode => claude_code::run(cwd, a),
@@ -747,6 +762,9 @@ fn no_terminal_flags(a: &Args) -> String {
     // them instead, which is the opposite of what was asked.
     if a.has("undo") {
         s.push_str(" --undo");
+    }
+    if a.has("user") {
+        s.push_str(" --user");
     }
     if let Some(v) = a.opt("join") {
         s.push_str(" --join ");

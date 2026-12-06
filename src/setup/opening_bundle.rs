@@ -13,6 +13,27 @@ const FILES: [&str; 3] = [
 ];
 const RECEIPT: &str = ".vivac-owned.json";
 
+/// Where a bundle sits under the folder it is installed into, and the
+/// folders above it that must not be links.
+#[derive(Clone, Copy)]
+pub(super) struct Layout {
+    bundle: &'static str,
+    parents: &'static [&'static str],
+}
+
+/// Inside a project: `<project>/.claude/skills/vivac-opening`.
+pub(super) const PROJECT_LAYOUT: Layout = Layout {
+    bundle: BUNDLE,
+    parents: &[".claude", ".claude/skills"],
+};
+
+/// Inside Claude Code's own configuration folder:
+/// `<config>/skills/vivac-opening`.
+pub(super) const USER_LAYOUT: Layout = Layout {
+    bundle: "skills/vivac-opening",
+    parents: &["skills"],
+};
+
 #[derive(Clone, Copy)]
 pub(super) struct BundleVersion {
     pub(super) version: &'static str,
@@ -27,6 +48,17 @@ pub(super) static CURRENT: BundleVersion = BundleVersion {
         include_str!("claude-opening/hooks/register.mjs"),
     ],
 };
+/// The bundle a user-level setup installs: the current payloads, except that
+/// `plugin.json` also starts the server, since no project file does.
+pub(super) static USER_CURRENT: BundleVersion = BundleVersion {
+    version: "opening-reference-v7-user",
+    files: [
+        include_str!("claude-opening-user/.claude-plugin/plugin.json"),
+        include_str!("claude-opening/hooks/hooks.json"),
+        include_str!("claude-opening/hooks/register.mjs"),
+    ],
+};
+pub(super) static USER_CATALOG: [BundleVersion; 1] = [USER_CURRENT];
 static PREVIOUS: BundleVersion = BundleVersion {
     version: "opening-reference-v1",
     files: [
@@ -214,14 +246,22 @@ pub(super) fn inspect(
     root: &Path,
     catalog: &'static [BundleVersion],
 ) -> Result<Inspection, Failure> {
+    inspect_in(root, PROJECT_LAYOUT, catalog)
+}
+
+pub(super) fn inspect_in(
+    root: &Path,
+    layout: Layout,
+    catalog: &'static [BundleVersion],
+) -> Result<Inspection, Failure> {
     if !metadata(root, true, 0)? {
         return Err(conflict(root, "project root does not exist"));
     }
-    let bundle = root.join(BUNDLE);
+    let bundle = root.join(layout.bundle);
     let mut bundle_present = false;
-    for relative in [".claude", ".claude/skills", BUNDLE] {
+    for relative in layout.parents.iter().copied().chain([layout.bundle]) {
         let present = metadata(&root.join(relative), true, 0)?;
-        if relative == BUNDLE {
+        if relative == layout.bundle {
             bundle_present = present;
         }
     }
@@ -287,16 +327,25 @@ pub(super) fn plan_update(
     catalog: &'static [BundleVersion],
     current: &'static BundleVersion,
 ) -> Result<Plan, Failure> {
+    plan_update_in(root, PROJECT_LAYOUT, catalog, current)
+}
+
+pub(super) fn plan_update_in(
+    root: &Path,
+    layout: Layout,
+    catalog: &'static [BundleVersion],
+    current: &'static BundleVersion,
+) -> Result<Plan, Failure> {
     if !catalog
         .iter()
         .any(|version| version.version == current.version && version.files == current.files)
     {
         return Err(conflict(
-            &root.join(BUNDLE),
+            &root.join(layout.bundle),
             "target version is not in the compiled catalog",
         ));
     }
-    let (outcome, originals) = match inspect(root, catalog)? {
+    let (outcome, originals) = match inspect_in(root, layout, catalog)? {
         Inspection::Absent => (Outcome::Created, None),
         Inspection::Intact { version, originals } => {
             if version.version == current.version && version.files == current.files {
@@ -310,7 +359,10 @@ pub(super) fn plan_update(
             (Outcome::Updated, Some(originals))
         }
         Inspection::Edited { .. } => {
-            return Err(conflict(&root.join(BUNDLE), "owned payload was edited"));
+            return Err(conflict(
+                &root.join(layout.bundle),
+                "owned payload was edited",
+            ));
         }
     };
     let contents = [
@@ -326,14 +378,14 @@ pub(super) fn plan_update(
         .enumerate()
         .map(|(index, (path, content))| {
             PlannedWrite::write(
-                root.join(BUNDLE).join(path),
+                root.join(layout.bundle).join(path),
                 content,
                 originals.as_ref().map(|bytes| bytes[index].clone()),
             )
         })
         .collect();
     let cleanup_on_failure = if outcome == Outcome::Created {
-        Some(root.join(BUNDLE))
+        Some(root.join(layout.bundle))
     } else {
         None
     };
@@ -346,7 +398,15 @@ pub(super) fn plan_update(
 }
 
 pub(super) fn plan_undo(root: &Path, catalog: &'static [BundleVersion]) -> Result<Plan, Failure> {
-    match inspect(root, catalog)? {
+    plan_undo_in(root, PROJECT_LAYOUT, catalog)
+}
+
+pub(super) fn plan_undo_in(
+    root: &Path,
+    layout: Layout,
+    catalog: &'static [BundleVersion],
+) -> Result<Plan, Failure> {
+    match inspect_in(root, layout, catalog)? {
         Inspection::Absent => Ok(Plan {
             outcome: Outcome::Absent,
             writes: Vec::new(),
@@ -360,7 +420,7 @@ pub(super) fn plan_undo(root: &Path, catalog: &'static [BundleVersion]) -> Resul
             cleanup_on_failure: None,
         }),
         Inspection::Intact { originals, .. } => {
-            let bundle = root.join(BUNDLE);
+            let bundle = root.join(layout.bundle);
             let writes = [FILES[0], FILES[1], FILES[2], RECEIPT]
                 .into_iter()
                 .zip(originals)

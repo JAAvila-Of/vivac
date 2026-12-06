@@ -1211,6 +1211,23 @@ pub fn roots(store_dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Every folder the registry names for a project -- its root and each lane's
+/// folder -- or an error when the registry cannot be read as it stands.
+/// Read-only: unlike [`roots`], an unreadable file is not an empty one here,
+/// because the caller wants to tell "none" from "could not look".
+pub fn known_folders(store_dir: &Path) -> Result<Vec<PathBuf>, Failure> {
+    let mut folders: Vec<PathBuf> = Vec::new();
+    for project in read_strict(&store_dir.join(FILE))?.into_values() {
+        for folder in std::iter::once(project.path).chain(project.lanes.into_values()) {
+            let folder = PathBuf::from(folder);
+            if !folders.contains(&folder) && !marks_global_store(&folder.join(crate::store::DIR)) {
+                folders.push(folder);
+            }
+        }
+    }
+    Ok(folders)
+}
+
 /// A project on this machine that shares at least one repository with the
 /// folder being set up. Named by its effective name (`t640`: the one
 /// saved on purpose, or its folder's own otherwise), never by its path:

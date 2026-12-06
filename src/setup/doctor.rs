@@ -675,6 +675,20 @@ pub(crate) fn run(cwd: &Path, args: &Args) -> Result<i32, Failure> {
                 || here.join(".claude/settings.local.json").exists()
                 || here.join(".mcp.json").exists()
         };
+        if name == "claude-code"
+            && !present
+            && (chosen.is_none() || chosen == Some(name))
+            && super::claude_user::installed()
+        {
+            found = true;
+            report.add(
+                "claude-code",
+                "ok",
+                "user-level setup: the hooks and the opening bundle that starts the server are in Claude Code's configuration folder; no project files are needed",
+                None,
+            );
+            continue;
+        }
         if chosen == Some(name) || (chosen.is_none() && present) {
             found = true;
             harness(here, name, &mut report);

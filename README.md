@@ -402,7 +402,10 @@ vivac setup claude-code
 ```
 
 Use `vivac setup codex` for Codex, `vivac setup antigravity` for Antigravity
-and `vivac setup opencode` for OpenCode. Setup also installs `vivac-artifacts` for
+and `vivac setup opencode` for OpenCode. If the tree lives in a parent folder
+and you open Claude Code in one of its repositories, `vivac setup claude-code --user`
+installs once in Claude Code's own configuration folder instead, with no
+project files ([how](docs/SETUP.md#user-level-setup)). Setup also installs `vivac-artifacts` for
 visual or interactive previews: self-contained HTML or a complete HTML/CSS/JS
 frontend, preferably without a backend. Each captured revision needs a brief
 description. A contained SQLite frontend also needs the installed

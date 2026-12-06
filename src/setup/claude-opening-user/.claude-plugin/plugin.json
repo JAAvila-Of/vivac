@@ -1,0 +1,11 @@
+{
+  "name": "vivac-opening",
+  "description": "Experimental complete opening context for vivac.",
+  "defaultEnabled": true,
+  "mcpServers": {
+    "vivac": {
+      "command": "vivac",
+      "args": ["mcp"]
+    }
+  }
+}

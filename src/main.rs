@@ -419,6 +419,10 @@ const USAGE: &str = r#"vivac - provenance of work
     vivac setup claude-code [--dry-run] [--yes] [--undo]
                                               write what Claude Code needs here:
                                               hooks, the MCP server, a skill
+    vivac setup claude-code --user [--dry-run] [--yes] [--undo]
+                                              write it once in Claude Code's own
+                                              configuration folder, for every
+                                              folder, with no project file
     vivac setup codex [--dry-run] [--yes] [--undo]
                                               write what Codex needs here:
                                               hooks, the MCP server, a skill.
@@ -939,7 +943,7 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
         // plant needs to say. A bare `init` still takes none of them, the
         // same as before this piece: see the guard below, ahead of the
         // block these six actually reach.
-        "init" | "setup" => &[
+        "init" => &[
             "dry-run",
             "yes",
             "undo",
@@ -947,6 +951,18 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
             "new-tree",
             "lane-name",
             "name",
+        ],
+        // `--user` is setup's alone (`d4262`): it installs into a harness's
+        // own configuration folder, which a tree has nothing to say about.
+        "setup" => &[
+            "dry-run",
+            "yes",
+            "undo",
+            "join",
+            "new-tree",
+            "lane-name",
+            "name",
+            "user",
         ],
         "relocate" => &["lane-name"],
         // `update` takes no flags at all: it prepares installing a new
