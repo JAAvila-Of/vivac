@@ -492,21 +492,6 @@ fn opencode_has_no_user_mode() {
 }
 
 #[test]
-fn codex_and_antigravity_refuse_user_mode_for_now() {
-    let m = Machine::new("others");
-    let cwd = m.folder("no-tree");
-    for harness in ["codex", "antigravity"] {
-        let (out, code) = m.run(&cwd, &["setup", harness, "--user", "--yes"]);
-        assert_eq!(code, 2, "{out}");
-        assert!(
-            out.contains(&format!("--user is not available for {harness} yet")),
-            "{out}"
-        );
-    }
-    assert!(is_empty(&m.config));
-}
-
-#[test]
 fn the_moved_flags_are_still_refused_with_user() {
     let m = Machine::new("tombstone");
     let cwd = m.folder("no-tree");

@@ -195,15 +195,18 @@ limits are recorded in [Checking instruction delivery](INSTRUCTION-DELIVERY.md).
 
 ```sh
 vivac setup claude-code --user
+vivac setup codex --user
 ```
 
 For one case: the tree lives in a parent folder that holds several
-repositories, you open Claude Code inside one of them, and you do not want
-vivac files in any repository. Claude Code does not read a parent folder's
-project configuration from a repository of its own, but it reads its own
+repositories, you open Claude Code or Codex inside one of them, and you do not
+want vivac files in any repository. Neither reads a parent folder's project
+configuration from a repository of its own, but both read their own
 configuration folder everywhere. `--user` installs there, once, and needs no
 tree: it resolves none, plants none, and runs from any folder. Everywhere
-else, run plain `vivac setup claude-code` in the folder that holds the tree.
+else, run plain `vivac setup claude-code` or `vivac setup codex` in the folder
+that holds the tree. The rest of this section describes Claude Code; Codex is
+at its end.
 
 It writes only inside Claude Code's configuration folder, `CLAUDE_CONFIG_DIR`
 when that is set and `~/.claude` otherwise, and never touches `~/.claude.json`:
@@ -235,6 +238,36 @@ as above, so an edited file is kept and reported. It leaves the rest of
 `settings.json` in place, and the configuration folder itself. `vivac doctor`
 reports a tree with no project files as set up at user level when it finds the
 hooks and the bundle there.
+
+#### Codex
+
+`vivac setup codex --user` writes only inside `CODEX_HOME`, or `~/.codex` when
+that is unset or empty, and refuses with "Nothing written" if the folder does
+not exist. It never writes to `~/.agents` or to a project:
+
+| Where | What |
+|---|---|
+| `config.toml` | the `vivac` server, between the same marker comments project setup uses |
+| `hooks.json` | the same four hooks and commands project setup writes, merged into what is there |
+| `skills/vivac-migrate/`, `skills/vivac-agents/`, `skills/vivac-artifacts/` | the three skills |
+
+Conflicts, merging, `--dry-run`, `--yes` and a second run work as in project
+mode. **Approve the hooks in Codex**: it runs a hook only after you approve it,
+and vivac never writes that approval. Open Codex and use `/hooks`; the project
+does not need to be trusted.
+
+**Remove the project setup from the trees you use this way.** Codex does not
+deduplicate identical hooks across user and project, so while a tree keeps its
+`.codex/` setup, every vivac hook runs twice there and the agent sees the tools
+twice. The run lists the trees this machine knows that have it, with
+`cd <folder> && vivac setup codex --undo`, and never changes them itself.
+
+`vivac setup codex --user --undo` removes its hook entries, its marked server
+block and the three skills, and keeps both files and `CODEX_HOME` even when
+they are left empty. The approvals Codex stored under `[hooks.state]` in
+`config.toml` are Codex's own and stay. `vivac doctor` reports a tree with no
+project files as set up at user level when the hooks and the server block are
+intact there.
 
 ## Codex
 

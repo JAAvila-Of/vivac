@@ -38,7 +38,7 @@
 
 use super::claude_code::{
     append_hook, hook_state, not_object_conflict, read_json, remove_hook, skill_fingerprint_intact,
-    skill_state, skill_text, unreadable_conflict, HookState, SkillState,
+    skill_state, skill_text, unreadable_conflict, HookState, JsonFile, SkillState,
 };
 use super::json::{self, Value};
 use super::tree;
@@ -329,7 +329,7 @@ enum ConfigState {
 /// inside a multi-line string that happens to read exactly like one of
 /// these markers or that table header. A false positive here is a plain
 /// refusal instead of a broken file underneath -- the side to be wrong on.
-fn config_state(existing: &str) -> Result<ConfigState, String> {
+fn config_state(existing: &str, label: &str) -> Result<ConfigState, String> {
     let lines: Vec<&str> = existing.lines().collect();
     let has_open = lines.contains(&CONFIG_OPEN_MARKER);
     let has_close = lines.contains(&CONFIG_CLOSE_MARKER);
@@ -337,31 +337,31 @@ fn config_state(existing: &str) -> Result<ConfigState, String> {
         return Ok(ConfigState::Already);
     }
     if has_open != has_close {
-        return Err(config_marker_conflict(has_open));
+        return Err(config_marker_conflict(has_open, label));
     }
     if lines.iter().any(|&l| l.trim() == "[mcp_servers.vivac]") {
-        return Err(config_table_conflict());
+        return Err(config_table_conflict(label));
     }
     Ok(ConfigState::Append)
 }
 
-fn config_marker_conflict(has_open: bool) -> String {
+fn config_marker_conflict(has_open: bool, label: &str) -> String {
     let (missing_word, missing_marker) = if has_open {
         ("closing", CONFIG_CLOSE_MARKER)
     } else {
         ("opening", CONFIG_OPEN_MARKER)
     };
     format!(
-        "  {CONFIG_LABEL} has one of setup's own two markers and not the other.\n  \
+        "  {label} has one of setup's own two markers and not the other.\n  \
          The {missing_word} one is missing:\n      {missing_marker}\n  \
          A half-written block is not repaired by guessing where it ended. Fix it\n  \
          by hand, or take out the marker that is there, then run setup again."
     )
 }
 
-fn config_table_conflict() -> String {
+fn config_table_conflict(label: &str) -> String {
     format!(
-        "  {CONFIG_LABEL} already has a [mcp_servers.vivac] table that setup did not\n  \
+        "  {label} already has a [mcp_servers.vivac] table that setup did not\n  \
          write, and setup never rewrites an entry it did not write. Adding ours\n  \
          below it would declare that table twice, which is a file Codex cannot\n  \
          read at all. Rename or remove it, then run setup again."
@@ -459,15 +459,43 @@ struct Paths {
     skill: PathBuf,
 }
 
-fn paths(root: &Path) -> Paths {
+/// Where Codex reads each piece from, relative to the folder it is set up
+/// in: the project's, or Codex's own home folder for `--user`. The labels
+/// are what the plan and the refusals call each file.
+pub(super) struct Place {
+    config: &'static str,
+    hooks: &'static str,
+    skill: &'static str,
+    agents_label: &'static str,
+    artifacts_label: &'static str,
+    /// A project file that setup leaves empty is removed with it; a file in
+    /// the person's own home folder stays even then.
+    removes_emptied_files: bool,
+}
+
+const PROJECT: Place = Place {
+    config: CONFIG_LABEL,
+    hooks: HOOKS_LABEL,
+    skill: SKILL_LABEL,
+    agents_label: super::agents_skill::CODEX_LABEL,
+    artifacts_label: super::artifacts_skill::CODEX_LABEL,
+    removes_emptied_files: true,
+};
+
+pub(super) const USER: Place = Place {
+    config: "config.toml",
+    hooks: "hooks.json",
+    skill: "skills/vivac-migrate/SKILL.md",
+    agents_label: super::agents_skill::USER_LABEL,
+    artifacts_label: super::artifacts_skill::USER_LABEL,
+    removes_emptied_files: false,
+};
+
+fn paths(root: &Path, place: &Place) -> Paths {
     Paths {
-        config: root.join(".codex").join("config.toml"),
-        hooks: root.join(".codex").join("hooks.json"),
-        skill: root
-            .join(".agents")
-            .join("skills")
-            .join("vivac-migrate")
-            .join("SKILL.md"),
+        config: root.join(place.config),
+        hooks: root.join(place.hooks),
+        skill: root.join(place.skill),
     }
 }
 
@@ -476,7 +504,7 @@ fn paths(root: &Path) -> Paths {
 /// `.codex/hooks.json`. The other harnesses ask before they take the shared
 /// skills away.
 pub(super) fn installed(here: &Path) -> bool {
-    let target = paths(here);
+    let target = paths(here, &PROJECT);
     let block = std::fs::read_to_string(&target.config)
         .is_ok_and(|text| matches!(config_undo_state(&text), ConfigUndoState::Ours));
     if block {
@@ -499,6 +527,31 @@ pub(super) fn installed(here: &Path) -> bool {
         )
 }
 
+/// Whether everything setup writes for Codex outside the skills is there as
+/// it wrote it, in the folder and layout `place` names: the marked server
+/// block and all four hooks.
+pub(super) fn intact_in(here: &Path, place: &Place) -> bool {
+    let target = paths(here, place);
+    let block = std::fs::read_to_string(&target.config)
+        .is_ok_and(|text| matches!(config_undo_state(&text), ConfigUndoState::Ours));
+    let Some(root) = read_json(&target.hooks).value else {
+        return false;
+    };
+    let exact =
+        |state: Result<(HookState, bool), Failure>| matches!(state, Ok((HookState::Exact, _)));
+    block
+        && exact(opening_state(&root, "SessionStart"))
+        && exact(opening_state(&root, "SubagentStart"))
+        && matches!(
+            hook_state(&root, "Stop", "end", SESSION_END_COMMAND),
+            HookState::Exact
+        )
+        && matches!(
+            hook_state(&root, "UserPromptSubmit", "prompt", SESSION_PROMPT_COMMAND),
+            HookState::Exact
+        )
+}
+
 pub fn run(cwd: &Path, a: &Args) -> Result<i32, Failure> {
     if a.has("undo") {
         return undo(cwd, a);
@@ -510,160 +563,119 @@ pub fn run(cwd: &Path, a: &Args) -> Result<i32, Failure> {
     apply(&roots, a)
 }
 
-/// Named after `t565` §7.8's own two-column plan, reused rather than
-/// refixed a second time (`d653`): `PlanItem` and `render_items` are
-/// `crate::plan`'s, and the paragraph beneath it is `claude_code.rs`'s --
-/// true of these hooks and this server too, and it names neither harness.
-///
-/// `d723` piece B took the tree's own fourth piece back out of this plan:
-/// `resolve_for_setup` has already confirmed this folder is either the
-/// tree's own or one of its declared lanes by the time this renders, so
-/// there is nothing about the tree left for it to say.
-///
-/// `config_state`, the two hook states and `skill_file_state` decide which
-/// of the three outcomes each piece shows (`t592` tranche 2, piece B): the
-/// same "already has it" versus "add to it" versus "create it" `claude_code`
-/// already draws for its own files.
-#[allow(clippy::too_many_arguments)]
-fn plan_items(
-    config_state: &ConfigState,
-    hooks_exists: bool,
-    start_hook_state: &HookState,
-    stop_hook_state: &HookState,
-    prompt_hook_state: &HookState,
-    start_missing: bool,
+/// The four hooks' state in one hooks file, and so what a run has to add.
+struct HookPlan {
+    start: HookState,
     start_upgrade: bool,
-    stop_missing: bool,
-    prompt_missing: bool,
+    stop: HookState,
+    prompt: HookState,
     subagent_missing: bool,
-    skill_file_state: &SkillState,
-    agents_skill: &super::agents_skill::Skill,
-    artifacts_skill: &super::agents_skill::Skill,
-) -> Vec<PlanItem> {
-    let (config_verb, config_what) = match config_state {
-        ConfigState::Create => ("create", "the \"vivac\" server"),
-        ConfigState::Append => ("add", "the \"vivac\" server"),
-        ConfigState::Already => ("keep", "already has the \"vivac\" server"),
-    };
-    let mut config_item = PlanItem::new(config_verb, CONFIG_LABEL, config_what);
-    if !matches!(config_state, ConfigState::Already) {
-        config_item = config_item.with_sub("run", "vivac mcp");
-    }
-
-    let missing = [
-        start_missing,
-        stop_missing,
-        prompt_missing,
-        subagent_missing,
-    ]
-    .into_iter()
-    .filter(|missing| *missing)
-    .count();
-    let hooks_verb = if missing == 0 {
-        "keep"
-    } else if hooks_exists {
-        "add"
-    } else {
-        "create"
-    };
-    let hooks_what = match missing {
-        0 => "already has all four hooks",
-        1 if start_missing => "the SessionStart hook",
-        1 if stop_missing => "the Stop hook",
-        1 if prompt_missing => "the UserPromptSubmit hook",
-        1 => "the SubagentStart hook",
-        2 => "two hooks",
-        3 => "three hooks",
-        _ => "four hooks",
-    };
-    let (hooks_verb, hooks_what) = if start_upgrade {
-        (
-            "upgrade",
-            "the SessionStart transport; add any missing hooks listed below",
-        )
-    } else {
-        (hooks_verb, hooks_what)
-    };
-    let mut hooks_item = PlanItem::new(hooks_verb, HOOKS_LABEL, hooks_what);
-    if start_upgrade {
-        hooks_item = hooks_item.with_sub(
-            "SessionStart",
-            "complete bounded JSON context; additionalContextLimit 0; synchronous",
-        );
-    }
-    if subagent_missing {
-        hooks_item = hooks_item.with_sub("SubagentStart", SESSION_START_COMMAND);
-    }
-    match start_hook_state {
-        HookState::Missing => {
-            hooks_item = hooks_item.with_sub("SessionStart", SESSION_START_COMMAND)
-        }
-        HookState::Different(cmd) => {
-            hooks_item = hooks_item.with_sub("SessionStart", format!("already runs  {cmd}"))
-        }
-        HookState::Exact => {}
-    }
-    match stop_hook_state {
-        HookState::Missing => hooks_item = hooks_item.with_sub("Stop", SESSION_END_COMMAND),
-        HookState::Different(cmd) => {
-            hooks_item = hooks_item.with_sub("Stop", format!("already runs  {cmd}"))
-        }
-        HookState::Exact => {}
-    }
-    match prompt_hook_state {
-        HookState::Missing => {
-            hooks_item = hooks_item.with_sub("UserPromptSubmit", SESSION_PROMPT_COMMAND)
-        }
-        HookState::Different(cmd) => {
-            hooks_item = hooks_item.with_sub("UserPromptSubmit", format!("already runs  {cmd}"))
-        }
-        HookState::Exact => {}
-    }
-
-    let (skill_verb, skill_what) = match skill_file_state {
-        SkillState::Missing => ("create", "how an agent brings another memory into vivac"),
-        SkillState::Replaceable => ("replace", "the copy an earlier vivac wrote"),
-        SkillState::Same => ("keep", "already there"),
-        SkillState::Conflict => unreachable!("a skill conflict never reaches the plan"),
-    };
-
-    vec![
-        config_item,
-        hooks_item,
-        PlanItem::new(skill_verb, SKILL_LABEL, skill_what),
-        agents_skill.plan(),
-        artifacts_skill.plan(),
-    ]
 }
 
-/// `.agents/skills/vivac-migrate/SKILL.md` is already there, and either
-/// setup did not write it or it was changed since -- the same rejection
-/// `claude_code.rs` gives its own skill, naming this harness's own path
-/// (`t592` tranche 2, piece B).
-pub(super) fn skill_conflict() -> String {
-    format!(
-        "  {SKILL_LABEL} is already there, and either setup did not write it or\n  \
-         it was changed since. setup never overwrites it: move it away, then run\n  \
-         setup again."
-    )
+impl HookPlan {
+    fn read(root: &Value) -> Result<HookPlan, Failure> {
+        validate_subagent_structure(root)?;
+        let (start, start_upgrade) = opening_state(root, "SessionStart")?;
+        let (subagent, _) = opening_state(root, "SubagentStart")?;
+        if matches!(subagent, HookState::Different(_)) {
+            return Err(Failure::Model("The Codex SubagentStart transport has a custom opening command. Review it before applying setup; nothing written.".to_string()));
+        }
+        Ok(HookPlan {
+            start,
+            start_upgrade,
+            stop: hook_state(root, "Stop", "end", SESSION_END_COMMAND),
+            prompt: hook_state(root, "UserPromptSubmit", "prompt", SESSION_PROMPT_COMMAND),
+            subagent_missing: matches!(subagent, HookState::Missing),
+        })
+    }
+
+    fn start_missing(&self) -> bool {
+        matches!(self.start, HookState::Missing)
+    }
+
+    fn stop_missing(&self) -> bool {
+        matches!(self.stop, HookState::Missing)
+    }
+
+    fn prompt_missing(&self) -> bool {
+        matches!(self.prompt, HookState::Missing)
+    }
+
+    fn needs_write(&self) -> bool {
+        self.start_missing()
+            || self.start_upgrade
+            || self.stop_missing()
+            || self.prompt_missing()
+            || self.subagent_missing
+    }
+
+    /// `root` with every missing hook added and the opening handler rewritten.
+    fn merged(&self, root: &Value) -> Value {
+        let mut merged = root.clone();
+        if self.start_missing() || self.start_upgrade {
+            configure_opening(&mut merged, "SessionStart", self.start_missing());
+        }
+        if self.subagent_missing {
+            configure_opening(&mut merged, "SubagentStart", true);
+        }
+        if self.stop_missing() {
+            append_hook(&mut merged, "Stop", SESSION_END_COMMAND, None);
+        }
+        if self.prompt_missing() {
+            append_hook(
+                &mut merged,
+                "UserPromptSubmit",
+                SESSION_PROMPT_COMMAND,
+                None,
+            );
+        }
+        merged
+    }
+
+    /// What the merge must still contain: `root` with only the opening
+    /// upgrade applied.
+    fn with_opening_upgrade(&self, root: &Value) -> Value {
+        let mut before = root.clone();
+        if self.start_upgrade {
+            configure_opening(&mut before, "SessionStart", false);
+        }
+        before
+    }
 }
 
-/// `d723` piece B: no plan of the tree side joins this one any more --
-/// `run` has already confirmed, through `super::resolve_for_setup`, that
-/// this folder is either the tree's own or one of its declared lanes, so
-/// there is nothing left here to plant, declare or lock. `t592` tranche 2,
-/// piece B: each of the three files can now already be there, so this
-/// reads its state first, the same shape `claude_code::apply` already
-/// reads `settings.json`, `.mcp.json` and the skill in, rather than the
-/// outright refusal tranche 1 gave any of the three already existing.
-fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
-    let here = &roots.here;
-    let target = paths(here);
+/// Everything one setup run reads before it decides anything: the three
+/// files of the layout a [`Place`] names, the two shared skills, and the
+/// state of each.
+pub(super) struct Inspection {
+    target: Paths,
+    config_raw: Option<String>,
+    config_state: ConfigState,
+    hooks: JsonFile,
+    hooks_root: Value,
+    hook_plan: HookPlan,
+    skill_raw: Option<String>,
+    skill_file_state: SkillState,
+    agents_skill: super::agents_skill::Skill,
+    artifacts_skill: super::agents_skill::Skill,
+}
+
+fn nothing_written(conflicts: &[String]) -> Failure {
+    let mut message = conflicts.join("\n\n");
+    message.push_str("\n\n  Nothing written.");
+    Failure::Model(message)
+}
+
+/// `t592` tranche 2, piece B: each of the three files can already be there,
+/// so this reads its state first, the same shape `claude_code::apply` reads
+/// `settings.json`, `.mcp.json` and the skill in, and refuses with every
+/// conflict at once before anything is decided.
+pub(super) fn inspect(here: &Path, place: &Place) -> Result<Inspection, Failure> {
+    let target = paths(here, place);
     let config_raw = std::fs::read_to_string(&target.config).ok();
     let hooks = read_json(&target.hooks);
     let skill_raw = std::fs::read_to_string(&target.skill).ok();
-    let agents_skill = super::agents_skill::Skill::read(here, super::agents_skill::CODEX_LABEL);
-    let artifacts_skill = super::artifacts_skill::read(here, super::artifacts_skill::CODEX_LABEL);
+    let agents_skill = super::agents_skill::Skill::read(here, place.agents_label);
+    let artifacts_skill = super::artifacts_skill::read(here, place.artifacts_label);
 
     let mut conflicts: Vec<String> = Vec::new();
     if let Some(conflict) = agents_skill.conflict() {
@@ -675,16 +687,16 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
 
     let config_state_result = match &config_raw {
         None => Ok(ConfigState::Create),
-        Some(text) => config_state(text),
+        Some(text) => config_state(text, place.config),
     };
     if let Err(msg) = &config_state_result {
         conflicts.push(msg.clone());
     }
 
     if let Some((line, col)) = hooks.parse_error {
-        conflicts.push(unreadable_conflict(HOOKS_LABEL, line, col));
+        conflicts.push(unreadable_conflict(place.hooks, line, col));
     } else if hooks.not_object {
-        conflicts.push(not_object_conflict(HOOKS_LABEL));
+        conflicts.push(not_object_conflict(place.hooks));
     }
 
     let skill_file_state = match &skill_raw {
@@ -692,73 +704,246 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
         Some(text) => skill_state(text),
     };
     if matches!(skill_file_state, SkillState::Conflict) {
-        conflicts.push(skill_conflict());
+        conflicts.push(skill_conflict_at(place.skill));
     }
 
     if !conflicts.is_empty() {
-        let mut msg = conflicts.join("\n\n");
-        msg.push_str("\n\n  Nothing written.");
-        return Err(Failure::Model(msg));
+        return Err(nothing_written(&conflicts));
     }
 
     // Every conflict above is checked, so every `Err` branch already went
     // into `conflicts` and returned: what is left here is always `Ok`.
     let config_state = config_state_result.expect("checked above");
-
     let hooks_root = hooks.value.clone().unwrap_or_else(|| Value::object(vec![]));
-    validate_subagent_structure(&hooks_root)?;
-    let (start_hook_state, start_upgrade) = opening_state(&hooks_root, "SessionStart")?;
-    let (subagent_hook_state, _) = opening_state(&hooks_root, "SubagentStart")?;
-    if matches!(subagent_hook_state, HookState::Different(_)) {
-        return Err(Failure::Model("The Codex SubagentStart transport has a custom opening command. Review it before applying setup; nothing written.".to_string()));
-    }
-    let subagent_missing = matches!(subagent_hook_state, HookState::Missing);
-    let stop_hook_state = hook_state(&hooks_root, "Stop", "end", SESSION_END_COMMAND);
-    let prompt_hook_state = hook_state(
-        &hooks_root,
-        "UserPromptSubmit",
-        "prompt",
-        SESSION_PROMPT_COMMAND,
-    );
-    let start_missing = matches!(start_hook_state, HookState::Missing);
-    let stop_missing = matches!(stop_hook_state, HookState::Missing);
-    let prompt_missing = matches!(prompt_hook_state, HookState::Missing);
-    let skill_missing_or_replaceable = matches!(
+    let hook_plan = HookPlan::read(&hooks_root)?;
+    Ok(Inspection {
+        target,
+        config_raw,
+        config_state,
+        hooks,
+        hooks_root,
+        hook_plan,
+        skill_raw,
         skill_file_state,
-        SkillState::Missing | SkillState::Replaceable
-    );
+        agents_skill,
+        artifacts_skill,
+    })
+}
 
-    let config_needs_write = !matches!(config_state, ConfigState::Already);
-    let hooks_needs_write =
-        start_missing || start_upgrade || stop_missing || prompt_missing || subagent_missing;
+impl Inspection {
+    fn skill_missing_or_replaceable(&self) -> bool {
+        matches!(
+            self.skill_file_state,
+            SkillState::Missing | SkillState::Replaceable
+        )
+    }
 
-    let nothing_to_write = !config_needs_write
-        && !hooks_needs_write
-        && !skill_missing_or_replaceable
-        && !agents_skill.needs_write()
-        && !artifacts_skill.needs_write();
+    pub(super) fn nothing_to_write(&self) -> bool {
+        matches!(self.config_state, ConfigState::Already)
+            && !self.hook_plan.needs_write()
+            && !self.skill_missing_or_replaceable()
+            && !self.agents_skill.needs_write()
+            && !self.artifacts_skill.needs_write()
+    }
+
+    /// Named after `t565` §7.8's own two-column plan, reused rather than
+    /// refixed a second time (`d653`): `PlanItem` and `render_items` are
+    /// `crate::plan`'s.
+    ///
+    /// `config_state`, the hook states and `skill_file_state` decide which
+    /// of the three outcomes each piece shows (`t592` tranche 2, piece B):
+    /// "already has it" versus "add to it" versus "create it".
+    pub(super) fn plan_items(&self, place: &Place) -> Vec<PlanItem> {
+        let plan = &self.hook_plan;
+        let (config_verb, config_what) = match self.config_state {
+            ConfigState::Create => ("create", "the \"vivac\" server"),
+            ConfigState::Append => ("add", "the \"vivac\" server"),
+            ConfigState::Already => ("keep", "already has the \"vivac\" server"),
+        };
+        let mut config_item = PlanItem::new(config_verb, place.config, config_what);
+        if !matches!(self.config_state, ConfigState::Already) {
+            config_item = config_item.with_sub("run", "vivac mcp");
+        }
+
+        let missing = [
+            plan.start_missing(),
+            plan.stop_missing(),
+            plan.prompt_missing(),
+            plan.subagent_missing,
+        ]
+        .into_iter()
+        .filter(|missing| *missing)
+        .count();
+        let hooks_verb = if missing == 0 {
+            "keep"
+        } else if self.hooks.exists {
+            "add"
+        } else {
+            "create"
+        };
+        let hooks_what = match missing {
+            0 => "already has all four hooks",
+            1 if plan.start_missing() => "the SessionStart hook",
+            1 if plan.stop_missing() => "the Stop hook",
+            1 if plan.prompt_missing() => "the UserPromptSubmit hook",
+            1 => "the SubagentStart hook",
+            2 => "two hooks",
+            3 => "three hooks",
+            _ => "four hooks",
+        };
+        let (hooks_verb, hooks_what) = if plan.start_upgrade {
+            (
+                "upgrade",
+                "the SessionStart transport; add any missing hooks listed below",
+            )
+        } else {
+            (hooks_verb, hooks_what)
+        };
+        let mut hooks_item = PlanItem::new(hooks_verb, place.hooks, hooks_what);
+        if plan.start_upgrade {
+            hooks_item = hooks_item.with_sub(
+                "SessionStart",
+                "complete bounded JSON context; additionalContextLimit 0; synchronous",
+            );
+        }
+        if plan.subagent_missing {
+            hooks_item = hooks_item.with_sub("SubagentStart", SESSION_START_COMMAND);
+        }
+        match &plan.start {
+            HookState::Missing => {
+                hooks_item = hooks_item.with_sub("SessionStart", SESSION_START_COMMAND)
+            }
+            HookState::Different(cmd) => {
+                hooks_item = hooks_item.with_sub("SessionStart", format!("already runs  {cmd}"))
+            }
+            HookState::Exact => {}
+        }
+        match &plan.stop {
+            HookState::Missing => hooks_item = hooks_item.with_sub("Stop", SESSION_END_COMMAND),
+            HookState::Different(cmd) => {
+                hooks_item = hooks_item.with_sub("Stop", format!("already runs  {cmd}"))
+            }
+            HookState::Exact => {}
+        }
+        match &plan.prompt {
+            HookState::Missing => {
+                hooks_item = hooks_item.with_sub("UserPromptSubmit", SESSION_PROMPT_COMMAND)
+            }
+            HookState::Different(cmd) => {
+                hooks_item = hooks_item.with_sub("UserPromptSubmit", format!("already runs  {cmd}"))
+            }
+            HookState::Exact => {}
+        }
+
+        let (skill_verb, skill_what) = match self.skill_file_state {
+            SkillState::Missing => ("create", "how an agent brings another memory into vivac"),
+            SkillState::Replaceable => ("replace", "the copy an earlier vivac wrote"),
+            SkillState::Same => ("keep", "already there"),
+            SkillState::Conflict => unreachable!("a skill conflict never reaches the plan"),
+        };
+
+        vec![
+            config_item,
+            hooks_item,
+            PlanItem::new(skill_verb, place.skill, skill_what),
+            self.agents_skill.plan(),
+            self.artifacts_skill.plan(),
+        ]
+    }
+
+    /// The writes that bring the three files and the two shared skills to
+    /// what setup writes, in the order the plan lists them.
+    pub(super) fn writes(&self) -> Vec<super::PlannedWrite> {
+        let mut writes = Vec::new();
+
+        match self.config_state {
+            ConfigState::Create => {
+                writes.push(super::PlannedWrite::write(
+                    self.target.config.clone(),
+                    CONFIG_CONTENT.to_string(),
+                    None,
+                ));
+            }
+            ConfigState::Append => {
+                let existing = self
+                    .config_raw
+                    .clone()
+                    .expect("Append only reached with a file already there");
+                let rendered = append_config(&existing);
+                writes.push(super::PlannedWrite::write(
+                    self.target.config.clone(),
+                    rendered,
+                    Some(existing.into_bytes()),
+                ));
+            }
+            ConfigState::Already => {}
+        }
+
+        if self.hook_plan.needs_write() {
+            if self.hooks.exists {
+                let rendered = json::finalize(
+                    &json::render(&self.hook_plan.merged(&self.hooks_root), &self.hooks.indent),
+                    self.hooks.eol,
+                    self.hooks.trailing_newline,
+                );
+                let before = self.hook_plan.with_opening_upgrade(&self.hooks_root);
+                writes.push(super::PlannedWrite {
+                    path: self.target.hooks.clone(),
+                    action: super::Action::Write(rendered),
+                    original: Some(self.hooks.raw.clone().into_bytes()),
+                    preserved: Some(Box::new(move |updated| json::extends(&before, updated))),
+                });
+            } else {
+                writes.push(super::PlannedWrite::write(
+                    self.target.hooks.clone(),
+                    hooks_content(),
+                    None,
+                ));
+            }
+        }
+
+        if self.skill_missing_or_replaceable() {
+            writes.push(super::PlannedWrite::write(
+                self.target.skill.clone(),
+                skill_text(),
+                self.skill_raw.clone().map(String::into_bytes),
+            ));
+        }
+
+        self.agents_skill.write(&mut writes);
+        self.artifacts_skill.write(&mut writes);
+        writes
+    }
+}
+
+/// `.agents/skills/vivac-migrate/SKILL.md` is already there, and either
+/// setup did not write it or it was changed since -- the same rejection
+/// `claude_code.rs` gives its own skill, naming this harness's own path
+/// (`t592` tranche 2, piece B).
+pub(super) fn skill_conflict() -> String {
+    skill_conflict_at(SKILL_LABEL)
+}
+
+fn skill_conflict_at(label: &str) -> String {
+    format!(
+        "  {label} is already there, and either setup did not write it or\n  \
+         it was changed since. setup never overwrites it: move it away, then run\n  \
+         setup again."
+    )
+}
+
+/// `d723` piece B: no plan of the tree side joins this one any more --
+/// `run` has already confirmed, through `super::resolve_for_setup`, that
+/// this folder is either the tree's own or one of its declared lanes, so
+/// there is nothing left here to plant, declare or lock.
+fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
+    let here = &roots.here;
+    let g = inspect(here, &PROJECT)?;
 
     let plan_block = format!(
         "{}{}",
         heading(Stream::Out, "vivac setup codex", here),
-        render_items(
-            Stream::Out,
-            &plan_items(
-                &config_state,
-                hooks.exists,
-                &start_hook_state,
-                &stop_hook_state,
-                &prompt_hook_state,
-                start_missing,
-                start_upgrade,
-                stop_missing,
-                prompt_missing,
-                subagent_missing,
-                &skill_file_state,
-                &agents_skill,
-                &artifacts_skill,
-            ),
-        )
+        render_items(Stream::Out, &g.plan_items(&PROJECT))
     );
 
     if a.has("dry-run") {
@@ -772,7 +957,7 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
         return Ok(0);
     }
 
-    if nothing_to_write {
+    if g.nothing_to_write() {
         // A real run, never `--dry-run`, thanks to the check above: noting
         // the registry is bookkeeping every ordinary command already does
         // on a pure read, not a write this promise is about (`d723` piece
@@ -807,83 +992,7 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
         return Ok(0);
     }
 
-    let mut writes = Vec::new();
-
-    match config_state {
-        ConfigState::Create => {
-            writes.push(super::PlannedWrite::write(
-                target.config.clone(),
-                CONFIG_CONTENT.to_string(),
-                None,
-            ));
-        }
-        ConfigState::Append => {
-            let existing = config_raw.expect("Append only reached with a file already there");
-            let rendered = append_config(&existing);
-            writes.push(super::PlannedWrite::write(
-                target.config.clone(),
-                rendered,
-                Some(existing.into_bytes()),
-            ));
-        }
-        ConfigState::Already => {}
-    }
-
-    if hooks_needs_write {
-        if hooks.exists {
-            let mut new_hooks = hooks_root.clone();
-            if start_missing || start_upgrade {
-                configure_opening(&mut new_hooks, "SessionStart", start_missing);
-            }
-            if subagent_missing {
-                configure_opening(&mut new_hooks, "SubagentStart", true);
-            }
-            if stop_missing {
-                append_hook(&mut new_hooks, "Stop", SESSION_END_COMMAND, None);
-            }
-            if prompt_missing {
-                append_hook(
-                    &mut new_hooks,
-                    "UserPromptSubmit",
-                    SESSION_PROMPT_COMMAND,
-                    None,
-                );
-            }
-            let rendered = json::finalize(
-                &json::render(&new_hooks, &hooks.indent),
-                hooks.eol,
-                hooks.trailing_newline,
-            );
-            let mut before = hooks_root.clone();
-            if start_upgrade {
-                configure_opening(&mut before, "SessionStart", false);
-            }
-            writes.push(super::PlannedWrite {
-                path: target.hooks.clone(),
-                action: super::Action::Write(rendered),
-                original: Some(hooks.raw.clone().into_bytes()),
-                preserved: Some(Box::new(move |updated| json::extends(&before, updated))),
-            });
-        } else {
-            writes.push(super::PlannedWrite::write(
-                target.hooks.clone(),
-                hooks_content(),
-                None,
-            ));
-        }
-    }
-
-    if skill_missing_or_replaceable {
-        writes.push(super::PlannedWrite::write(
-            target.skill.clone(),
-            skill_text(),
-            skill_raw.clone().map(String::into_bytes),
-        ));
-    }
-
-    agents_skill.write(&mut writes);
-    artifacts_skill.write(&mut writes);
-    super::commit(&writes)?;
+    super::commit(&g.writes())?;
 
     // Bookkeeping, not a write this promise is about (`note_registry`'s
     // own doc): `d723` piece B, the tree itself is untouched.
@@ -908,41 +1017,55 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
 // vocabulary, same all-or-nothing through the same `super::commit`.
 // ---------------------------------------------------------------------------
 
-/// `d723` piece B: `--undo` takes off only the three pieces this harness
-/// itself wrote. Neither the lane nor the tree is `setup`'s to touch, so
-/// this reads and writes `here` alone -- no `Roots`, no
-/// `resolve_for_setup`, and none of the tree's own refusals: undoing
-/// whatever an earlier setup wrote is always safe, regardless of what the
-/// tree above `here` is doing.
-fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
-    let target = paths(here);
+/// What `--undo` reads before it decides anything, and what of it is setup's.
+pub(super) struct UndoInspection {
+    target: Paths,
+    config_raw: Option<String>,
+    config_state: Option<ConfigUndoState>,
+    hooks: JsonFile,
+    hooks_root: Value,
+    start: HookState,
+    start_ours: bool,
+    undo_start_command: &'static str,
+    stop: HookState,
+    stop_ours: bool,
+    prompt: HookState,
+    prompt_ours: bool,
+    subagent: HookState,
+    subagent_ours: bool,
+    hooks_become_empty: bool,
+    skill_raw: Option<String>,
+    skill_intact: bool,
+    agents_skill: super::agents_skill::Skill,
+    artifacts_skill: super::agents_skill::Skill,
+}
+
+pub(super) fn inspect_undo(here: &Path, place: &Place) -> Result<UndoInspection, Failure> {
+    let target = paths(here, place);
     let config_raw = std::fs::read_to_string(&target.config).ok();
     let hooks = read_json(&target.hooks);
     let skill_raw = std::fs::read_to_string(&target.skill).ok();
-    let agents_skill = super::agents_skill::Skill::read(here, super::agents_skill::CODEX_LABEL);
-    let artifacts_skill = super::artifacts_skill::read(here, super::artifacts_skill::CODEX_LABEL);
+    let agents_skill = super::agents_skill::Skill::read(here, place.agents_label);
+    let artifacts_skill = super::artifacts_skill::read(here, place.artifacts_label);
 
     let mut conflicts: Vec<String> = Vec::new();
     if let Some((line, col)) = hooks.parse_error {
-        conflicts.push(unreadable_conflict(HOOKS_LABEL, line, col));
+        conflicts.push(unreadable_conflict(place.hooks, line, col));
     } else if hooks.not_object {
-        conflicts.push(not_object_conflict(HOOKS_LABEL));
+        conflicts.push(not_object_conflict(place.hooks));
     }
     if !conflicts.is_empty() {
-        let mut msg = conflicts.join("\n\n");
-        msg.push_str("\n\n  Nothing written.");
-        return Err(Failure::Model(msg));
+        return Err(nothing_written(&conflicts));
     }
 
     // `.codex/config.toml` has no such abort of its own: a half-written
     // block is never unreadable the way broken JSON is, so `--undo` leaves
     // it alone and says why instead of blocking on it (`t592` tranche 2 §5).
     let config_state = config_raw.as_deref().map(config_undo_state);
-    let config_ours = matches!(config_state, Some(ConfigUndoState::Ours));
 
     let hooks_root = hooks.value.clone().unwrap_or_else(|| Value::object(vec![]));
     validate_subagent_structure(&hooks_root)?;
-    let (start_hook_state, start_legacy) = opening_state(&hooks_root, "SessionStart").unwrap_or((
+    let (start, start_legacy) = opening_state(&hooks_root, "SessionStart").unwrap_or((
         HookState::Different("custom transport settings".to_string()),
         false,
     ));
@@ -951,158 +1074,302 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
     } else {
         SESSION_START_COMMAND
     };
-    let stop_hook_state = hook_state(&hooks_root, "Stop", "end", SESSION_END_COMMAND);
-    let prompt_hook_state = hook_state(
+    let stop = hook_state(&hooks_root, "Stop", "end", SESSION_END_COMMAND);
+    let prompt = hook_state(
         &hooks_root,
         "UserPromptSubmit",
         "prompt",
         SESSION_PROMPT_COMMAND,
     );
-    let (subagent_hook_state, _) = opening_state(&hooks_root, "SubagentStart").unwrap_or((
+    let (subagent, _) = opening_state(&hooks_root, "SubagentStart").unwrap_or((
         HookState::Different("custom transport settings".to_string()),
         false,
     ));
-    let subagent_ours = matches!(subagent_hook_state, HookState::Exact);
-    let start_ours = matches!(start_hook_state, HookState::Exact);
-    let stop_ours = matches!(stop_hook_state, HookState::Exact);
-    let prompt_ours = matches!(prompt_hook_state, HookState::Exact);
+    let subagent_ours = matches!(subagent, HookState::Exact);
+    let start_ours = matches!(start, HookState::Exact);
+    let stop_ours = matches!(stop, HookState::Exact);
+    let prompt_ours = matches!(prompt, HookState::Exact);
+    let skill_intact = skill_raw.as_deref().is_some_and(skill_fingerprint_intact);
+
+    let mut undo_inspection = UndoInspection {
+        target,
+        config_raw,
+        config_state,
+        hooks,
+        hooks_root,
+        start,
+        start_ours,
+        undo_start_command,
+        stop,
+        stop_ours,
+        prompt,
+        prompt_ours,
+        subagent,
+        subagent_ours,
+        hooks_become_empty: false,
+        skill_raw,
+        skill_intact,
+        agents_skill,
+        artifacts_skill,
+    };
+    undo_inspection.hooks_become_empty = undo_inspection
+        .hooks_without_ours()
+        .as_object()
+        .is_some_and(|s: &[(String, Value)]| s.is_empty());
+    Ok(undo_inspection)
+}
+
+impl UndoInspection {
+    fn config_ours(&self) -> bool {
+        matches!(self.config_state, Some(ConfigUndoState::Ours))
+    }
+
+    fn any_hook_ours(&self) -> bool {
+        self.start_ours || self.stop_ours || self.prompt_ours || self.subagent_ours
+    }
+
+    /// The hooks file with every hook setup wrote taken out of it.
+    fn hooks_without_ours(&self) -> Value {
+        let mut remaining = self.hooks_root.clone();
+        if self.start_ours {
+            remove_opening(&mut remaining, "SessionStart", self.undo_start_command);
+        }
+        if self.stop_ours {
+            remove_hook(&mut remaining, "Stop", SESSION_END_COMMAND);
+        }
+        if self.prompt_ours {
+            remove_hook(&mut remaining, "UserPromptSubmit", SESSION_PROMPT_COMMAND);
+        }
+        if self.subagent_ours {
+            remove_opening(&mut remaining, "SubagentStart", SESSION_START_COMMAND);
+        }
+        remaining
+    }
+
+    /// The skills are the other harnesses' too: with `shared`, they stay.
+    fn skill_ours(&self, shared: bool) -> bool {
+        !shared && self.skill_intact
+    }
+
+    pub(super) fn nothing_to_undo(&self, shared: bool) -> bool {
+        !self.config_ours()
+            && !self.any_hook_ours()
+            && !self.skill_ours(shared)
+            && (shared || !self.agents_skill.ours())
+            && (shared || !self.artifacts_skill.ours())
+    }
+
+    pub(super) fn plan_items(&self, place: &Place, shared_reason: Option<&str>) -> Vec<PlanItem> {
+        let shared = shared_reason.is_some();
+        let goes_with_it = |emptied: bool| emptied && place.removes_emptied_files;
+        let own_count = [
+            self.start_ours,
+            self.stop_ours,
+            self.prompt_ours,
+            self.subagent_ours,
+        ]
+        .into_iter()
+        .filter(|ours| *ours)
+        .count();
+        let hooks_verb = if own_count == 0 { "keep" } else { "remove" };
+        let hooks_what = match own_count {
+            4 if goes_with_it(self.hooks_become_empty) => {
+                "the four hooks setup wrote; nothing else is left, so it goes"
+            }
+            4 => "the four hooks setup wrote",
+            3 => "the three hooks setup wrote",
+            2 => "the two hooks setup wrote",
+            1 if self.start_ours => "the SessionStart hook",
+            1 if self.stop_ours => "the Stop hook",
+            1 if self.prompt_ours => "the UserPromptSubmit hook",
+            1 => "the SubagentStart hook",
+            _ => "left as it is",
+        };
+
+        // `t592` tranche 2 §5: a half-written block is not this run's to
+        // guess the end of, so the file is left alone and the line says why.
+        // A status line and not the paragraph `apply` refuses with: that
+        // paragraph ends by saying to run setup again, which is not what the
+        // person in front of it asked for, and a plan reads as a grid.
+        let config_item = match &self.config_state {
+            Some(ConfigUndoState::HalfMarker(has_open)) => PlanItem::new(
+                "keep",
+                place.config,
+                "left as it is: its marker block is half written",
+            )
+            .with_sub(
+                "missing",
+                if *has_open {
+                    CONFIG_CLOSE_MARKER
+                } else {
+                    CONFIG_OPEN_MARKER
+                },
+            ),
+            Some(ConfigUndoState::Ours) => {
+                let existing = self
+                    .config_raw
+                    .as_deref()
+                    .expect("ConfigUndoState::Ours only reached with a file present");
+                if goes_with_it(remove_config_block(existing).trim().is_empty()) {
+                    PlanItem::new(
+                        "remove",
+                        place.config,
+                        "the \"vivac\" server; nothing else is left, so it goes",
+                    )
+                } else {
+                    PlanItem::new("remove", place.config, "the \"vivac\" server")
+                }
+            }
+            Some(ConfigUndoState::NotOurs) | None => {
+                PlanItem::new("keep", place.config, "left as it is")
+            }
+        };
+
+        let mut hooks_item = PlanItem::new(hooks_verb, place.hooks, hooks_what);
+        if let HookState::Different(_) = &self.subagent {
+            hooks_item = hooks_item.with_sub(
+                "SubagentStart",
+                "custom or duplicate settings; left as it is",
+            );
+        }
+        if let HookState::Different(_) = &self.start {
+            hooks_item =
+                hooks_item.with_sub("SessionStart", "runs vivac another way; left as it is");
+        }
+        if let HookState::Different(_) = &self.stop {
+            hooks_item = hooks_item.with_sub("Stop", "runs vivac another way; left as it is");
+        }
+        if let HookState::Different(_) = &self.prompt {
+            hooks_item =
+                hooks_item.with_sub("UserPromptSubmit", "runs vivac another way; left as it is");
+        }
+
+        let (skill_verb, skill_what) = if self.skill_ours(shared) {
+            ("remove", "the skill setup wrote")
+        } else if shared && self.skill_intact {
+            ("keep", shared_reason.unwrap_or_default())
+        } else if self.skill_raw.is_some() {
+            ("keep", "changed since setup wrote it; left as it is")
+        } else {
+            ("keep", "left as it is")
+        };
+
+        vec![
+            config_item,
+            hooks_item,
+            PlanItem::new(skill_verb, place.skill, skill_what),
+            match shared_reason {
+                Some(reason) => self.agents_skill.shared_plan(reason),
+                None => self.agents_skill.undo_plan(),
+            },
+            match shared_reason {
+                Some(reason) => self.artifacts_skill.shared_plan(reason),
+                None => self.artifacts_skill.undo_plan(),
+            },
+        ]
+    }
+
+    pub(super) fn writes(&self, place: &Place, shared: bool) -> Vec<super::PlannedWrite> {
+        let mut writes = Vec::new();
+
+        if self.config_ours() {
+            let existing = self
+                .config_raw
+                .clone()
+                .expect("config_ours only true with a file present");
+            let removed = remove_config_block(&existing);
+            if place.removes_emptied_files && removed.trim().is_empty() {
+                writes.push(super::PlannedWrite::delete(
+                    self.target.config.clone(),
+                    existing.into_bytes(),
+                ));
+            } else {
+                writes.push(super::PlannedWrite::write(
+                    self.target.config.clone(),
+                    removed,
+                    Some(existing.into_bytes()),
+                ));
+            }
+        }
+
+        if self.any_hook_ours() {
+            let original = self.hooks.raw.clone().into_bytes();
+            if place.removes_emptied_files && self.hooks_become_empty {
+                writes.push(super::PlannedWrite::delete(
+                    self.target.hooks.clone(),
+                    original,
+                ));
+            } else {
+                let rendered = json::finalize(
+                    &json::render(&self.hooks_without_ours(), &self.hooks.indent),
+                    self.hooks.eol,
+                    self.hooks.trailing_newline,
+                );
+                let before = self.hooks_root.clone();
+                writes.push(super::PlannedWrite {
+                    path: self.target.hooks.clone(),
+                    action: super::Action::Write(rendered),
+                    original: Some(original),
+                    preserved: Some(Box::new(move |updated| {
+                        json::contained_in(updated, &before)
+                    })),
+                });
+            }
+        }
+
+        if self.skill_ours(shared) {
+            writes.push(super::PlannedWrite::delete(
+                self.target.skill.clone(),
+                self.skill_raw.clone().unwrap().into_bytes(),
+            ));
+        }
+
+        if !shared {
+            self.agents_skill.delete(&mut writes);
+            self.artifacts_skill.delete(&mut writes);
+        }
+        writes
+    }
+
+    /// Best-effort, and only once the commit is known to have succeeded: an
+    /// empty directory left behind costs nothing to leave for a later run,
+    /// but is tidier gone. `d784`: only the folders of the skills this tool's
+    /// own names mark as its to take back, never the ones above them -- they
+    /// may have existed before setup ever ran, and are never setup's to
+    /// remove for being empty.
+    pub(super) fn clean_empty_directories(&self, shared: bool) {
+        if !shared {
+            self.agents_skill.clean_empty_directory();
+            self.artifacts_skill.clean_empty_directory();
+        }
+        if self.skill_ours(shared) {
+            super::claude_code::remove_if_empty(self.target.skill.parent());
+        }
+    }
+}
+
+/// `d723` piece B: `--undo` takes off only the three pieces this harness
+/// itself wrote. Neither the lane nor the tree is `setup`'s to touch, so
+/// this reads and writes `here` alone -- no `Roots`, no
+/// `resolve_for_setup`, and none of the tree's own refusals: undoing
+/// whatever an earlier setup wrote is always safe, regardless of what the
+/// tree above `here` is doing.
+fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
+    let u = inspect_undo(here, &PROJECT)?;
     // The skills are the other harnesses' too: they stay while one is set up.
     let shared_reason = super::skills_shared_with(here, super::Harness::Codex);
     let shared = shared_reason.is_some();
-    let skill_intact = skill_raw.as_deref().is_some_and(skill_fingerprint_intact);
-    let skill_ours = !shared && skill_intact;
 
-    let nothing_to_undo = !config_ours
-        && !start_ours
-        && !subagent_ours
-        && !stop_ours
-        && !prompt_ours
-        && !skill_ours
-        && (shared || !agents_skill.ours())
-        && (shared || !artifacts_skill.ours());
-    if nothing_to_undo {
+    if u.nothing_to_undo(shared) {
         outln!("Nothing to undo: none of what setup writes is here.");
         return Ok(0);
     }
 
-    let mut preview = hooks_root.clone();
-    if start_ours {
-        remove_opening(&mut preview, "SessionStart", undo_start_command);
-    }
-    if stop_ours {
-        remove_hook(&mut preview, "Stop", SESSION_END_COMMAND);
-    }
-    if prompt_ours {
-        remove_hook(&mut preview, "UserPromptSubmit", SESSION_PROMPT_COMMAND);
-    }
-    if subagent_ours {
-        remove_opening(&mut preview, "SubagentStart", SESSION_START_COMMAND);
-    }
-    let hooks_becomes_empty = preview
-        .as_object()
-        .is_some_and(|s: &[(String, Value)]| s.is_empty());
-
-    let own_count = [start_ours, stop_ours, prompt_ours, subagent_ours]
-        .into_iter()
-        .filter(|ours| *ours)
-        .count();
-    let hooks_verb = if own_count == 0 { "keep" } else { "remove" };
-    let hooks_what = match own_count {
-        4 if hooks_becomes_empty => "the four hooks setup wrote; nothing else is left, so it goes",
-        4 => "the four hooks setup wrote",
-        3 => "the three hooks setup wrote",
-        2 => "the two hooks setup wrote",
-        1 if start_ours => "the SessionStart hook",
-        1 if stop_ours => "the Stop hook",
-        1 if prompt_ours => "the UserPromptSubmit hook",
-        1 => "the SubagentStart hook",
-        _ => "left as it is",
-    };
-
-    // `t592` tranche 2 §5: a half-written block is not this run's to guess
-    // the end of, so the file is left alone and the line says why. A status
-    // line and not the paragraph `apply` refuses with: that paragraph ends
-    // by saying to run setup again, which is not what the person in front
-    // of it asked for, and a plan reads as a grid.
-    let config_item = match &config_state {
-        Some(ConfigUndoState::HalfMarker(has_open)) => PlanItem::new(
-            "keep",
-            CONFIG_LABEL,
-            "left as it is: its marker block is half written",
-        )
-        .with_sub(
-            "missing",
-            if *has_open {
-                CONFIG_CLOSE_MARKER
-            } else {
-                CONFIG_OPEN_MARKER
-            },
-        ),
-        Some(ConfigUndoState::Ours) => {
-            let existing = config_raw
-                .as_deref()
-                .expect("ConfigUndoState::Ours only reached with a file present");
-            if remove_config_block(existing).trim().is_empty() {
-                PlanItem::new(
-                    "remove",
-                    CONFIG_LABEL,
-                    "the \"vivac\" server; nothing else is left, so it goes",
-                )
-            } else {
-                PlanItem::new("remove", CONFIG_LABEL, "the \"vivac\" server")
-            }
-        }
-        Some(ConfigUndoState::NotOurs) | None => {
-            PlanItem::new("keep", CONFIG_LABEL, "left as it is")
-        }
-    };
-
-    let mut hooks_item = PlanItem::new(hooks_verb, HOOKS_LABEL, hooks_what);
-    if let HookState::Different(_) = &subagent_hook_state {
-        hooks_item = hooks_item.with_sub(
-            "SubagentStart",
-            "custom or duplicate settings; left as it is",
-        );
-    }
-
-    if let HookState::Different(_) = &start_hook_state {
-        hooks_item = hooks_item.with_sub("SessionStart", "runs vivac another way; left as it is");
-    }
-    if let HookState::Different(_) = &stop_hook_state {
-        hooks_item = hooks_item.with_sub("Stop", "runs vivac another way; left as it is");
-    }
-    if let HookState::Different(_) = &prompt_hook_state {
-        hooks_item =
-            hooks_item.with_sub("UserPromptSubmit", "runs vivac another way; left as it is");
-    }
-
-    let (skill_verb, skill_what) = if skill_ours {
-        ("remove", "the skill setup wrote")
-    } else if shared && skill_intact {
-        ("keep", shared_reason.as_deref().unwrap_or_default())
-    } else if skill_raw.is_some() {
-        ("keep", "changed since setup wrote it; left as it is")
-    } else {
-        ("keep", "left as it is")
-    };
-
-    let items = vec![
-        config_item,
-        hooks_item,
-        PlanItem::new(skill_verb, SKILL_LABEL, skill_what),
-        if shared {
-            agents_skill.shared_plan(shared_reason.as_deref().unwrap_or_default())
-        } else {
-            agents_skill.undo_plan()
-        },
-        if shared {
-            artifacts_skill.shared_plan(shared_reason.as_deref().unwrap_or_default())
-        } else {
-            artifacts_skill.undo_plan()
-        },
-    ];
     let mut s = heading(Stream::Out, "vivac setup codex --undo", here);
-    s.push_str(&render_items(Stream::Out, &items));
+    s.push_str(&render_items(
+        Stream::Out,
+        &u.plan_items(&PROJECT, shared_reason.as_deref()),
+    ));
 
     if a.has("dry-run") {
         outln!(
@@ -1128,87 +1395,8 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
         return Ok(0);
     }
 
-    let mut writes = Vec::new();
-
-    if config_ours {
-        let existing = config_raw.expect("config_ours only true with a file present");
-        let removed = remove_config_block(&existing);
-        if removed.trim().is_empty() {
-            writes.push(super::PlannedWrite::delete(
-                target.config.clone(),
-                existing.into_bytes(),
-            ));
-        } else {
-            writes.push(super::PlannedWrite::write(
-                target.config.clone(),
-                removed,
-                Some(existing.into_bytes()),
-            ));
-        }
-    }
-
-    if start_ours || stop_ours || prompt_ours || subagent_ours {
-        let original = hooks.raw.clone().into_bytes();
-        if hooks_becomes_empty {
-            writes.push(super::PlannedWrite::delete(target.hooks.clone(), original));
-        } else {
-            let mut new_hooks = hooks_root.clone();
-            if start_ours {
-                remove_opening(&mut new_hooks, "SessionStart", undo_start_command);
-            }
-            if stop_ours {
-                remove_hook(&mut new_hooks, "Stop", SESSION_END_COMMAND);
-            }
-            if prompt_ours {
-                remove_hook(&mut new_hooks, "UserPromptSubmit", SESSION_PROMPT_COMMAND);
-            }
-            if subagent_ours {
-                remove_opening(&mut new_hooks, "SubagentStart", SESSION_START_COMMAND);
-            }
-            let rendered = json::finalize(
-                &json::render(&new_hooks, &hooks.indent),
-                hooks.eol,
-                hooks.trailing_newline,
-            );
-            let before = hooks_root.clone();
-            writes.push(super::PlannedWrite {
-                path: target.hooks.clone(),
-                action: super::Action::Write(rendered),
-                original: Some(original),
-                preserved: Some(Box::new(move |updated| {
-                    json::contained_in(updated, &before)
-                })),
-            });
-        }
-    }
-
-    if skill_ours {
-        writes.push(super::PlannedWrite::delete(
-            target.skill.clone(),
-            skill_raw.clone().unwrap().into_bytes(),
-        ));
-    }
-
-    if !shared {
-        agents_skill.delete(&mut writes);
-        artifacts_skill.delete(&mut writes);
-    }
-    super::commit(&writes)?;
-    if !shared {
-        agents_skill.clean_empty_directory();
-        artifacts_skill.clean_empty_directory();
-    }
-
-    // Best-effort, and only once the commit above is known to have
-    // succeeded: an empty directory left behind costs nothing to leave for
-    // a later run, but is tidier gone. `d784`: only `vivac-migrate` itself
-    // -- the one folder this tool's own name marks as its to take back --
-    // not `.agents/skills` or `.agents` above it, and never `.codex`
-    // either: all three may have existed before setup ever ran, and are
-    // never setup's to remove for being empty.
-    if skill_ours {
-        super::claude_code::remove_if_empty(target.skill.parent());
-    }
+    super::commit(&u.writes(&PROJECT, shared))?;
+    u.clean_empty_directories(shared);
 
     outln!("\nUndone. The tree in .vivac/ is untouched.");
     Ok(0)
@@ -1224,7 +1412,7 @@ const FILES_PARAGRAPH: &str =
 /// Codex's own approval prompt, for the hook. `/hooks` is code-ish
 /// (`d792`), so it stays on its own bold line rather than folded into the
 /// sentence.
-fn hook_paragraph() -> String {
+pub(super) fn hook_paragraph() -> String {
     format!(
         "Each hook not already approved is approved on its own, against its hash, and \
          asked again if it changes. Inside Codex, the first time and whenever a hook \
@@ -1406,13 +1594,16 @@ mod tests {
     #[test]
     fn config_state_reads_both_markers_as_already() {
         let existing = format!("{CONFIG_OPEN_MARKER}\nsomething\n{CONFIG_CLOSE_MARKER}\n");
-        assert!(matches!(config_state(&existing), Ok(ConfigState::Already)));
+        assert!(matches!(
+            config_state(&existing, CONFIG_LABEL),
+            Ok(ConfigState::Already)
+        ));
     }
 
     #[test]
     fn config_state_reads_neither_marker_as_append() {
         assert!(matches!(
-            config_state("[other]\nkey = 1\n"),
+            config_state("[other]\nkey = 1\n", CONFIG_LABEL),
             Ok(ConfigState::Append)
         ));
     }
@@ -1420,7 +1611,7 @@ mod tests {
     #[test]
     fn config_state_rejects_an_opening_marker_with_no_closing_one() {
         let existing = format!("{CONFIG_OPEN_MARKER}\nsomething\n");
-        let err = config_state(&existing).unwrap_err();
+        let err = config_state(&existing, CONFIG_LABEL).unwrap_err();
         assert!(err.contains(CONFIG_LABEL), "{err}");
         assert!(err.contains("closing"), "{err}");
     }
@@ -1428,7 +1619,7 @@ mod tests {
     #[test]
     fn config_state_rejects_a_closing_marker_with_no_opening_one() {
         let existing = format!("something\n{CONFIG_CLOSE_MARKER}\n");
-        let err = config_state(&existing).unwrap_err();
+        let err = config_state(&existing, CONFIG_LABEL).unwrap_err();
         assert!(err.contains(CONFIG_LABEL), "{err}");
         assert!(err.contains("opening"), "{err}");
     }
@@ -1436,7 +1627,7 @@ mod tests {
     #[test]
     fn config_state_rejects_a_foreign_mcp_servers_vivac_table() {
         let existing = "[mcp_servers.vivac]\ncommand = \"something-else\"\n";
-        let err = config_state(existing).unwrap_err();
+        let err = config_state(existing, CONFIG_LABEL).unwrap_err();
         assert!(err.contains(CONFIG_LABEL), "{err}");
         assert!(err.contains("[mcp_servers.vivac]"), "{err}");
     }

@@ -420,7 +420,8 @@ const USAGE: &str = r#"vivac - provenance of work
                                               write what Claude Code needs here:
                                               hooks, the MCP server, a skill
     vivac setup claude-code --user [--dry-run] [--yes] [--undo]
-                                              write it once in Claude Code's own
+    vivac setup codex --user [--dry-run] [--yes] [--undo]
+                                              write it once in the harness's own
                                               configuration folder, for every
                                               folder, with no project file
     vivac setup codex [--dry-run] [--yes] [--undo]
