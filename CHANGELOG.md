@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.1](https://github.com/JAAvila-Of/vivac/compare/v0.23.0...v0.23.1) - 2026-12-06
+
+### Added
+
+- *(setup)* add user-level setup for antigravity ([#365](https://github.com/JAAvila-Of/vivac/pull/365))
+- *(setup)* add user-level setup for codex ([#364](https://github.com/JAAvila-Of/vivac/pull/364))
+- *(setup)* add user-level setup for claude code ([#363](https://github.com/JAAvila-Of/vivac/pull/363))
+- *(session)* show the person the other-session notice ([#359](https://github.com/JAAvila-Of/vivac/pull/359))
+- *(session)* ask the model to relay the other-session notice ([#355](https://github.com/JAAvila-Of/vivac/pull/355))
+
+### Fixed
+
+- *(setup)* show the value init needs in the moved-flag hint ([#362](https://github.com/JAAvila-Of/vivac/pull/362))
+- keep the guard hook and the mcp server quiet outside a tree ([#361](https://github.com/JAAvila-Of/vivac/pull/361))
+- *(session)* count a session as working after its first turn ([#360](https://github.com/JAAvila-Of/vivac/pull/360))
+- *(agents)* read a selection file wherever it is saved ([#358](https://github.com/JAAvila-Of/vivac/pull/358))
+- *(agents)* name the field the redaction guard refused ([#357](https://github.com/JAAvila-Of/vivac/pull/357))
+
 ## [0.23.0](https://github.com/JAAvila-Of/vivac/compare/v0.22.5...v0.23.0) - 2026-12-04
 
 ### Upgrading
