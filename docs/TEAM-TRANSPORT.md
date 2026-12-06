@@ -223,6 +223,9 @@ states. The session adds no permission.
 | 4 | Unavailable, nothing admitted | The current checkpoint. |
 | 5 | Commit outcome unknown | Zero revision and 32 zero bytes. |
 
+A result code outside this table, or code 5 with any nonzero revision or digest
+byte, is a protocol violation: the client closes with reason 1.
+
 This profile requires three properties of the store owner. It keeps every
 admitted revision's checkpoint digest from its verified replay, for code 1. It
 reports a revision conflict separately from other refusals, for code 2. It
