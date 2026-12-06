@@ -149,7 +149,7 @@ Within a prepared isolated environment with the pinned dependencies cached, the
 registration tests can be selected with:
 
 ```sh
-cargo test --locked --offline --manifest-path tools/team-coordinator-probe/Cargo.toml registration::tests:: -- --test-threads=1
+cargo test --locked --offline --manifest-path crates/server/Cargo.toml registration::tests:: -- --test-threads=1
 ```
 
 Browser/authenticator emulation and real platform integration are separate
@@ -208,7 +208,7 @@ The opt-in `browser-lab` helper feature exercises `navigator.credentials.create`
 with a virtual CTAP2 authenticator. The cases cover a valid registration,
 an altered origin, a changed proposal commitment and refusal without user
 verification. They retain `PendingRegistration` in Rust while sending only the
-public creation options to the [laboratory driver](../tools/team-coordinator-probe/lab/registration_browser_driver.py).
+public creation options to the [laboratory driver](../crates/server/lab/registration_browser_driver.py).
 Driver input is limited to 32 KiB and output to 64 KiB. Missing laboratory markers,
 unsupported CPUs and browser failures fail the tests rather than skip them.
 
@@ -249,7 +249,7 @@ Within that prepared isolated environment, set
 `VIVAC_BROWSER_LAB=isolated-v1` and select the cases with:
 
 ```sh
-cargo test --locked --offline --manifest-path tools/team-coordinator-probe/Cargo.toml --features browser-lab registration::browser_tests:: -- --test-threads=1
+cargo test --locked --offline --manifest-path crates/server/Cargo.toml --features browser-lab registration::browser_tests:: -- --test-threads=1
 ```
 
 This remains a registration test. It grants no membership or signing authority,

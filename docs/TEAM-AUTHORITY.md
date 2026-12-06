@@ -322,7 +322,7 @@ reviewed implementation; a VPN is not application authentication.
 
 ## Executable policy model
 
-`src/team_authority/` is an in-memory policy model compiled only for tests.
+`crates/team-core/` is an in-memory policy model that the product does not compile.
 It models organization bootstrap, opaque principals, separate organization
 capabilities and project permissions, revision conflicts, revocation and
 idempotent operation results. A bootstrap administrator does not implicitly

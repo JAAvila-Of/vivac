@@ -31,3 +31,16 @@ commit_parsers = [
     # or a language version is felt by whoever installs this.
     { message = "^(test|ci|chore)", group = "Internal" },
 ]
+
+# The workspace's other packages are not released: only the `vivac` binary is.
+# The team core and the coordinator server stay unpublished until a decision
+# says otherwise.
+[[package]]
+name = "vivac-team-core"
+release = false
+publish = false
+
+[[package]]
+name = "vivac-server"
+release = false
+publish = false

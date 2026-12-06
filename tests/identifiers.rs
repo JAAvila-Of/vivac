@@ -81,13 +81,20 @@ fn read_list(rel: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// Every Rust file the crate publishes, found by walking `src` and `tests`
-/// all the way down. A subdirectory added later needs nothing added here to
-/// be seen: it was invisible once, by construction, and that is the bug this
-/// walk exists to close.
+/// Every Rust file the repository publishes, found by walking `src` and
+/// `tests` all the way down, and the same two directories of every package
+/// under `crates`. A subdirectory or a package added later needs nothing added
+/// here to be seen: it was invisible once, by construction, and that is the
+/// bug this walk exists to close.
 fn sources() -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();
     let mut pending: Vec<std::path::PathBuf> = vec![root().join("src"), root().join("tests")];
+    if let Ok(packages) = std::fs::read_dir(root().join("crates")) {
+        for package in packages.flatten() {
+            pending.push(package.path().join("src"));
+            pending.push(package.path().join("tests"));
+        }
+    }
     while let Some(dir) = pending.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;

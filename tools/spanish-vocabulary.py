@@ -123,7 +123,9 @@ def main():
 
     spoken_today = set()
     for f in sorted(glob.glob("src/**/*.rs", recursive=True) + glob.glob("tests/*.rs")
-                    + glob.glob("tests/common/*.rs")):
+                    + glob.glob("tests/common/*.rs")
+                    + glob.glob("crates/*/src/**/*.rs", recursive=True)
+                    + glob.glob("crates/*/tests/**/*.rs", recursive=True)):
         if os.path.basename(f) in SKIP:
             continue
         if os.path.normpath(f).startswith(SKIP_DIR + os.sep):

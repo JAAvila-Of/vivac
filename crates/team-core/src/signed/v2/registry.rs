@@ -1,29 +1,26 @@
 use super::*;
 
-#[cfg(feature = "coordinator-probe")]
-pub(crate) mod admission;
-
 #[cfg(test)]
 mod tests;
 
 const DOMAIN: &[u8] = b"vivac.team.credential-revocation.v1\0";
-pub(crate) const REVOCATION_BYTES: usize = DOMAIN.len() + 7 * 26 + 8;
-const MAX_BINDINGS: usize = 128;
+pub const REVOCATION_BYTES: usize = DOMAIN.len() + 7 * 26 + 8;
+pub const MAX_BINDINGS: usize = 128;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct RevocationRequest {
-    pub(crate) organization: OrganizationId,
-    pub(crate) actor: PrincipalId,
-    pub(crate) device: DeviceId,
-    pub(crate) credential: CredentialId,
-    pub(crate) operation: OperationId,
-    pub(crate) base_revision: u64,
-    pub(crate) target_device: DeviceId,
-    pub(crate) target_credential: CredentialId,
+pub struct RevocationRequest {
+    pub organization: OrganizationId,
+    pub actor: PrincipalId,
+    pub device: DeviceId,
+    pub credential: CredentialId,
+    pub operation: OperationId,
+    pub base_revision: u64,
+    pub target_device: DeviceId,
+    pub target_credential: CredentialId,
 }
 
 impl RevocationRequest {
-    pub(crate) fn canonical_bytes(&self) -> Vec<u8> {
+    pub fn canonical_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(REVOCATION_BYTES);
         bytes.extend_from_slice(DOMAIN);
         for value in [
@@ -41,7 +38,7 @@ impl RevocationRequest {
         bytes
     }
 
-    pub(crate) fn parse_canonical(bytes: &[u8]) -> Result<Self> {
+    pub fn parse_canonical(bytes: &[u8]) -> Result<Self> {
         fn identifier<'a>(remaining: &mut &'a [u8]) -> Result<&'a str> {
             let bytes = remaining.get(..26).ok_or(Refused)?;
             *remaining = &remaining[26..];
@@ -80,33 +77,33 @@ impl RevocationRequest {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct SignedRevocation {
-    pub(crate) request: RevocationRequest,
-    pub(crate) signature: [u8; 64],
+pub struct SignedRevocation {
+    pub request: RevocationRequest,
+    pub signature: [u8; 64],
 }
 
 #[derive(Clone, Debug)]
-struct Binding {
-    known: KnownDevice,
-    revoked: bool,
+pub struct Binding {
+    pub known: KnownDevice,
+    pub revoked: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct RevocationReceipt {
-    request: RevocationRequest,
-    key: [u8; 32],
-    revision: u64,
+pub struct RevocationReceipt {
+    pub request: RevocationRequest,
+    pub key: [u8; 32],
+    pub revision: u64,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct RegisteredAuthority {
-    authority: SignedAuthorityV2,
-    bindings: Vec<Binding>,
-    revocations: BTreeMap<OperationId, RevocationReceipt>,
+pub struct RegisteredAuthority {
+    pub authority: SignedAuthorityV2,
+    pub bindings: Vec<Binding>,
+    pub revocations: BTreeMap<OperationId, RevocationReceipt>,
 }
 
 impl RegisteredAuthority {
-    pub(crate) fn bootstrap_fixture(
+    pub fn bootstrap_fixture(
         organization: OrganizationId,
         initial: PrincipalId,
         policy_admin: PrincipalId,
@@ -145,7 +142,7 @@ impl RegisteredAuthority {
         })
     }
 
-    pub(crate) fn known_device(
+    pub fn known_device(
         &self,
         organization: &OrganizationId,
         principal: &PrincipalId,
@@ -169,7 +166,7 @@ impl RegisteredAuthority {
             .ok_or(Refused)
     }
 
-    pub(crate) fn apply_signed(&mut self, signed: &SignedRequestV2) -> Result<Outcome> {
+    pub fn apply_signed(&mut self, signed: &SignedRequestV2) -> Result<Outcome> {
         let request = &signed.request;
         let device = self
             .known_device(
@@ -188,7 +185,7 @@ impl RegisteredAuthority {
         self.authority.apply_signed(signed, &device)
     }
 
-    pub(crate) fn apply_revocation(&mut self, signed: &SignedRevocation) -> Result<Outcome> {
+    pub fn apply_revocation(&mut self, signed: &SignedRevocation) -> Result<Outcome> {
         let request = &signed.request;
         let signer = self.known_device(
             &request.organization,
@@ -250,11 +247,11 @@ impl RegisteredAuthority {
         })
     }
 
-    pub(crate) fn revision(&self) -> u64 {
+    pub fn revision(&self) -> u64 {
         self.authority.revision()
     }
 
-    pub(crate) fn allows(
+    pub fn allows(
         &self,
         organization: &OrganizationId,
         principal: &PrincipalId,
@@ -265,7 +262,7 @@ impl RegisteredAuthority {
             .allows(organization, principal, project, permission)
     }
 
-    pub(crate) fn can_add_own_device(
+    pub fn can_add_own_device(
         &self,
         organization: &OrganizationId,
         principal: &PrincipalId,
@@ -273,7 +270,7 @@ impl RegisteredAuthority {
         self.authority.can_add_own_device(organization, principal)
     }
 
-    pub(crate) fn can_manage_enrollment_policy(
+    pub fn can_manage_enrollment_policy(
         &self,
         organization: &OrganizationId,
         principal: &PrincipalId,
@@ -282,7 +279,7 @@ impl RegisteredAuthority {
             .can_manage_enrollment_policy(organization, principal)
     }
 
-    pub(crate) fn validate_additional_candidate(
+    pub fn validate_additional_candidate(
         &self,
         organization: &OrganizationId,
         principal: &PrincipalId,
@@ -311,7 +308,7 @@ impl RegisteredAuthority {
         Ok(())
     }
 
-    pub(crate) fn operation_is_known(&self, operation: &OperationId) -> bool {
+    pub fn operation_is_known(&self, operation: &OperationId) -> bool {
         self.authority.receipts.contains_key(operation) || self.revocations.contains_key(operation)
     }
 }

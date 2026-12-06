@@ -19,6 +19,7 @@ accents
 accept
 accept4
 acceptance
+acceptances
 accepted
 accepting
 accepts
@@ -73,6 +74,7 @@ admissions
 admit
 admits
 admitted
+admitting
 adopt
 adopted
 adopting
@@ -81,6 +83,7 @@ adopts
 advance
 advanced
 advances
+advancing
 advertised
 advertises
 advice
@@ -102,6 +105,7 @@ agree
 agrees
 al
 alane
+alg
 algorithm
 algorithms
 alias
@@ -167,6 +171,7 @@ anyone
 anything
 anywhere
 apart
+api
 app
 appear
 appeared
@@ -245,14 +250,17 @@ attempting
 attempts
 attended
 attestation
+attested
 attr
 attribute
 attributes
 attributing
 audit
+auth
 authenticated
 authentication
 authenticator
+authn
 author
 authored
 authoritative
@@ -473,6 +481,7 @@ categories
 category
 cause
 cb
+cbor
 cc
 ceil
 ceiling
@@ -524,6 +533,7 @@ choices
 choose
 chosen
 chown
+chromium
 chunk
 chunked
 chunks
@@ -599,6 +609,7 @@ coexist
 coherent
 col
 cold
+collapsing
 collect
 collected
 collecting
@@ -717,6 +728,7 @@ controls
 conversion
 convert
 convey
+conveyance
 cookie
 cooldown
 cooled
@@ -865,6 +877,7 @@ degradation
 degree
 degrees
 delegated
+delegation
 delete
 deleted
 deleting
@@ -971,6 +984,8 @@ disclosing
 disclosure
 disconnect
 disconnected
+discourage
+discouraged
 discover
 discoverable
 discovered
@@ -1023,6 +1038,7 @@ drawn
 draws
 drive
 driven
+driver
 drop
 dropped
 dropping
@@ -1099,6 +1115,7 @@ else
 elsewhere
 email
 embedded
+embedding
 emfile
 emisores
 emissions
@@ -1212,6 +1229,7 @@ evict
 evicting
 eviction
 evidence
+evidences
 evs
 ewouldblock
 ex
@@ -1254,6 +1272,7 @@ expands
 expansion
 expect
 expectation
+expectations
 expected
 expecting
 experimental
@@ -1261,6 +1280,7 @@ expiration
 expire
 expired
 expires
+expiring
 expiry
 explains
 explanation
@@ -1290,6 +1310,7 @@ eye
 f32
 f64
 facing
+factory
 facts
 fail
 failed
@@ -1305,6 +1326,7 @@ family
 fan
 fault
 faults
+faulty
 favicon
 fchmod
 fchmodat
@@ -1368,6 +1390,7 @@ flatten
 flips
 float
 flock
+flow
 flush
 fmt
 fn
@@ -1712,6 +1735,7 @@ indicators
 indices
 individually
 inet
+inexact
 infer
 info
 information
@@ -2215,9 +2239,11 @@ none
 nonempty
 nonexistent
 noninteractive
+nonminimal
 nonobject
 nonoverlapping
 nonregular
+nonstring
 nonterminal
 nonzero
 noon
@@ -2287,6 +2313,7 @@ old
 older
 oldest
 omits
+omitted
 on
 once
 one
@@ -2544,6 +2571,7 @@ pointing
 points
 poison
 poisoned
+policies
 policy
 poll
 pollerr
@@ -2567,6 +2595,7 @@ positionals
 positive
 posix
 possession
+possessions
 post
 postcommit
 power
@@ -2587,11 +2616,13 @@ predecessor
 predeclared
 predicate
 predicted
+preference
 preferred
 prefers
 prefix
 prefixes
 preflight
+preimage
 preparation
 preparations
 prepare
@@ -2612,6 +2643,7 @@ preview
 previews
 previous
 previously
+prf
 primary
 prime
 primitive
@@ -2782,6 +2814,7 @@ rebased
 rebasing
 rebind
 rebinding
+rebound
 rebuild
 rebuilds
 rebuilt
@@ -2988,6 +3021,7 @@ reset
 resident
 residual
 residuals
+resign
 resize
 resized
 resolve
@@ -3116,6 +3150,7 @@ running
 runs
 runtime
 rust
+rx
 sa
 safe
 safepoints
@@ -3310,6 +3345,7 @@ signature
 signatures
 signed
 signer
+signers
 signing
 signo
 signs
@@ -3405,6 +3441,7 @@ spellings
 spent
 spin
 spine
+spki
 splice
 split
 splitn
@@ -3760,6 +3797,7 @@ twice
 twin
 twins
 two
+tx
 txt
 type
 typed
@@ -3801,6 +3839,7 @@ uncertainty
 unchanged
 unclaimed
 uncompressed
+unconfirmed
 unconnected
 undeclared
 under
@@ -3925,6 +3964,7 @@ val
 valid
 validate
 validated
+validates
 validating
 validation
 validity
@@ -4000,6 +4040,7 @@ wal
 walk
 walking
 walks
+wall
 want
 warm
 warmup
@@ -4018,6 +4059,7 @@ weak
 weaken
 weakened
 web
+webauthn
 week
 weight
 well
@@ -4103,6 +4145,7 @@ wstopped
 x1b
 x32
 x86
+x962
 xdev
 yaml
 year

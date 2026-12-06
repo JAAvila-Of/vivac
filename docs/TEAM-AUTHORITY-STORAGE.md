@@ -329,7 +329,7 @@ does not claim protection against a malicious process with the same Unix identit
 
 ## Isolation and integration gates
 
-The [coordinator probe](../tools/team-coordinator-probe/README.md) is a separate
+The [coordinator probe](../crates/server/README.md) is a separate
 crate and process. The product does not compile its durable module or use its
 SQLite initialization policy. The product's artifact SQLite engine has its own
 initialization and memory limits; these cannot be silently relaxed to integrate

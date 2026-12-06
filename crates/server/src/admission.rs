@@ -1,4 +1,7 @@
-use super::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+use ed25519_dalek::Signature;
+
 use crate::approval::durable::{AdditionalWitness, PublicPasskeyState};
 use crate::approval::{AssertionContext, EnrollmentAssertionVerifier};
 use crate::durable::pending::coordinator::additional::{
@@ -7,6 +10,16 @@ use crate::durable::pending::coordinator::additional::{
 use crate::durable::registered_assertion::registered_policy_commitment;
 use crate::durable::Checkpoint;
 use crate::enrollment_proof::{decode_hex, Challenge, Proof};
+use crate::team_authority::signed::v2::registry::{
+    Binding, RegisteredAuthority, RevocationRequest, SignedRevocation, MAX_BINDINGS,
+    REVOCATION_BYTES,
+};
+use crate::team_authority::signed::v2::{DeviceRequestV2, SignedRequestV2, MAX_ENVELOPE_BYTES};
+use crate::team_authority::signed::KnownDevice;
+use crate::team_authority::{
+    Admission, CredentialId, DeviceId, OperationId, OrganizationId, Outcome, PrincipalId,
+    ProjectId, ProjectPermission, Refused, Result, MAX_OPERATIONS,
+};
 
 pub(crate) const ADMISSION_DOMAIN: &[u8] = b"vivac.device.additional-admission.v1\0";
 const PROOF_DOMAIN: &[u8] = b"vivac.device.enrollment-proof.v1\0";
