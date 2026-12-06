@@ -39,8 +39,9 @@ synchronizing the work tree need their own profiles.
   otherwise. A later profile version uses a new ALPN value.
 - The server presents exactly one X.509 v3 certificate, self-signed, whose
   subject public key is Ed25519. Ed25519 is the only accepted handshake
-  signature scheme. A chain of any other length is refused. The server requests
-  no client certificate.
+  signature scheme. A chain of any other length is refused. The certificate's
+  own signature is not checked: the pin, not the certificate, carries the
+  trust. The server requests no client certificate.
 
 The server's TLS key authenticates the endpoint only. It is separate from every
 device and content key and signs nothing in the authority history.
@@ -113,12 +114,18 @@ A receiver closes the connection with reason 1 on any of these:
 - a length above the limit, or different from the type's fixed size;
 - a payload that does not decode to exactly its length;
 - a frame sent by the wrong side;
-- a frame other than Authenticate before Session;
+- a client frame other than Authenticate before Session;
 - a second Submit before its Outcome;
 - a Pong that does not answer the outstanding Ping.
 
-The revision and digest a client receives on one connection never decrease,
-across Session, Outcome and Advanced.
+The revision and digest a client receives on one connection never decrease
+across Session, Advanced and Outcome codes 0, 2, 3 and 4. Code 1 reports a
+historical checkpoint and code 5 reports none, so neither takes part in that
+order.
+
+The server has no liveness duty toward the client. A client detects a dead
+server by sending Query and closing with reason 5 if no Session answer arrives
+within 30 seconds.
 
 ## Closing
 
@@ -196,9 +203,10 @@ Submit carries one request in the exact canonical bytes of its own contract:
 | 2 | Signed authority change, version 2 | [Enrollment policy](TEAM-ENROLLMENT-POLICY.md) |
 | 3 | Credential revocation, version 1 | [Credential revocation](TEAM-CREDENTIAL-REVOCATION.md) |
 
-The request length field must equal the payload length minus 67, and the
-request must decode under the codec its kind names; the decoder never falls
-back to another codec. The request's organization, principal, device and
+The request length field must equal the payload length minus 67; otherwise the
+frame is malformed and the connection closes with reason 1. The request must
+decode under the codec its kind names; the decoder never falls back to another
+codec. The request's organization, principal, device and
 credential must equal the session's. A session cannot submit another device's
 request, even one validly signed. A request of an unknown kind, of a kind the
 store's format does not admit, or with a mismatched identity is answered with
@@ -215,10 +223,12 @@ states. The session adds no permission.
 | 4 | Unavailable, nothing admitted | The current checkpoint. |
 | 5 | Commit outcome unknown | Zero revision and 32 zero bytes. |
 
-Codes 1 and 2 require two properties of the store owner. First, it keeps every
-admitted revision's checkpoint digest from its verified replay. Second, it
-reports a revision conflict separately from other refusals. Neither changes
-which requests are accepted or refused.
+This profile requires three properties of the store owner. It keeps every
+admitted revision's checkpoint digest from its verified replay, for code 1. It
+reports a revision conflict separately from other refusals, for code 2. It
+answers session lookups from its verified in-memory state, as stated under
+session authentication. None of them changes which requests are accepted or
+refused.
 
 After code 5 the server closes every session with reason 4. Until it has
 reopened its store from the retained checkpoint and reconciled, it answers new
@@ -230,15 +240,18 @@ checks the revision, so the answer is decisive:
 
 - code 1 means the first attempt was admitted;
 - code 0 means it was not, and it is admitted now;
-- code 2 means it was not admitted and is stale.
+- code 2 means it was not admitted and is stale;
+- code 3 means it was not admitted and current authority refuses it.
 
 Checkpoints alone cannot answer this, because other sessions also advance the
 revision. Reusing an operation identifier with different bytes is refused.
 
 A credential that revokes itself and receives code 5 cannot open a session to
-reconcile. That result stays uncertain for that credential by design. It is
-settled by another credential of the same principal or by a separately
-authorized audit or recovery flow.
+reconcile. That result stays uncertain for that credential by design. This
+profile cannot settle it: another credential cannot resend those bytes, and a
+different request under the same operation is refused. It is settled by reading
+authority records under another credential, through the separate read profile,
+or by a separately authorized audit or recovery flow.
 
 ## Notices and liveness
 
