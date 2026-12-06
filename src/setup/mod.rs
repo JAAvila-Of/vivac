@@ -19,6 +19,7 @@ mod artifacts_skill;
 mod claude_code;
 mod claude_user;
 mod codex;
+mod codex_user;
 pub(crate) mod doctor;
 mod init;
 pub mod json;
@@ -161,12 +162,13 @@ pub fn dispatch(cwd: &Path, a: &Args) -> Result<i32, Failure> {
     if a.has("user") {
         return match h {
             Harness::ClaudeCode => claude_user::run(a),
+            Harness::Codex => codex_user::run(a),
             Harness::Opencode => Err(Failure::usage(
                 "vivac setup opencode has no --user mode: OpenCode already reads the project \
                  configuration of the parent folder, so run vivac setup opencode in the folder \
                  that holds the tree.",
             )),
-            Harness::Codex | Harness::Antigravity => Err(Failure::usage(format!(
+            Harness::Antigravity => Err(Failure::usage(format!(
                 "--user is not available for {} yet.",
                 h.word()
             ))),

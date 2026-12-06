@@ -3,7 +3,7 @@ use std::path::Path;
 
 pub(super) const CLAUDE_LABEL: &str = ".claude/skills/vivac-artifacts/SKILL.md";
 pub(super) const CODEX_LABEL: &str = ".agents/skills/vivac-artifacts/SKILL.md";
-/// Inside Claude Code's own configuration folder.
+/// Inside a harness's own configuration folder (Claude Code's, or Codex's home).
 pub(super) const USER_LABEL: &str = "skills/vivac-artifacts/SKILL.md";
 
 static ARTIFACTS: Definition = Definition {

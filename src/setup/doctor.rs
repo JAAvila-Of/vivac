@@ -689,6 +689,20 @@ pub(crate) fn run(cwd: &Path, args: &Args) -> Result<i32, Failure> {
             );
             continue;
         }
+        if name == "codex"
+            && !present
+            && (chosen.is_none() || chosen == Some(name))
+            && super::codex_user::installed()
+        {
+            found = true;
+            report.add(
+                "codex",
+                "ok",
+                "user-level setup: the hooks and the server are in Codex's home folder; no project files are needed",
+                None,
+            );
+            continue;
+        }
         if chosen == Some(name) || (chosen.is_none() && present) {
             found = true;
             harness(here, name, &mut report);

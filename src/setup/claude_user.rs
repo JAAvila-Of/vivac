@@ -397,6 +397,17 @@ fn undo(dir: &Path, a: &Args) -> Result<i32, Failure> {
 /// Trees on this machine that also carry project-mode Claude Code files, and
 /// the command that takes them off. Never modifies any of them.
 fn print_project_trees() {
+    list_project_trees(
+        "These folders also have the project setup. Until you remove it, the agent there sees vivac's tools twice, and Claude Code opened in a repository below one of them asks about its .mcp.json and keeps the answer inside that repository:",
+        "claude-code",
+        has_project_setup,
+    );
+}
+
+/// The registry's trees for which `has_setup` holds, each with the command
+/// that takes its project setup off, under `sentence`. Never modifies any of
+/// them. `harness` is the word `vivac setup` knows the harness by.
+pub(super) fn list_project_trees(sentence: &str, harness: &str, has_setup: impl Fn(&Path) -> bool) {
     let Some(store) = crate::store::store_dir() else {
         outln!("\nThe registry of known trees could not be read, so project setups were not looked for.");
         return;
@@ -408,13 +419,11 @@ fn print_project_trees() {
             return;
         }
     };
-    let twice: Vec<&PathBuf> = folders.iter().filter(|f| has_project_setup(f)).collect();
+    let twice: Vec<&PathBuf> = folders.iter().filter(|f| has_setup(f)).collect();
     if twice.is_empty() {
         return;
     }
-    outln!(
-        "\nThese folders also have the project setup. Until you remove it, the agent there sees vivac's tools twice, and Claude Code opened in a repository below one of them asks about its .mcp.json and keeps the answer inside that repository:\n"
-    );
+    outln!("\n{sentence}\n");
     for folder in twice {
         let shown = folder.display().to_string();
         let quoted = if shown.contains(' ') {
@@ -422,7 +431,7 @@ fn print_project_trees() {
         } else {
             shown
         };
-        outln!("  cd {quoted} && vivac setup claude-code --undo");
+        outln!("  cd {quoted} && vivac setup {harness} --undo");
     }
 }
 
