@@ -207,8 +207,6 @@ mod sites;
 mod store;
 mod style;
 #[cfg(test)]
-mod team_authority;
-#[cfg(test)]
 mod test_alloc;
 #[cfg(target_os = "linux")]
 #[path = "device_keys/linux_ubuntu_provider.rs"]

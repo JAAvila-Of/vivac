@@ -1,29 +1,31 @@
+#![allow(dead_code)]
+
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) mod signed;
+pub mod signed;
 #[cfg(test)]
 mod tests;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Refused;
+pub struct Refused;
 
-type Result<T> = std::result::Result<T, Refused>;
+pub type Result<T> = std::result::Result<T, Refused>;
 
 const MAX_PRINCIPALS: usize = 128;
 const MAX_PROJECTS: usize = 64;
-pub(crate) const MAX_OPERATIONS: usize = 1024;
+pub const MAX_OPERATIONS: usize = 1024;
 
 macro_rules! identifier {
     ($name:ident) => {
         #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-        pub(crate) struct $name(String);
+        pub struct $name(String);
 
         impl $name {
-            pub(crate) fn as_str(&self) -> &str {
+            pub fn as_str(&self) -> &str {
                 &self.0
             }
 
-            pub(crate) fn parse(value: &str) -> Result<Self> {
+            pub fn parse(value: &str) -> Result<Self> {
                 let bytes = value.as_bytes();
                 if bytes.len() != 26
                     || !(b'0'..=b'7').contains(&bytes[0])
@@ -47,7 +49,7 @@ identifier!(DeviceId);
 identifier!(CredentialId);
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) enum OrganizationCapability {
+pub enum OrganizationCapability {
     ManageMembers,
     ManageProjects,
     GrantProjectAccess,
@@ -55,7 +57,7 @@ pub(crate) enum OrganizationCapability {
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) enum ProjectPermission {
+pub enum ProjectPermission {
     ReadContent,
     WriteWork,
     ProposeNorm,
@@ -64,7 +66,7 @@ pub(crate) enum ProjectPermission {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Action {
+pub enum Action {
     AddPrincipal {
         principal: PrincipalId,
     },
@@ -86,7 +88,7 @@ pub(crate) enum Action {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Change {
+pub struct Change {
     pub organization: OrganizationId,
     pub operation: OperationId,
     pub base_revision: u64,
@@ -95,13 +97,13 @@ pub(crate) struct Change {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Admission {
+pub enum Admission {
     NewlyAdmitted,
     Historical,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Outcome {
+pub struct Outcome {
     pub admission: Admission,
     pub revision: u64,
 }
@@ -120,16 +122,16 @@ struct Receipt {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Authority {
+pub struct Authority {
     organization: OrganizationId,
-    revision: u64,
+    pub revision: u64,
     principals: BTreeMap<PrincipalId, Principal>,
     projects: BTreeSet<ProjectId>,
     receipts: BTreeMap<OperationId, Receipt>,
 }
 
 impl Authority {
-    pub(crate) fn bootstrap(
+    pub fn bootstrap(
         organization: OrganizationId,
         initial: PrincipalId,
         capabilities: BTreeSet<OrganizationCapability>,
@@ -148,11 +150,11 @@ impl Authority {
         }
     }
 
-    pub(crate) fn revision(&self) -> u64 {
+    pub fn revision(&self) -> u64 {
         self.revision
     }
 
-    pub(crate) fn allows(
+    pub fn allows(
         &self,
         organization: &OrganizationId,
         principal: &PrincipalId,
@@ -170,7 +172,7 @@ impl Authority {
             })
     }
 
-    pub(crate) fn apply(&mut self, change: Change) -> Result<Outcome> {
+    pub fn apply(&mut self, change: Change) -> Result<Outcome> {
         if change.organization != self.organization {
             return Err(Refused);
         }

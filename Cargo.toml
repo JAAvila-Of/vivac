@@ -1,3 +1,7 @@
+[workspace]
+members = ["crates/team-core", "crates/server"]
+resolver = "2"
+
 [package]
 name = "vivac"
 version = "0.23.1"
@@ -95,8 +99,3 @@ lto = true
 codegen-units = 1
 strip = true
 panic = "abort"
-
-# Shared authority source also serves the isolated coordinator probe. This
-# recognizes its feature name without declaring or enabling it in the product.
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("coordinator-probe"))'] }

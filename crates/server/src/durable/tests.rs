@@ -230,8 +230,7 @@ fn v1_profile_control_trace_is_stable() {
         "allowed_after_reopen": allowed_after_reopen,
         "database_sha256": hex(&database_digest),
     });
-    crate::output::outln!("V1_CONTROL_TRACE {trace}");
-    crate::output::flush();
+    println!("V1_CONTROL_TRACE {trace}");
 }
 
 #[test]

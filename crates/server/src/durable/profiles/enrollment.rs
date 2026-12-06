@@ -1,13 +1,13 @@
 use super::super::pending::coordinator::additional::ExistingClientEndorsement;
 use super::super::pending::CandidateProposal;
 use super::*;
-use crate::approval::durable::{OwnedAdditionalChallenge, PublicPasskeyState};
-use crate::approval::{AssertionRequest, EnrollmentAssertionVerifier};
-use crate::enrollment_proof::{Challenge, Proof};
-use crate::team_authority::signed::v2::registry::admission::{
+use crate::admission::{
     AdmissionAuthority, AdmissionRecord, AdmissionRequest, FixturePasskeyAssociation,
     MAX_ADMISSION_BYTES,
 };
+use crate::approval::durable::{OwnedAdditionalChallenge, PublicPasskeyState};
+use crate::approval::{AssertionRequest, EnrollmentAssertionVerifier};
+use crate::enrollment_proof::{Challenge, Proof};
 use crate::team_authority::signed::v2::registry::SignedRevocation;
 use crate::team_authority::{CredentialId, DeviceId, OperationId};
 

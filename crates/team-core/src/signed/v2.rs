@@ -2,17 +2,17 @@ use std::collections::BTreeSet;
 
 use super::*;
 
-pub(crate) mod registry;
+pub mod registry;
 
 #[cfg(test)]
 mod tests;
 
 const DOMAIN: &[u8] = b"vivac.team.change.v2\0";
-pub(crate) const MAX_ENVELOPE_BYTES: usize = 213;
+pub const MAX_ENVELOPE_BYTES: usize = 213;
 const TAG_OFFSET: usize = DOMAIN.len() + 5 * 26 + 8;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum V2Action {
+pub enum V2Action {
     Classic(Action),
     SetOwnAdditionalDevice {
         principal: PrincipalId,
@@ -25,14 +25,14 @@ pub(crate) enum V2Action {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct DeviceRequestV2 {
-    pub(crate) organization: OrganizationId,
-    pub(crate) actor: PrincipalId,
-    pub(crate) device: DeviceId,
-    pub(crate) credential: CredentialId,
-    pub(crate) operation: OperationId,
-    pub(crate) base_revision: u64,
-    pub(crate) action: V2Action,
+pub struct DeviceRequestV2 {
+    pub organization: OrganizationId,
+    pub actor: PrincipalId,
+    pub device: DeviceId,
+    pub credential: CredentialId,
+    pub operation: OperationId,
+    pub base_revision: u64,
+    pub action: V2Action,
 }
 
 impl DeviceRequestV2 {
@@ -50,7 +50,7 @@ impl DeviceRequestV2 {
         }
     }
 
-    pub(crate) fn parse_canonical(bytes: &[u8]) -> Result<Self> {
+    pub fn parse_canonical(bytes: &[u8]) -> Result<Self> {
         if bytes.len() > MAX_ENVELOPE_BYTES || !bytes.starts_with(DOMAIN) {
             return Err(Refused);
         }
@@ -100,7 +100,7 @@ impl DeviceRequestV2 {
         Ok(request)
     }
 
-    pub(crate) fn canonical_bytes(&self) -> Vec<u8> {
+    pub fn canonical_bytes(&self) -> Vec<u8> {
         if let V2Action::Classic(action) = &self.action {
             let classic = self.classic_request(action.clone()).canonical_bytes();
             let mut bytes = DOMAIN.to_vec();
@@ -138,13 +138,13 @@ impl DeviceRequestV2 {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct SignedRequestV2 {
-    pub(crate) request: DeviceRequestV2,
-    pub(crate) signature: [u8; 64],
+pub struct SignedRequestV2 {
+    pub request: DeviceRequestV2,
+    pub signature: [u8; 64],
 }
 
 impl SignedRequestV2 {
-    pub(crate) fn verify(&self, device: &KnownDevice) -> Result<()> {
+    pub fn verify(&self, device: &KnownDevice) -> Result<()> {
         if self.request.organization != device.organization
             || self.request.actor != device.principal
             || self.request.device != device.device
@@ -163,22 +163,22 @@ impl SignedRequestV2 {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct SignedReceiptV2 {
-    request: DeviceRequestV2,
-    key: [u8; 32],
-    revision: u64,
+pub struct SignedReceiptV2 {
+    pub request: DeviceRequestV2,
+    pub key: [u8; 32],
+    pub revision: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct SignedAuthorityV2 {
-    core: Authority,
-    policy_admins: BTreeSet<PrincipalId>,
-    own_grants: BTreeSet<PrincipalId>,
-    receipts: BTreeMap<OperationId, SignedReceiptV2>,
+pub struct SignedAuthorityV2 {
+    pub core: Authority,
+    pub policy_admins: BTreeSet<PrincipalId>,
+    pub own_grants: BTreeSet<PrincipalId>,
+    pub receipts: BTreeMap<OperationId, SignedReceiptV2>,
 }
 
 impl SignedAuthorityV2 {
-    pub(crate) fn bootstrap(
+    pub fn bootstrap(
         organization: OrganizationId,
         initial: PrincipalId,
         policy_admin: PrincipalId,
@@ -205,7 +205,7 @@ impl SignedAuthorityV2 {
         })
     }
 
-    pub(crate) fn can_add_own_device(
+    pub fn can_add_own_device(
         &self,
         organization: &OrganizationId,
         principal: &PrincipalId,
@@ -215,7 +215,7 @@ impl SignedAuthorityV2 {
             && self.own_grants.contains(principal)
     }
 
-    pub(crate) fn apply_signed(
+    pub fn apply_signed(
         &mut self,
         signed: &SignedRequestV2,
         device: &KnownDevice,
@@ -289,11 +289,11 @@ impl SignedAuthorityV2 {
         })
     }
 
-    pub(crate) fn revision(&self) -> u64 {
+    pub fn revision(&self) -> u64 {
         self.core.revision()
     }
 
-    pub(crate) fn can_manage_enrollment_policy(
+    pub fn can_manage_enrollment_policy(
         &self,
         organization: &OrganizationId,
         principal: &PrincipalId,
@@ -303,7 +303,7 @@ impl SignedAuthorityV2 {
             && self.policy_admins.contains(principal)
     }
 
-    pub(crate) fn allows(
+    pub fn allows(
         &self,
         organization: &OrganizationId,
         principal: &PrincipalId,
