@@ -23,7 +23,7 @@ mod tests;
 pub use backoff::Backoff;
 pub use connection::{Connection, Received};
 pub use error::{Error, Violation};
-pub use session::{Session, LIVENESS_WINDOW};
+pub use session::Session;
 pub use signer::{DeviceSigner, Identity, MemorySigner, SignerRefused};
 
 #[cfg(feature = "test-hooks")]

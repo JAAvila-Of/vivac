@@ -142,7 +142,7 @@ struct Receipt {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Authority {
     organization: OrganizationId,
-    pub revision: u64,
+    revision: u64,
     principals: BTreeMap<PrincipalId, Principal>,
     projects: BTreeSet<ProjectId>,
     receipts: BTreeMap<OperationId, Receipt>,

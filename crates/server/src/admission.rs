@@ -11,8 +11,7 @@ use crate::durable::registered_assertion::registered_policy_commitment;
 use crate::durable::Checkpoint;
 use crate::enrollment_proof::{decode_hex, Challenge, Proof};
 use crate::team_authority::signed::v2::registry::{
-    Binding, RegisteredAuthority, RevocationRequest, SignedRevocation, MAX_BINDINGS,
-    REVOCATION_BYTES,
+    RegisteredAuthority, RevocationRequest, SignedRevocation, MAX_BINDINGS, REVOCATION_BYTES,
 };
 use crate::team_authority::signed::v2::{DeviceRequestV2, SignedRequestV2, MAX_ENVELOPE_BYTES};
 use crate::team_authority::signed::KnownDevice;
@@ -226,12 +225,12 @@ impl AdmissionAuthority {
             {
                 return Err(Refused);
             }
-            if !registry.bindings.iter().any(|binding| {
-                binding.known.organization == organization
-                    && binding.known.principal == *state.principal()
-                    && binding.known.device == association.device
-                    && binding.known.credential == association.credential
-            }) {
+            if !registry.has_binding(
+                &organization,
+                state.principal(),
+                &association.device,
+                &association.credential,
+            ) {
                 return Err(Refused);
             }
             has_initial |= state.principal() == &initial;
@@ -321,9 +320,7 @@ impl AdmissionAuthority {
             .ok_or(Refused)
     }
     fn count(&self) -> usize {
-        self.registry.authority.receipts.len()
-            + self.registry.revocations.len()
-            + self.enrollments.len()
+        self.registry.recorded_operations() + self.enrollments.len()
     }
     pub(crate) fn reconcile_additional_enrollment(
         &self,
@@ -341,7 +338,7 @@ impl AdmissionAuthority {
         let operation = OperationId::parse(&proof.challenge.operation_id)?;
         let receipt = self.enrollments.get(&operation).ok_or(Refused)?;
         let record = AdmissionRecord::parse_canonical(&receipt.bytes)?;
-        if known.key.to_bytes() != receipt.key
+        if known.key().to_bytes() != receipt.key
             || proof.challenge.canonical_bytes().map_err(|_| Refused)?
                 != record
                     .proof
@@ -368,7 +365,7 @@ impl AdmissionAuthority {
         )
         .map_err(|_| Refused)?;
         known
-            .key
+            .key()
             .verify_strict(&message, &Signature::from_bytes(&endorsement.signature))
             .map_err(|_| Refused)?;
         Ok(Outcome {
@@ -385,11 +382,7 @@ impl AdmissionAuthority {
         match request {
             AdmissionRequest::Policy(signed) => {
                 if self.enrollments.contains_key(&signed.request.operation)
-                    || (!self
-                        .registry
-                        .authority
-                        .receipts
-                        .contains_key(&signed.request.operation)
+                    || (!self.registry.has_policy_receipt(&signed.request.operation)
                         && self.count() >= MAX_OPERATIONS)
                 {
                     return Err(Refused);
@@ -400,8 +393,7 @@ impl AdmissionAuthority {
                 if self.enrollments.contains_key(&signed.request.operation)
                     || (!self
                         .registry
-                        .revocations
-                        .contains_key(&signed.request.operation)
+                        .has_revocation_receipt(&signed.request.operation)
                         && self.count() >= MAX_OPERATIONS)
                 {
                     return Err(Refused);
@@ -427,7 +419,7 @@ impl AdmissionAuthority {
             &record.endorsement.device,
             &record.endorsement.credential,
         )?;
-        let key = known.key.to_bytes();
+        let key = known.key().to_bytes();
         let bytes = record.canonical_bytes()?;
         if let Some(receipt) = self.enrollments.get(&operation) {
             if receipt.bytes != bytes || receipt.key != key {
@@ -446,7 +438,7 @@ impl AdmissionAuthority {
             )
             .map_err(|_| Refused)?;
             known
-                .key
+                .key()
                 .verify_strict(
                     &message,
                     &Signature::from_bytes(&record.endorsement.signature),
@@ -491,12 +483,7 @@ impl AdmissionAuthority {
             CredentialId::parse(&challenge.credential_id)?,
             decode_hex::<32>(&challenge.public_key).map_err(|_| Refused)?,
         )?;
-        let revision = self.revision().checked_add(1).ok_or(Refused)?;
-        self.registry.bindings.push(Binding {
-            known: candidate,
-            revoked: false,
-        });
-        self.registry.authority.core.revision = revision;
+        let revision = self.registry.enroll_binding(candidate)?;
         self.passkeys.insert(
             (
                 record.endorsement.device.clone(),
@@ -565,7 +552,7 @@ impl AdmissionAuthority {
         )
         .map_err(|_| Refused)?;
         known
-            .key
+            .key()
             .verify_strict(&message, &Signature::from_bytes(&endorsement.signature))
             .map_err(|_| Refused)?;
         let context = additional_context_digest(

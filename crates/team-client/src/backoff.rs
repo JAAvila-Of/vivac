@@ -31,7 +31,7 @@ impl Backoff {
     }
 
     /// One whose draws repeat for the same `seed`, for tests.
-    pub fn seeded(base: Duration, factor: u32, cap: Duration, seed: u64) -> Self {
+    pub(crate) fn seeded(base: Duration, factor: u32, cap: Duration, seed: u64) -> Self {
         let cap = nanos(cap);
         let base = nanos(base).min(cap);
         Self {

@@ -83,23 +83,23 @@ pub struct SignedRevocation {
 }
 
 #[derive(Clone, Debug)]
-pub struct Binding {
-    pub known: KnownDevice,
-    pub revoked: bool,
+struct Binding {
+    known: KnownDevice,
+    revoked: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RevocationReceipt {
-    pub request: RevocationRequest,
-    pub key: [u8; 32],
-    pub revision: u64,
+pub(super) struct RevocationReceipt {
+    pub(super) request: RevocationRequest,
+    pub(super) key: [u8; 32],
+    pub(super) revision: u64,
 }
 
 #[derive(Clone, Debug)]
 pub struct RegisteredAuthority {
-    pub authority: SignedAuthorityV2,
-    pub bindings: Vec<Binding>,
-    pub revocations: BTreeMap<OperationId, RevocationReceipt>,
+    pub(super) authority: SignedAuthorityV2,
+    bindings: Vec<Binding>,
+    pub(super) revocations: BTreeMap<OperationId, RevocationReceipt>,
 }
 
 impl RegisteredAuthority {
@@ -222,7 +222,7 @@ impl RegisteredAuthority {
     }
 
     /// The decision after the signature has been verified against `key`.
-    pub fn apply_verified_revocation(
+    pub(crate) fn apply_verified_revocation(
         &mut self,
         request: &RevocationRequest,
         key: [u8; 32],
@@ -294,6 +294,54 @@ impl RegisteredAuthority {
         })?;
         let active = !binding.revoked && self.authority.core.active(principal).is_ok();
         Some((&binding.known, active))
+    }
+
+    /// How many binding records this registry holds.
+    pub fn binding_count(&self) -> usize {
+        self.bindings.len()
+    }
+
+    /// Whether a binding exists for exactly these four identifiers.
+    pub fn has_binding(
+        &self,
+        organization: &OrganizationId,
+        principal: &PrincipalId,
+        device: &DeviceId,
+        credential: &CredentialId,
+    ) -> bool {
+        self.bindings.iter().any(|binding| {
+            &binding.known.organization == organization
+                && &binding.known.principal == principal
+                && &binding.known.device == device
+                && &binding.known.credential == credential
+        })
+    }
+
+    /// How many operations the registry has recorded.
+    pub fn recorded_operations(&self) -> usize {
+        self.authority.receipts.len() + self.revocations.len()
+    }
+
+    /// Whether a policy change was recorded under this operation.
+    pub fn has_policy_receipt(&self, operation: &OperationId) -> bool {
+        self.authority.receipts.contains_key(operation)
+    }
+
+    /// Whether a revocation was recorded under this operation.
+    pub fn has_revocation_receipt(&self, operation: &OperationId) -> bool {
+        self.revocations.contains_key(operation)
+    }
+
+    /// Adds a binding for a device the caller has already admitted and moves
+    /// the revision one step. It checks nothing else: the caller decided.
+    pub fn enroll_binding(&mut self, known: KnownDevice) -> Result<u64> {
+        let revision = self.revision().checked_add(1).ok_or(Refused)?;
+        self.bindings.push(Binding {
+            known,
+            revoked: false,
+        });
+        self.authority.core.revision = revision;
+        Ok(revision)
     }
 
     pub fn revision(&self) -> u64 {

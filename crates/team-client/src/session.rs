@@ -14,7 +14,7 @@ use crate::signer::{DeviceSigner, Identity};
 
 /// How long a client waits for the answer to a Query before it calls the
 /// server dead.
-pub const LIVENESS_WINDOW: Duration = Duration::from_secs(30);
+pub(crate) const LIVENESS_WINDOW: Duration = Duration::from_secs(30);
 
 /// What one wait produced, after the server's own questions and its close are answered.
 enum Event {
@@ -196,7 +196,7 @@ impl Session {
 
     /// Asks for the current revision. No answer within `within` means the
     /// server is dead: the client closes with reason 5.
-    pub fn query_within(&mut self, within: Duration) -> Result<Notice, Error> {
+    pub(crate) fn query_within(&mut self, within: Duration) -> Result<Notice, Error> {
         self.alive()?;
         self.send(&Frame::Query)?;
         let deadline = Instant::now() + within;

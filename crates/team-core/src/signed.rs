@@ -18,14 +18,18 @@ pub const MAX_ENVELOPE_BYTES: usize = DOMAIN.len() + 5 * 26 + 8 + 1 + 2 * 26 + 1
 
 #[derive(Clone, Debug)]
 pub struct KnownDevice {
-    pub organization: OrganizationId,
-    pub principal: PrincipalId,
-    pub device: DeviceId,
-    pub credential: CredentialId,
-    pub key: VerifyingKey,
+    organization: OrganizationId,
+    principal: PrincipalId,
+    device: DeviceId,
+    credential: CredentialId,
+    key: VerifyingKey,
 }
 
 impl KnownDevice {
+    pub fn key(&self) -> VerifyingKey {
+        self.key
+    }
+
     pub fn binding_fields(
         &self,
     ) -> (
