@@ -25,7 +25,22 @@ revision number.
 
 A request is valid only on a history whose checkpoint at the expected revision has
 exactly that digest. The same signature cannot be moved to another history, even
-one with the same revision number and the same authority.
+one with the same revision number and the same authority. Stores created from the
+same trust share the bootstrap digest, so a request signed at revision zero is
+valid in each of them: that is one shared prefix, not a transplant.
+
+**What the signer actually knows.** Until the authority read profile exists, a
+client learns the revision and digest it signs from the transport's notices, which
+are [hints](TEAM-TRANSPORT.md#notices-and-liveness) it cannot verify. A coordinator
+that lies can still show a client the history it chooses and obtain a fresh
+signature on it. What binding buys is evidence: a signature names the exact
+history its signer was shown, so it cannot count in any other, and any later reader
+of the history can check it. It is not enforcement by the client today.
+
+The signed revision and digest must come from one notice, never the revision of one
+and the digest of another. A confirmation that grants privileged authority binds
+the same digest as the request it confirms, so it cannot be reused on another
+history either.
 
 ## Change requests, version three
 
@@ -70,27 +85,48 @@ decoders refuse the new domains.
 
 Admission checks, in this order:
 
-1. An exact retry of an admitted operation returns its historical result, as
-   today.
-2. An expected revision lower than the current one is a conflict, whatever the
-   digest.
-3. An expected revision higher than the current one is refused.
-4. At the current revision, an expected digest different from the current
-   checkpoint digest is refused. It means the signer was shown another history,
-   so it is reported as its own refusal reason in the store's diagnostics, not as
-   a conflict a client should rebuild and retry.
-5. The request is then verified and decided against current authority exactly
-   as before.
+1. The organization, an active principal, an unrevoked signing binding and the
+   strict signature, exactly as the
+   [revocation contract](TEAM-CREDENTIAL-REVOCATION.md#shared-ordering-and-retries)
+   requires today. Nothing below runs for bytes whose signer is not currently
+   valid.
+2. An exact retry of an admitted operation returns its historical result. Exact
+   means the complete request bytes, digest included.
+3. An expected revision lower than the current one is a conflict when its digest
+   equals the stored digest of that revision. With any other digest it is a fork
+   refusal: the signer was shown another history, or the store was restored.
+4. An expected revision higher than the current one is refused.
+5. At the current revision, a digest different from the current one is a fork
+   refusal.
+6. The change is decided against current authority, as before.
+
+A fork refusal is reported to the client as a refusal and recorded by the store
+as its own reason, apart from policy refusals and conflicts. It is not a conflict
+a client should rebuild and retry.
+
+The digest each check compares with is the verified one. In owner mode it is the
+head the owner verified after its stored-head check, and the retained digest of
+each earlier revision, never a value read from the database's metadata row. When
+replaying, it is the digest the replay itself computed.
+
+**Replay checks it too.** Opening or replaying a format-6 store refuses any entry
+whose bound digest differs from the checkpoint before it, and so must any future
+reader of a history with these requests. Without that, the binding would only be
+as good as the coordinator that admitted the entry.
 
 ## Storage format 6
 
 Format 6 has the same tables, limits and transaction rules as
 [format 4](TEAM-AUTHORITY-STORAGE.md#registered-history-in-format-4), with
 metadata version 6. Its entry DDL accepts change requests of 218 to 245 bytes or
-revocation requests of exactly 258 bytes. The two ranges are disjoint, and the
-decoder dispatches by length to their strict codecs without retrying another
-codec after a refusal. Format 6 refuses formats 2 to 5 and they refuse it; there
+revocation requests of exactly 258 bytes. The two ranges are disjoint from each
+other and from every earlier format's, and the decoder dispatches on both bounds of
+each range to their strict codecs, without retrying another codec after a refusal. Format 6 refuses formats 2 to 5 and they refuse it; there
 is no migration, because only fixture stores exist.
+
+Format 6 has no additional-device admission, which format 5 carries. Any store that
+admits enrollment must adopt these request versions before it carries real
+changes; format 5 stays a fixture profile bound by revision only.
 
 Its bootstrap digest is SHA-256 over ASCII
 `vivac.team.authority.registered-fixture.v2`, one zero byte, the 32-byte
@@ -107,12 +143,26 @@ Version 2 is identical except:
 - Submit kinds are 4, a version-three change request, and 5, a version-two
   credential revocation. Kinds 2 and 3 are not accepted in version 2 and are
   answered with Outcome code 3.
-- A version-2 server serves a format-6 store.
+- A version-2 server serves a format-6 store and offers exactly one ALPN value.
+- Result codes keep their numbers, with two changes in meaning. A request whose
+  expected revision is higher than the current one gets code 3 rather than code
+  2. Code 3 also covers fork refusals. When reconciling by resubmitting the same
+  bytes, code 3 therefore means not admitted and refused, by policy or as a fork.
+- The store owner has a fourth duty beside the three of version 1: it reports
+  fork refusals apart from other refusals.
+- **The client stops on a fork.** When an Outcome or notice reports, at the
+  revision a request was signed for, a digest other than the one it signed, the
+  client does not rebuild or re-sign. It tells the person that the server reported
+  a different history for the same point and that the cause cannot be settled from
+  this side. The digest itself is not shown as the explanation, because nobody can
+  check it by eye.
 
-Frames, sizes, the session message and its domain, the exporter label, result
-and close codes, limits and timeouts are those of version 1. The session
-signature does not repeat the version: the exporter value already depends on the
-negotiated ALPN, because it is part of the handshake transcript.
+Frames, sizes, the session message and its domain, the exporter label, close
+codes, limits and timeouts are those of version 1. Keeping the session domain
+across versions is safe: each exporter value belongs to one connection, it is
+derived from that connection's handshake transcript (RFC 8446, sections 7.1 and
+7.5), which includes the offered and selected ALPN, and each connection negotiates
+exactly one version that both sides check.
 
 ## What this does not provide
 
@@ -124,6 +174,10 @@ synchronization. Within one connection a client already refuses two digests for
 one revision.
 
 ## Test vectors
+
+The expected digest below is an arbitrary value chosen for the vectors; the bytes
+and signatures do not depend on how it was produced. An end-to-end check with a
+real bootstrap and one admitted step belongs to the implementation's tests.
 
 Identifiers and the device key are those of the
 [transport vectors](TEAM-TRANSPORT.md#test-vectors), plus:
