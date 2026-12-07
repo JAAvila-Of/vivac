@@ -8,6 +8,9 @@ mod tests;
 #[path = "profiles/registered.rs"]
 mod registered;
 
+#[path = "profiles/bound.rs"]
+mod bound;
+
 #[cfg(feature = "coordinator-probe")]
 #[path = "profiles/enrollment.rs"]
 pub(crate) mod enrollment;
@@ -19,12 +22,14 @@ mod sealed {
 pub(crate) struct V1Profile;
 pub(crate) struct V2Profile;
 pub(crate) struct RegisteredProfile;
+pub(crate) struct BoundProfile;
 #[cfg(feature = "coordinator-probe")]
 pub(crate) struct EnrollmentProfile;
 
 impl sealed::Sealed for V1Profile {}
 impl sealed::Sealed for V2Profile {}
 impl sealed::Sealed for RegisteredProfile {}
+impl sealed::Sealed for BoundProfile {}
 #[cfg(feature = "coordinator-probe")]
 impl sealed::Sealed for EnrollmentProfile {}
 
@@ -74,13 +79,25 @@ pub(crate) trait Profile: sealed::Sealed + Sized {
     ) -> StoreResult<Outcome> {
         Self::apply_at(trust, authority, request, checkpoint)
     }
+    /// `digests` holds the verified digest of every revision up to `checkpoint`.
     fn apply_classified(
         trust: &Self::Trust,
         authority: &mut Self::Authority,
         request: &Self::SignedRequest,
         checkpoint: Checkpoint,
+        _digests: &[[u8; 32]],
     ) -> Result<Outcome, Rejected> {
         Self::apply_live(trust, authority, request, checkpoint).map_err(Rejected::Store)
+    }
+    /// `apply_at` when the stored history is read again, with the digests computed so far.
+    fn apply_replayed(
+        trust: &Self::Trust,
+        authority: &mut Self::Authority,
+        request: &Self::SignedRequest,
+        checkpoint: Checkpoint,
+        _digests: &[[u8; 32]],
+    ) -> StoreResult<Outcome> {
+        Self::apply_at(trust, authority, request, checkpoint)
     }
     fn parse_signed(bytes: &[u8], signature: [u8; 64]) -> StoreResult<Self::SignedRequest>;
     fn canonical_bytes(request: &Self::SignedRequest) -> Vec<u8>;

@@ -3,7 +3,7 @@ use super::*;
 #[cfg(test)]
 mod tests;
 
-const DOMAIN: &[u8] = b"vivac.team.credential-revocation.v1\0";
+pub(super) const DOMAIN: &[u8] = b"vivac.team.credential-revocation.v1\0";
 pub const REVOCATION_BYTES: usize = DOMAIN.len() + 7 * 26 + 8;
 pub const MAX_BINDINGS: usize = 128;
 
@@ -218,6 +218,15 @@ impl RegisteredAuthority {
             )
             .map_err(|_| Refused)?;
         let key = signer.key.to_bytes();
+        self.apply_verified_revocation(request, key)
+    }
+
+    /// The decision after the signature has been verified against `key`.
+    pub fn apply_verified_revocation(
+        &mut self,
+        request: &RevocationRequest,
+        key: [u8; 32],
+    ) -> std::result::Result<Outcome, Rejection> {
         if self.authority.receipts.contains_key(&request.operation) {
             return Err(Refused.into());
         }

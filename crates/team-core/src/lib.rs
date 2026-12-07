@@ -14,9 +14,12 @@ pub type Result<T> = std::result::Result<T, Refused>;
 
 /// Why a change was refused, for callers that must tell a stale revision
 /// from every other refusal. It never changes which changes are refused.
+/// `Fork` is only ever the answer to a request bound to a checkpoint digest:
+/// the signer was shown a history other than the one the store holds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Rejection {
     Stale,
+    Fork,
     Other,
 }
 

@@ -412,7 +412,7 @@ impl Owner {
                 let verdict = Verdict::Conflict(notice(self.current));
                 self.tell(id, Event::Outcome(verdict));
             }
-            Err(Rejected::Store(StoreError::Refused)) => {
+            Err(Rejected::Fork | Rejected::Store(StoreError::Refused)) => {
                 let verdict = Verdict::Refused(notice(self.current));
                 self.tell(id, Event::Outcome(verdict));
             }

@@ -1206,7 +1206,7 @@ fn the_owner_path_decides_exactly_as_a_full_replay_does() {
             Ok(admitted) if admitted.outcome.admission == Admission::NewlyAdmitted => 0,
             Ok(_) => 1,
             Err(Rejected::Conflict) => 2,
-            Err(Rejected::Store(_)) => 3,
+            Err(Rejected::Store(_) | Rejected::Fork) => 3,
         }] += 1;
         assert_eq!(
             owner.retained_current().unwrap(),
