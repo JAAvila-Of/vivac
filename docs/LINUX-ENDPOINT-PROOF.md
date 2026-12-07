@@ -280,7 +280,13 @@ socket. A failure consumes the attempt and shuts down the connection.
 
 `NativeSession::serve_endpoint_proof` runs the existing native signer under
 the owning session's gate. Its signing checkpoints revalidate the retained endpoint
-context, and collection uses the attempt's remaining deadline. Extracting
+context, and collection uses the attempt's remaining deadline. The identity list
+and the signature share one three-second native deadline from the first write to
+the agent, as the [team signing protocol](LINUX-TEAM-SIGNING.md#one-request-per-connection)
+specifies. Today only the identity list honors it: the signer sets three seconds
+per read and per write, so a reply sent in pieces can hold the attempt until the
+attempt's own deadline. The shared deadline replaces that with the team signing
+implementation. Extracting
 the result requires a joined worker and a published request in the same
 ready epoch. Closing or changing the epoch refuses extraction through this
 path, including a result waiting to be taken. It checks the signature against
@@ -317,8 +323,9 @@ Before operational use, tests must cover the complete admitted producer/reader,
 typed native signer, actual connected peers, message credentials and gate
 ordering. Required negatives include field mutation, role reflection, wrong
 key/comment, replay, cross-connection/context substitution, forwarded sender,
-peer death, deadline/cancellation/lock, descriptor transfer and changes to any
-retained admission/store/provider object. Tests must distinguish a malformed
+peer death, deadline/cancellation/lock, descriptor transfer, a native agent that
+sends its signature reply one byte at a time less than three seconds apart, and
+changes to any retained admission/store/provider object. Tests must distinguish a malformed
 frame, kernel refusal, signature refusal and uncertain cleanup.
 
 A codec fixture establishes canonical bytes and refusals. Synthetic peer

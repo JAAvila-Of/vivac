@@ -84,9 +84,17 @@ either protocol, as it does today.
 The listener's other limits apply unchanged: at most four connections waiting for
 their first packet, three seconds each; one connection handled at a time under the
 15-second deadline; one native attempt per session, shared with endpoint proofs, so a
-request that finds it occupied refuses without queuing. The native exchange has three
-seconds, and the attempt never more than 30. The client has 20 seconds from opening
-its admission to verifying the signature. No clock value crosses the wire.
+request that finds it occupied refuses without queuing. The client has 20 seconds
+from opening its admission to verifying the signature. No clock value crosses the
+wire.
+
+**One native deadline.** The whole native exchange, the identity list and then the
+signature, shares a single three-second deadline measured from the first write to
+the agent. Every read and write uses what remains of it, and a reply that arrives in
+pieces does not renew it. The attempt never lasts more than 30 seconds. The existing
+native signer sets three seconds per read and per write instead, which a reply sent
+in pieces renews indefinitely; the implementation of this protocol replaces that
+with the shared deadline, for team signatures and endpoint proofs alike.
 
 **Inside a transport handshake.** The coordinator allows 10 seconds from TCP accept
 to the Session frame ([limits](TEAM-TRANSPORT.md#limits-and-timeouts)). The client
@@ -254,13 +262,15 @@ require the product client to refuse before connecting.
 | A refused request | raw | The idle limit does not move. |
 | Idle and maximum expiry with shortened limits around served requests | product | Expiry follows the last sent signature and never passes the maximum. |
 | A root package presented with a version 1 manifest, a version 2 record or a device comment, and the reverse | none: `open-linux` and the package and admission readers | Refused when opened. |
-| The time runs out: a test team server sends its Challenge seven seconds after the client's connection start, and a test custodian holds its valid signature for five seconds | product, against both test peers | The client stops waiting when its 10 seconds end, sends no Authenticate frame and closes the TLS connection. |
+| The time runs out: a test team server, which applies no deadline of its own, sends its Challenge seven seconds after the client's connection start, and a test custodian holds its valid signature for five seconds | product, against both test peers | The client stops waiting when its 10 seconds end, sends no Authenticate frame and closes the TLS connection. |
 | A fifth connection while four wait for their first packet ([listener limits](LINUX-CUSTODY-IPC.md#candidate-independent-verifier-rendezvous)) | raw | Closed without a reply; the four waiting are unaffected. |
-| The native agent does not answer | raw | Closed when the three-second native exchange expires; no signature is sent; the slot is released after the worker joins. |
+| The native agent answers the identity list and stays silent on the sign request | raw | Closed three seconds after the first native write; no signature is sent; the slot is released after the worker joins. |
+| The native agent answers the identity list, then sends the sign reply one byte at a time, less than three seconds apart | raw | Closed three seconds after the first native write; no signature is sent; the slot is released after the worker joins. |
 
 A signing connection cannot reach the listener's 15-second connection deadline
-after dispatch, because its native exchange ends at three seconds; a peer that
-stalls before its first packet is the three-second row above.
+after dispatch: decoding and reserving take no waiting, and the shared native
+deadline ends three seconds after the first write to the agent. A peer that stalls
+before its first packet is the three-second row above.
 
 Tests distinguish a malformed frame, a kernel refusal, a signature refusal and
 uncertain cleanup. This acceptance runs on the pilot's Ubuntu 26.04 after the custody
