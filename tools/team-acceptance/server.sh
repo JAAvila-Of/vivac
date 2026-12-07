@@ -46,13 +46,20 @@ LOG="$DIR/server.log"
 PATIENCE=20
 
 # A process that died but was never reaped still answers `kill -0`; a
-# container whose first process does not reap leaves them behind.
+# container whose first process does not reap leaves them behind. A killed
+# multithreaded server can also show as a zombie while a thread still holds
+# its sockets, so a zombie counts as gone only when no thread of it is left.
 running() {
   [ -f "$PIDFILE" ] || return 1
   pid=$(cat "$PIDFILE")
   kill -0 "$pid" 2>/dev/null || return 1
   case $(ps -o stat= -p "$pid" 2>/dev/null) in
-    Z*) return 1 ;;
+    Z*)
+      if [ -d "/proc/$pid/task" ]         && cat /proc/"$pid"/task/*/status 2>/dev/null | grep '^State:' | grep -qv 'State:[[:space:]]*Z'; then
+        return 0
+      fi
+      return 1
+      ;;
   esac
   return 0
 }
