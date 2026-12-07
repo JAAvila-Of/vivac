@@ -3,9 +3,12 @@
 Scripts that run the real `vivac-server` and the laboratory client
 `vivac-team-acceptance` against each other and say, in one line per scenario,
 whether the transport profile held under load, under crashes and under a
-wrong server. They are a lab, not product: the server they run is built with
-the `fixture-trust` feature and reads a published fixture, so **never deploy
-it as a service**.
+wrong server. They run transport version 2 of the
+[checkpoint-binding profile](../../docs/TEAM-CHECKPOINT-BINDING.md): every
+request the client signs names the revision and checkpoint digest of one notice,
+and the server's store is format 6. They are a lab, not product: the server they
+run is built with the `fixture-trust` feature and reads a published fixture, so
+**never deploy it as a service**.
 
 The scripts never use `sudo`, never install anything or register a service,
 and never write outside the working directory you give them.
@@ -14,13 +17,14 @@ and never write outside the working directory you give them.
 
 | Script | Does |
 |---|---|
-| `build-linux.sh` | Builds `vivac-server` (with `fixture-trust`) and `vivac-team-acceptance` for `x86_64-unknown-linux-musl`, statically linked, in a `rust:1.89` container. |
+| `build-linux.sh` | Builds `vivac-server` (with `fixture-trust`), `vivac-team-acceptance` and `vivac-server-fork-lab` (the server again, also with `fork-lab`) for `x86_64-unknown-linux-musl`, statically linked, in a `rust:1.89` container. |
 | `server.sh` | Starts, stops and kills one server in a directory, by pid file. |
 | `concurrent-clients.sh` | Scenario 1. |
 | `kill-loop.sh` | Scenario 2. |
 | `old-store-copy.sh` | Scenario 3. |
 | `interceptor.sh` | Scenario 4. |
 | `measurement.sh` | Scenario 5. |
+| `fork.sh` | Scenario 6. |
 | `lib.sh` | Shared by the scenarios. Sourced, never run. |
 | `orchestrate.sh` | Runs the scenarios from the operator's machine: copies everything to the server host, serves clients on other hosts, collects the run directories, cleans up. |
 | `relay.sh` | Server-side stand-in for a client the server cannot reach. Used by `orchestrate.sh`, not run by hand. |
@@ -37,8 +41,8 @@ client can run anywhere; the server and the scenarios are Linux.
 tools/team-acceptance/build-linux.sh <out-dir>
 ```
 
-needs Docker and writes `vivac-server`, `vivac-team-acceptance` and
-`SHA256SUMS` into `<out-dir>`. The container installs the musl target and
+needs Docker and writes `vivac-server`, `vivac-team-acceptance`,
+`vivac-server-fork-lab` and `SHA256SUMS` into `<out-dir>`. The container installs the musl target and
 `musl-tools` for itself; the host gets nothing. For a macOS or Windows client,
 build the tool natively with `cargo build --release -p vivac-team-acceptance`
 into a directory of its own.
@@ -82,7 +86,8 @@ the number of operations sent (none skipped, none repeated), the watcher's
 last revision is the final one. Conflicts between the
 two writers are expected: the client waits a random time that doubles on each
 further conflict (up to 5 ms, then 10, and so on to a 200 ms cap) and then
-rebuilds the request and sends it again. The count and the longest run in a
+rebuilds the request from the newest notice, revision and digest together, and
+sends it again. The count and the longest run in a
 row are in the verdict, and each writer's `summary` line carries them as
 `conflicts` and `longest_conflicts`. The run is reported, not enforced:
 this scenario proves correctness under contention, not fairness. Two
@@ -134,6 +139,21 @@ server's resident memory before and after, with its peak. It sets no
 threshold: the numbers are the result, and they describe the machine they ran
 on. With `--remote-client` a second series goes through that command.
 
+**Scenario 6, `fork.sh`.** The server is the `vivac-server-fork-lab` build,
+started with `VIVAC_FORK_LAB=lie` in its environment. It shows every session a
+digest its store never had and reports the real checkpoint in each Outcome, so a
+client that signs for what it was shown meets another digest at the revision it
+signed for. The store behind it is honest and decides against its real history.
+It passes when the lying server's digest differs from the one the store retained;
+the client signs exactly one request, logs a `fork` line, says on its standard
+error that the server reported a different history and exits with status 1,
+having admitted nothing; the server logs one fork refusal and no digest; the
+store still holds the checkpoint it started with; and the same state, served by
+the honest build, shows the retained digest and admits the same client's three
+requests. This is the client's stop rule against a real process, not a claim
+about who lied: a coordinator that shows two clients two histories is outside
+what the transport can detect.
+
 ## Run from the operator's machine
 
 `orchestrate.sh` is for the common case where the server host cannot reach
@@ -176,13 +196,13 @@ It does this, in order, and does the last step even when something failed:
 
 | Option | Meaning |
 |---|---|
-| `--bin <dir>` | `vivac-server` and `vivac-team-acceptance` built for the server host (see Build). |
+| `--bin <dir>` | `vivac-server`, `vivac-team-acceptance` and `vivac-server-fork-lab` built for the server host (see Build). The last is needed only by the `fork` scenario. |
 | `--server <target>` | `[user@]host` of the server host. |
 | `--ssh-opts "<words>"` | `ssh` options for it, such as `-p 2222 -i <key>`; split on spaces. |
 | `--listen <addr>` | Address the server binds there. |
 | `--server-addr <addr>` | Address the clients use for the server; default `--listen`. Required when listening on `0.0.0.0`. |
 | `--out <dir>` | Where the runs are collected. |
-| `--scenarios "<names>"` | Which scenarios to run, default all five, in order. |
+| `--scenarios "<names>"` | Which scenarios to run, default all six, in order. |
 | `--opts <name>="<words>"` | Options for one scenario, for example `--opts kill-loop="--kills 5"`. Repeatable. |
 | `--client <where>` | `local` (this machine), `docker:<image>`, or an ssh target. At most two: the first is the second writer of scenario 1 and the client of the remote checks of the others; the second is the watcher. A lone one is both. |
 | `--client-bin <dir>` | Where that client's `vivac-team-acceptance` is, for its platform; default `--bin`. |
@@ -243,5 +263,8 @@ vivac-team-acceptance expect-refused --addr <a> --pin <other pin>
 
 It writes one JSON object per line to standard output, or appends to `--log`;
 `submit` ends with a `summary` line whose `ok` field is the result of its own
-check. The exit status is 0 passed, 1 failed, 2 wrong usage. The device seeds
+check; its `signed` field counts the requests it signed, and `fork` says whether
+it stopped because the server reported, at the revision a request was signed for,
+a digest other than the one it signed. It does not rebuild or sign again then:
+it logs a `fork` line, writes the reason to standard error and fails. The exit status is 0 passed, 1 failed, 2 wrong usage. The device seeds
 are the public RFC 8032 test keys, so no fixture protects anything.

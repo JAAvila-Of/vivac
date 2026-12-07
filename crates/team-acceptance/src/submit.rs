@@ -1,9 +1,10 @@
 //! `submit`: signed changes in sequence, reconciled by sending the same bytes again.
 
+use std::io::Write;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use vivac_team_client::{Backoff, Session};
+use vivac_team_client::{Backoff, Error, Session};
 use vivac_team_core::transport::Verdict;
 
 use crate::ledger::Ledger;
@@ -47,6 +48,10 @@ struct Run<'a> {
     backoff: Backoff,
     lost: u64,
     reconnects: u64,
+    /// Requests signed so far, retries of the same bytes not counted.
+    signed: u64,
+    /// The message to give the person, once a fork has stopped the run.
+    forked: Option<String>,
 }
 
 pub fn run(target: &Target, settings: &Settings, log: &mut Log) -> bool {
@@ -65,6 +70,8 @@ pub fn run(target: &Target, settings: &Settings, log: &mut Log) -> bool {
         backoff: Backoff::new(BACKOFF_BASE, BACKOFF_FACTOR, BACKOFF_CAP),
         lost: 0,
         reconnects: 0,
+        signed: 0,
+        forked: None,
     };
     let result = run.sequence();
     run.finish(result)
@@ -104,15 +111,17 @@ impl Run<'_> {
                 Some(request) => request,
                 None => {
                     self.catch_up()?;
-                    if self.session.is_none() {
+                    // The newest notice, whole: its revision and its digest together.
+                    let Some(at) = self.session.as_ref().map(Session::newest) else {
                         continue;
-                    }
+                    };
+                    self.signed += 1;
                     plan::build(
                         &self.target.identity,
                         &self.target.key,
                         self.target.device,
                         index,
-                        self.ledger.highest(),
+                        at,
                     )?
                 }
             };
@@ -222,6 +231,23 @@ impl Run<'_> {
                     // The server closes every session after code 5.
                     self.session = None;
                     unresolved = Some(request);
+                }
+                Err(Error::Fork) => {
+                    // Stop: no rebuild and no new signature, whatever the cause.
+                    let fields = [
+                        ("device", self.device()),
+                        ("index", Field::from(index)),
+                        ("signed_revision", Field::from(request.at.revision)),
+                        ("signed", Field::from(self.signed)),
+                    ];
+                    self.log.write("fork", &fields);
+                    self.session = None;
+                    let message = format!(
+                        "the server reported a different history for revision {} than the one operation {index} was signed for; the cause cannot be settled from this side, and nothing was signed again",
+                        request.at.revision
+                    );
+                    self.forked = Some(message.clone());
+                    return Err(message);
                 }
                 Err(error) => {
                     self.lost += 1;
@@ -358,8 +384,13 @@ impl Run<'_> {
             ("lost", Field::from(self.lost)),
             ("reconnects", Field::from(self.reconnects)),
             ("final_revision", Field::from(last)),
+            ("signed", Field::from(self.signed)),
+            ("fork", Field::from(self.forked.is_some())),
         ];
         self.log.write("summary", &fields);
+        if let Some(message) = &self.forked {
+            let _ = writeln!(std::io::stderr(), "vivac-team-acceptance: {message}");
+        }
         if let Some(session) = self.session.take() {
             session.close();
         }
