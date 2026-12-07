@@ -1,0 +1,17 @@
+[package]
+name = "vivac-team-acceptance"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+publish = false
+license = "MIT OR Apache-2.0"
+description = "Laboratory client that exercises the team transport against a real server"
+
+[[bin]]
+name = "vivac-team-acceptance"
+path = "src/main.rs"
+
+[dependencies]
+vivac-team-core = { path = "../team-core" }
+vivac-team-client = { path = "../team-client" }
+ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["fast", "zeroize"] }
