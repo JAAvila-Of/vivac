@@ -149,6 +149,9 @@ how far that is passed on; together with enrollment-policy administration it can
 name other enrollment-policy administrators. A holder of grant-project-access can grant
 project permissions to any principal, itself included, so "project permissions: none"
 at bootstrap does not stop the founder from granting itself content access later.
+An enrollment-policy administrator, even without other capabilities, can grant
+own-additional-device eligibility to any active principal, itself included. A holder
+of manage-members can revoke any principal, other administrators included.
 Manage-members and manage-projects grant no content access by themselves. The trusted
 client shows these consequences, not just the capability names.
 
@@ -380,6 +383,9 @@ shown `pgb1-c5qs-374e-v7jh-96gv-a7gb-1caz-k0bq-t4xh-sfmz-a6t9-q943-vb30`.
 | Backup state 1 with backup eligible 0 | Proposal decoder |
 | Attestation format `packed` | Proposal decoder |
 | Proposal whose draft fields differ from the draft in any byte | Admission |
+| Draft pin, endpoint or transport different from the server's own | Admission |
+| Registration or final context different from the one the server issued | Admission |
+| Draft expiry more than 1,020 seconds after the server's clock | Admission |
 | Any acceptance or possession signed over another proposal commitment | Admission |
 
 The implementation adds frame vectors and recorded end-to-end ceremonies.
