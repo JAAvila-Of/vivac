@@ -130,7 +130,7 @@ metadata version 6. Its entry DDL accepts change requests of 218 to 245 bytes or
 revocation requests of exactly 258 bytes. The two ranges are disjoint from each
 other, and the decoder dispatches on both bounds of each range to their strict
 codecs, without retrying another codec after a refusal. They are not disjoint from
-older formats' lengths (format 4's 226-byte revision request falls inside the
+older formats' lengths (format 4's 226-byte revocation request falls inside the
 change range): what keeps the versions apart is the new signing domains and each
 format admitting only its own requests. Format 6 refuses formats 2 to 5 and they refuse it; there
 is no migration, because only fixture stores exist.
