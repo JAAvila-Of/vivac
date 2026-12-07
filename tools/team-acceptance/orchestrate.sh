@@ -219,16 +219,6 @@ send() {
   )
 }
 
-# Fails the setup of a host that is missing a program the scenarios need.
-require_remote() {
-  label=$1
-  shift
-  for tool in "$@"; do
-    :
-  done
-  say "checking $label"
-}
-
 # ---- the server host ---------------------------------------------------
 
 setup_server() {
@@ -445,8 +435,7 @@ run_scenario() {
   extra=$(opts_for "$scenario")
   say "running $scenario"
   log="$STATE_DIR/$scenario.log"
-  # shellcheck disable=SC2086
-  server_ssh "cd $WORKDIR && echo \$\$ >$WORKDIR/run.pid && exec bash scripts/$scenario.sh --bin $WORKDIR/bin --work $WORKDIR/runs --listen $LISTEN --addr $SERVER_ADDR $(roles_words) $extra" >"$log" 2>&1 &
+  server_ssh "cd $WORKDIR && echo \$\$ >$WORKDIR/run.pid && exec bash scripts/$scenario.sh --bin $WORKDIR/bin --work $WORKDIR/runs --listen $LISTEN --addr $SERVER_ADDR $roles $extra" >"$log" 2>&1 &
   runner=$!
   track "$runner"
   wait "$runner"
@@ -470,9 +459,6 @@ run_scenario() {
   fi
   [ "$scenario_status" -eq 0 ]
 }
-
-# The relay options as separate words, quotes included, for the remote shell.
-roles_words() { printf '%s' "$roles"; }
 
 # ---- main --------------------------------------------------------------
 
