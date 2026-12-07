@@ -21,7 +21,9 @@ concurrency:
 jobs:
   probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # The tests run one at a time on one build job and take ten to twelve
+    # minutes; the limit only has to stop a stuck run.
+    timeout-minutes: 30
     env:
       CARGO_BUILD_JOBS: '1'
     defaults:
