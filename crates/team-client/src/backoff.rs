@@ -1,9 +1,9 @@
-//! Randomized exponential backoff for a client that lost a race and has to
-//! try again.
+//! Waits that grow and vary at random, for a client that lost a race and has
+//! to try again.
 //!
-//! Each wait is drawn uniformly from zero up to a ceiling (full jitter). The
-//! ceiling starts at `base`, grows by `factor` after every wait and never
-//! passes `cap`. A success calls [`Backoff::reset`], so the next conflict
+//! Each wait is a random length from zero up to a ceiling, every length with
+//! the same chance. The ceiling starts at `base`, grows by `factor` after
+//! every wait and never passes `cap`. A success calls [`Backoff::reset`], so the next conflict
 //! starts small again.
 //!
 //! The randomness only spreads writers apart in time. It protects nothing, so
@@ -24,13 +24,13 @@ pub struct Backoff {
 }
 
 impl Backoff {
-    /// A backoff whose draws differ on every run.
+    /// One whose draws differ on every run.
     pub fn new(base: Duration, factor: u32, cap: Duration) -> Self {
         let seed = RandomState::new().build_hasher().finish();
         Self::seeded(base, factor, cap, seed)
     }
 
-    /// A backoff whose draws repeat for the same `seed`, for tests.
+    /// One whose draws repeat for the same `seed`, for tests.
     pub fn seeded(base: Duration, factor: u32, cap: Duration, seed: u64) -> Self {
         let cap = nanos(cap);
         let base = nanos(base).min(cap);
@@ -69,7 +69,7 @@ impl Backoff {
         self.waits = 0;
     }
 
-    /// One step of splitmix64.
+    /// One step of a 64-bit mixing generator.
     fn next_random(&mut self) -> u64 {
         self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut mixed = self.state;
