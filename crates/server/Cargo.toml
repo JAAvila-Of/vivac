@@ -13,6 +13,10 @@ browser-lab = []
 # Reads a published trust fixture so the service can run before first trust exists.
 # Never part of a release build.
 fixture-trust = []
+# Lets a server show sessions a digest it does not hold, when its environment
+# asks for it, so the client's fork rule can be exercised against a real
+# process. Only for the acceptance bench; never part of a release build.
+fork-lab = []
 
 [dependencies]
 sha2 = "=0.10.9"

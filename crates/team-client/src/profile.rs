@@ -10,7 +10,7 @@ use vivac_team_core::transport::Pin;
 use webpki::ring::ED25519;
 use webpki::EndEntityCert;
 
-pub const ALPN: &[u8] = b"vivac-team/1";
+pub const ALPN: &[u8] = b"vivac-team/2";
 pub const EXPORTER_LABEL: &[u8] = b"EXPERIMENTAL-vivac-team-session-v1";
 
 /// Ed25519 is the only handshake signature the profile accepts.

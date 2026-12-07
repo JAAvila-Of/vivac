@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use super::connection::{fixed_key, serve, Shared};
 use super::identity::Identity;
 use super::owner::{self, Handle, Reopen, Retain};
-use super::Limits;
+use super::{Limits, Log};
 use crate::durable::Checkpoint;
 use crate::failure::Failure;
 
@@ -162,6 +162,7 @@ impl Server {
         identity: &Identity,
         open: Reopen,
         retain: Retain,
+        log: Log,
         expected: Checkpoint,
         limits: Limits,
     ) -> Result<Self, Failure> {
@@ -170,6 +171,7 @@ impl Server {
         let (owner, owner_thread) = owner::spawn(
             open,
             retain,
+            log,
             expected,
             limits.sessions,
             Arc::clone(&stopping),

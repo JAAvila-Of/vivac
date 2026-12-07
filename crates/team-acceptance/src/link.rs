@@ -83,18 +83,22 @@ pub fn error_name(error: &Error) -> String {
         Error::Liveness => "liveness".to_owned(),
         Error::Signer => "signer".to_owned(),
         Error::Request => "request".to_owned(),
+        Error::Fork => "fork".to_owned(),
     }
 }
 
 /// Whether trying again on a new connection can help. A wrong pin, a refused
-/// authentication, a broken profile and a refusal to sign cannot get better.
+/// authentication, a broken profile, a refusal to sign and a fork cannot get better.
 pub fn retryable(error: &Error) -> bool {
     match error {
         Error::Tls | Error::TimedOut | Error::Lost | Error::Liveness => true,
         // Normal, limit or timeout, and shutdown or store unavailable.
         Error::Closed(reason) => matches!(reason.as_byte(), 0 | 3 | 4),
-        Error::Untrusted | Error::Alpn | Error::Violation(_) | Error::Signer | Error::Request => {
-            false
-        }
+        Error::Untrusted
+        | Error::Alpn
+        | Error::Violation(_)
+        | Error::Signer
+        | Error::Request
+        | Error::Fork => false,
     }
 }

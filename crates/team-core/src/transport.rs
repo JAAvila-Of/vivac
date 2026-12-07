@@ -12,8 +12,13 @@ pub const HEADER_BYTES: usize = 4;
 pub const MAX_PAYLOAD: usize = 16_384;
 pub const SESSION_MESSAGE_BYTES: usize = 222;
 pub const PIN_TEXT_BYTES: usize = 64;
+/// `Submit` kinds of transport version 1. Version 2 answers both with code 3.
 pub const REQUEST_POLICY: u8 = 2;
 pub const REQUEST_REVOCATION: u8 = 3;
+/// `Submit` kinds of transport version 2: a change of version three and a
+/// credential revocation of version two, each bound to a checkpoint digest.
+pub const REQUEST_BOUND_CHANGE: u8 = 4;
+pub const REQUEST_BOUND_REVOCATION: u8 = 5;
 
 const SUBMIT_OVERHEAD: usize = 67;
 const NOTICE_BYTES: usize = 40;

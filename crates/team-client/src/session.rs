@@ -2,8 +2,10 @@
 
 use std::time::{Duration, Instant};
 
+use vivac_team_core::signed::v2::bound::{ChangeRequestV3, RevocationRequestV2};
 use vivac_team_core::transport::{
-    Authenticate, CloseReason, Frame, Notice, SessionTranscript, Verdict,
+    Authenticate, CloseReason, Frame, Notice, SessionTranscript, Verdict, REQUEST_BOUND_CHANGE,
+    REQUEST_BOUND_REVOCATION,
 };
 
 use crate::connection::{Connection, Received};
@@ -31,7 +33,31 @@ pub struct Session {
     /// The latest notice of a newer revision that nobody has taken yet. It is a
     /// hint, so a newer one replaces an older one.
     pending: Option<Notice>,
+    /// The revision and digest the request in flight was signed for.
+    signed: Option<Notice>,
     ended: bool,
+}
+
+/// The revision and digest a request of one of version 2's kinds was signed
+/// for. A request that cannot be read was signed for nothing.
+fn signed_for(kind: u8, request: &[u8]) -> Option<Notice> {
+    match kind {
+        REQUEST_BOUND_CHANGE => ChangeRequestV3::parse_canonical(request)
+            .ok()
+            .map(|parsed| Notice {
+                revision: parsed.request.base_revision,
+                digest: parsed.expected_digest,
+            }),
+        REQUEST_BOUND_REVOCATION => {
+            RevocationRequestV2::parse_canonical(request)
+                .ok()
+                .map(|parsed| Notice {
+                    revision: parsed.request.base_revision,
+                    digest: parsed.expected_digest,
+                })
+        }
+        _ => None,
+    }
 }
 
 impl Session {
@@ -81,6 +107,7 @@ impl Session {
                 opening,
                 highest: opening,
                 pending: None,
+                signed: None,
                 ended: false,
             }),
             _ => Err(Self::reject(&mut connection, Violation::Unexpected)),
@@ -93,10 +120,22 @@ impl Session {
         self.opening
     }
 
-    /// Sends one request and waits up to `within` for its Outcome. Notices of
-    /// newer revisions that arrive in the wait are kept for [`Session::poll`]. A
-    /// timeout closes the session with reason 5: the request has no Outcome,
-    /// and the caller reconciles on a new session.
+    /// The newest notice this connection has received, as one notice: the
+    /// revision and the digest that came with it. A request is built from both
+    /// together, never from the revision of one notice and the digest of another.
+    /// Like every notice, it is a hint and never an accepted revision.
+    pub fn newest(&self) -> Notice {
+        self.highest
+    }
+
+    /// Sends one request of version 2's kinds and waits up to `within` for its
+    /// Outcome. Notices of newer revisions that arrive in the wait are kept for
+    /// [`Session::poll`]. A timeout closes the session with reason 5: the
+    /// request has no Outcome, and the caller reconciles on a new session.
+    ///
+    /// If an Outcome or a notice reports, at the revision the request was
+    /// signed for, another digest than the one it signed, the answer is
+    /// [`Error::Fork`]: the session ends and the caller must not sign again.
     pub fn submit(
         &mut self,
         kind: u8,
@@ -104,7 +143,23 @@ impl Session {
         signature: [u8; 64],
         within: Duration,
     ) -> Result<Verdict, Error> {
+        if kind != REQUEST_BOUND_CHANGE && kind != REQUEST_BOUND_REVOCATION {
+            return Err(Error::Request);
+        }
         self.alive()?;
+        self.signed = signed_for(kind, &request);
+        let result = self.submit_signed(kind, request, signature, within);
+        self.signed = None;
+        result
+    }
+
+    fn submit_signed(
+        &mut self,
+        kind: u8,
+        request: Vec<u8>,
+        signature: [u8; 64],
+        within: Duration,
+    ) -> Result<Verdict, Error> {
         self.send(&Frame::Submit {
             kind,
             request,
@@ -119,7 +174,10 @@ impl Session {
                         Verdict::Admitted(notice)
                         | Verdict::Conflict(notice)
                         | Verdict::Refused(notice)
-                        | Verdict::Unavailable(notice) => self.observe(notice)?,
+                        | Verdict::Unavailable(notice) => {
+                            self.check_fork(notice)?;
+                            self.observe(notice)?;
+                        }
                         // Code 1 reports a historical checkpoint and code 5 none.
                         Verdict::ExactRetry(_) | Verdict::CommitUnknown => {}
                     }
@@ -203,6 +261,29 @@ impl Session {
         })
     }
 
+    /// Whether a notice shows, at the point the request in flight was signed
+    /// for, another history than the one it signed. The client stops there: it
+    /// neither rebuilds nor signs again.
+    fn check_fork(&mut self, notice: Notice) -> Result<(), Error> {
+        let Some(signed) = self.signed else {
+            return Ok(());
+        };
+        if notice.revision != signed.revision || notice.digest == signed.digest {
+            return Ok(());
+        }
+        self.ended = true;
+        // Two digests for one revision also break this connection's own rule,
+        // and that close reason is the one the profile gives for it.
+        let conflicting =
+            notice.revision == self.highest.revision && notice.digest != self.highest.digest;
+        self.connection.close(if conflicting {
+            CloseReason::ProtocolViolation
+        } else {
+            CloseReason::Normal
+        });
+        Err(Error::Fork)
+    }
+
     fn observe(&mut self, notice: Notice) -> Result<(), Error> {
         if notice.revision < self.highest.revision {
             return Err(self.violation(Violation::Lowered));
@@ -264,6 +345,7 @@ impl Session {
                     return Err(Error::Closed(reason));
                 }
                 Received::Frame(Frame::Advanced(notice)) => {
+                    self.check_fork(notice)?;
                     self.observe(notice)?;
                     self.pending = Some(notice);
                     return Ok(Event::Advanced);

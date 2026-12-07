@@ -54,13 +54,13 @@ fn create_store(state: &Path, fixture: &Path) -> Result<(), Failure> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
 
-    use crate::durable::AuthorityStoreRegistered;
+    use crate::durable::AuthorityStoreBound;
 
     let text =
         fs::read_to_string(fixture).map_err(|_| fail("cannot read the fixture trust file"))?;
     let trust = super::fixture::parse(&text)?;
     let bootstrap = trust
-        .bootstrap_checkpoint()
+        .bound_bootstrap_checkpoint()
         .map_err(|_| fail("the fixture trust is not valid"))?;
     let directory = state.join(STORE_DIRECTORY);
     DirBuilder::new()
@@ -68,7 +68,7 @@ fn create_store(state: &Path, fixture: &Path) -> Result<(), Failure> {
         .create(&directory)
         .map_err(|_| fail("the state already has a store"))?;
     let root = File::open(&directory).map_err(|_| fail("cannot open the store directory"))?;
-    AuthorityStoreRegistered::create_new(root.into(), trust)
+    AuthorityStoreBound::create_new(root.into(), trust)
         .map_err(|_| fail("cannot create the authority store"))?;
     let mut copy = fs::OpenOptions::new()
         .write(true)
@@ -141,14 +141,14 @@ pub(crate) fn open_shared(state: &Path) -> Result<(Reopen, Retain, Checkpoint), 
 fn open_as(state: &Path, exclusive: bool) -> Result<(Reopen, Retain, Checkpoint), Failure> {
     use std::fs::File;
 
-    use crate::durable::AuthorityStoreRegistered;
+    use crate::durable::AuthorityStoreBound;
 
     let text = fs::read_to_string(state.join(TRUST_FILE))
         .map_err(|_| fail("the state has no fixture trust; run init with one"))?;
     let trust = super::fixture::parse(&text)?;
     let directory = state.join(STORE_DIRECTORY);
     trust
-        .bootstrap_checkpoint()
+        .bound_bootstrap_checkpoint()
         .map_err(|_| fail("the fixture trust is not valid"))?;
     // Opening with what an earlier run accepted is what makes an older copy
     // of the store, or a history that diverged, fail to start.
@@ -160,9 +160,9 @@ fn open_as(state: &Path, exclusive: bool) -> Result<(Reopen, Retain, Checkpoint)
             let root =
                 File::open(&directory).map_err(|_| crate::durable::StoreError::Unavailable)?;
             if exclusive {
-                AuthorityStoreRegistered::open_exclusive(root.into(), trust.clone(), expected)
+                AuthorityStoreBound::open_exclusive(root.into(), trust.clone(), expected)
             } else {
-                AuthorityStoreRegistered::open_existing(root.into(), trust.clone(), expected)
+                AuthorityStoreBound::open_existing(root.into(), trust.clone(), expected)
             }
         }
     };

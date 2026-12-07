@@ -1,9 +1,10 @@
+use super::registered::BindingLookup;
 use super::*;
 use crate::team_authority::signed::v2::bound::{
     BoundAuthority, ChangeRequestV3, RevocationRequestV2, SignedChangeV3, SignedRevocationV2,
     MAX_CHANGE_BYTES, REVOCATION_V2_BYTES,
 };
-use crate::team_authority::Rejection;
+use crate::team_authority::{CredentialId, DeviceId, Rejection};
 
 #[cfg(test)]
 #[path = "bound/tests.rs"]
@@ -174,6 +175,28 @@ impl Profile for BoundProfile {
 }
 
 impl AuthorityStoreBound {
+    /// The binding for exactly these four identifiers, from the owner's
+    /// verified memory, with no read of the store. The owner holds the only
+    /// handle: a second handle that admits changes is not seen by this one.
+    pub(crate) fn binding(
+        &self,
+        organization: &OrganizationId,
+        principal: &PrincipalId,
+        device: &DeviceId,
+        credential: &CredentialId,
+    ) -> StoreResult<Option<BindingLookup>> {
+        self.validate_files()?;
+        let verified = self.verified.as_ref().ok_or(StoreError::Unavailable)?;
+        Ok(verified
+            .authority
+            .registered()
+            .binding_state(organization, principal, device, credential)
+            .map(|(known, active)| BindingLookup {
+                key: known.key,
+                active,
+            }))
+    }
+
     /// `admit_with_checkpoint`, deciding from the verified state and the
     /// retained digests this handle holds instead of replaying the stored
     /// history. The stored head has to be the one this handle last verified:

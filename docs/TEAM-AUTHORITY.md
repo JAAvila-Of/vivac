@@ -363,13 +363,16 @@ outside the product and does not establish real enrollment or shared admission.
 
 The [transport profile](TEAM-TRANSPORT.md) fixes the bytes between a client and
 the coordinator: TLS with a pinned server key, a device session bound to the
-TLS channel, and frames that carry signed changes. `vivac-server` implements it
-on Linux with fixture trust only; it is not a deployable service.
+TLS channel, and frames that carry signed changes. `vivac-server` serves it on Linux with
+fixture trust only, in the version the next paragraph names; it is not a
+deployable service.
 
 The [checkpoint-binding profile](TEAM-CHECKPOINT-BINDING.md) adds the
 predecessor's checkpoint digest to both signed request kinds, with a storage
-format and a transport version that admit only them. It is a proposal under
-review and is not implemented.
+format and a transport version that admit only them. `vivac-server`
+implements it on Linux with fixture trust only: it serves transport version 2
+over a format-6 store and nothing else, and the laboratory client stops on a
+fork. It is not a deployable service.
 
 ## Acceptance cases
 

@@ -15,14 +15,16 @@ use std::time::{Duration, Instant};
 
 use ed25519_dalek::VerifyingKey;
 use vivac_team_core::transport::{
-    CloseReason, Notice, Verdict, REQUEST_POLICY, REQUEST_REVOCATION,
+    CloseReason, Notice, Verdict, REQUEST_BOUND_CHANGE, REQUEST_BOUND_REVOCATION,
 };
 
+use super::Log;
 use crate::durable::{
-    Admitted, AuthorityStoreRegistered, Checkpoint, RegisteredRequest, Rejected, StoreError,
+    Admitted, AuthorityStoreBound, BoundRequest, Checkpoint, Rejected, StoreError,
 };
-use crate::team_authority::signed::v2::registry::{RevocationRequest, SignedRevocation};
-use crate::team_authority::signed::v2::{DeviceRequestV2, SignedRequestV2};
+use crate::team_authority::signed::v2::bound::{
+    ChangeRequestV3, RevocationRequestV2, SignedChangeV3, SignedRevocationV2,
+};
 use crate::team_authority::{Admission, CredentialId, DeviceId, OrganizationId, PrincipalId};
 
 const EVENT_CAPACITY: usize = 4096;
@@ -158,7 +160,7 @@ impl Handle {
 
 /// Opens the store again from the checkpoint the owner last knew.
 pub(super) type Reopen =
-    Box<dyn FnMut(Checkpoint) -> Result<AuthorityStoreRegistered, StoreError> + Send>;
+    Box<dyn FnMut(Checkpoint) -> Result<AuthorityStoreBound, StoreError> + Send>;
 
 /// Writes the checkpoint the owner has accepted where the next run finds it.
 pub(super) type Retain = Box<dyn FnMut(Checkpoint) -> std::io::Result<()> + Send>;
@@ -169,9 +171,12 @@ struct Session {
 }
 
 struct Owner {
-    store: Option<AuthorityStoreRegistered>,
+    store: Option<AuthorityStoreBound>,
     reopen: Reopen,
     retain: Retain,
+    log: Log,
+    /// Requests refused as forks since the process started.
+    forks: u64,
     /// An accepted checkpoint that could not be written yet.
     unwritten: Option<Checkpoint>,
     current: Checkpoint,
@@ -185,6 +190,7 @@ struct Owner {
 pub(super) fn spawn(
     mut open: Reopen,
     retain: Retain,
+    log: Log,
     expected: Checkpoint,
     ceiling: usize,
     stopping: Arc<AtomicBool>,
@@ -209,6 +215,8 @@ pub(super) fn spawn(
                 store: Some(store),
                 reopen: open,
                 retain,
+                log,
+                forks: 0,
                 unwritten: None,
                 current,
                 sessions: BTreeMap::new(),
@@ -234,6 +242,16 @@ fn notice(checkpoint: Checkpoint) -> Notice {
         revision: checkpoint.revision,
         digest: checkpoint.digest,
     }
+}
+
+/// What a session is shown of a checkpoint in `Session` and `Advanced`. Outcomes
+/// always carry the checkpoint itself.
+fn shown(checkpoint: Checkpoint) -> Notice {
+    #[cfg(feature = "fork-lab")]
+    if super::forged_digest::active() {
+        return super::forged_digest::forged_notice(notice(checkpoint));
+    }
+    notice(checkpoint)
 }
 
 impl Owner {
@@ -330,11 +348,11 @@ impl Owner {
             return Opened::Full;
         }
         self.sessions.insert(id, Session { binding, notify });
-        Opened::Session(notice(self.current))
+        Opened::Session(shown(self.current))
     }
 
     fn query(&mut self, id: u64) {
-        let event = Event::Session(notice(self.current));
+        let event = Event::Session(shown(self.current));
         let up = self.store.is_some();
         self.tell(
             id,
@@ -412,7 +430,17 @@ impl Owner {
                 let verdict = Verdict::Conflict(notice(self.current));
                 self.tell(id, Event::Outcome(verdict));
             }
-            Err(Rejected::Fork | Rejected::Store(StoreError::Refused)) => {
+            Err(Rejected::Fork) => {
+                self.forks = self.forks.saturating_add(1);
+                let line = format!(
+                    "refused a request bound to another history at revision {} (fork refusals since start: {})",
+                    self.current.revision, self.forks
+                );
+                (self.log)(&line);
+                let verdict = Verdict::Refused(notice(self.current));
+                self.tell(id, Event::Outcome(verdict));
+            }
+            Err(Rejected::Store(StoreError::Refused)) => {
                 let verdict = Verdict::Refused(notice(self.current));
                 self.tell(id, Event::Outcome(verdict));
             }
@@ -423,7 +451,7 @@ impl Owner {
                 if self
                     .store
                     .as_ref()
-                    .is_some_and(AuthorityStoreRegistered::needs_reopen)
+                    .is_some_and(AuthorityStoreBound::needs_reopen)
                 {
                     self.recover();
                 }
@@ -473,7 +501,7 @@ impl Owner {
             .filter(|id| *id != author)
             .collect();
         for id in ids {
-            self.tell(id, Event::Advanced(notice(self.current)));
+            self.tell(id, Event::Advanced(shown(self.current)));
         }
     }
 
@@ -498,47 +526,38 @@ impl Owner {
 }
 
 /// Decodes a request under the codec its kind names, and only if it speaks
-/// for the session that sent it.
+/// for the session that sent it. Transport version 2 carries kinds 4 and 5;
+/// every other kind, the earlier version's included, is not decoded at all.
 fn decode(
     kind: u8,
     request: &[u8],
     signature: [u8; 64],
     session: &Binding,
-) -> Option<RegisteredRequest> {
+) -> Option<BoundRequest> {
     let (organization, actor, device, credential, signed) = match kind {
-        REQUEST_POLICY => {
-            let parsed = DeviceRequestV2::parse_canonical(request).ok()?;
-            let fields = (
-                parsed.organization.clone(),
-                parsed.actor.clone(),
-                parsed.device.clone(),
-                parsed.credential.clone(),
-            );
+        REQUEST_BOUND_CHANGE => {
+            let parsed = ChangeRequestV3::parse_canonical(request).ok()?;
+            let fields = &parsed.request;
             (
-                fields.0,
-                fields.1,
-                fields.2,
-                fields.3,
-                RegisteredRequest::Policy(SignedRequestV2 {
+                fields.organization.clone(),
+                fields.actor.clone(),
+                fields.device.clone(),
+                fields.credential.clone(),
+                BoundRequest::Change(SignedChangeV3 {
                     request: parsed,
                     signature,
                 }),
             )
         }
-        REQUEST_REVOCATION => {
-            let parsed = RevocationRequest::parse_canonical(request).ok()?;
-            let fields = (
-                parsed.organization.clone(),
-                parsed.actor.clone(),
-                parsed.device.clone(),
-                parsed.credential.clone(),
-            );
+        REQUEST_BOUND_REVOCATION => {
+            let parsed = RevocationRequestV2::parse_canonical(request).ok()?;
+            let fields = &parsed.request;
             (
-                fields.0,
-                fields.1,
-                fields.2,
-                fields.3,
-                RegisteredRequest::Revoke(SignedRevocation {
+                fields.organization.clone(),
+                fields.actor.clone(),
+                fields.device.clone(),
+                fields.credential.clone(),
+                BoundRequest::Revoke(SignedRevocationV2 {
                     request: parsed,
                     signature,
                 }),

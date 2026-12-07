@@ -7,6 +7,8 @@ mod cli;
 mod connection;
 #[cfg(any(test, feature = "fixture-trust"))]
 mod fixture;
+#[cfg(feature = "fork-lab")]
+mod forged_digest;
 mod identity;
 mod link;
 mod owner;
@@ -18,6 +20,24 @@ mod tls;
 mod tests;
 
 pub(crate) use cli::main;
+
+/// Where the server writes the lines it chooses to say about itself, one
+/// call for each line, without its line end.
+pub(crate) type Log = Box<dyn FnMut(&str) + Send>;
+
+/// The server's own log: one line each, on standard error.
+pub(crate) fn standard_error() -> Log {
+    Box::new(|line| {
+        let _ = std::io::Write::write_all(
+            &mut std::io::stderr(),
+            format!(
+                "{line}
+"
+            )
+            .as_bytes(),
+        );
+    })
+}
 
 /// How long the profile lets things take, and how many connections it allows.
 #[derive(Clone, Debug)]

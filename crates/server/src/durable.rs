@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 use std::ffi::{c_int, CStr, CString};
-use std::io::Write;
 #[cfg(test)]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::ptr;
@@ -473,15 +472,10 @@ impl<P: Profile> ProfileStore<P> {
         }
     }
 
-    /// Counts a fork refusal and says so in the server log: the reason only,
-    /// never the request.
+    /// Counts a fork refusal. What to say about it, and where, is the
+    /// caller's: the store writes nothing.
     fn note_fork(&mut self) {
         self.fork_refusals = self.fork_refusals.saturating_add(1);
-        let _ = writeln!(
-            std::io::stderr(),
-            "refused a request bound to another history (fork refusals: {})",
-            self.fork_refusals
-        );
     }
 
     /// How many requests this handle refused as forks since it was opened.

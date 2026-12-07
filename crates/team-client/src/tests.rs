@@ -10,10 +10,13 @@ use std::time::Duration;
 use ed25519_dalek::{Signature, VerifyingKey};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::{ServerConfig, ServerConnection, Stream};
+use vivac_team_core::signed::v2::bound::ChangeRequestV3;
+use vivac_team_core::signed::v2::{DeviceRequestV2, V2Action};
 use vivac_team_core::transport::{
-    CloseReason, Frame, Header, Notice, Pin, SessionTranscript, Verdict,
+    CloseReason, Frame, Header, Notice, Pin, SessionTranscript, Verdict, REQUEST_BOUND_CHANGE,
+    REQUEST_POLICY,
 };
-use vivac_team_core::{CredentialId, DeviceId, OrganizationId, PrincipalId};
+use vivac_team_core::{CredentialId, DeviceId, OperationId, OrganizationId, PrincipalId};
 
 use crate::profile::{crypto, spki_pin, ALPN, EXPORTER_LABEL};
 use crate::{
@@ -249,7 +252,37 @@ fn outcome_bytes(code: u8, revision: u64) -> Vec<u8> {
 }
 
 fn submit(session: &mut Session) -> Result<Verdict, Error> {
-    session.submit(2, vec![0; 8], [0; 64], SHORT)
+    session.submit(REQUEST_BOUND_CHANGE, vec![0; 8], [0; 64], SHORT)
+}
+
+/// A change request of version three, signed for a revision and a digest.
+fn bound_request(revision: u64, digest: [u8; 32]) -> Vec<u8> {
+    let who = identity();
+    ChangeRequestV3 {
+        request: DeviceRequestV2 {
+            organization: who.organization,
+            actor: who.principal.clone(),
+            device: who.device,
+            credential: who.credential,
+            operation: OperationId::parse("01jx0000000000000000000p01").unwrap(),
+            base_revision: revision,
+            action: V2Action::SetOwnAdditionalDevice {
+                principal: who.principal,
+                enabled: true,
+            },
+        },
+        expected_digest: digest,
+    }
+    .canonical_bytes()
+}
+
+fn submit_bound(session: &mut Session, at: Notice) -> Result<Verdict, Error> {
+    session.submit(
+        REQUEST_BOUND_CHANGE,
+        bound_request(at.revision, at.digest),
+        [0; 64],
+        SHORT,
+    )
 }
 
 #[test]
@@ -529,7 +562,12 @@ fn a_submit_without_an_outcome_in_time_closes_the_session() {
     });
     assert_eq!(
         session
-            .submit(2, vec![0; 8], [0; 64], Duration::from_millis(200))
+            .submit(
+                REQUEST_BOUND_CHANGE,
+                vec![0; 8],
+                [0; 64],
+                Duration::from_millis(200),
+            )
             .err(),
         Some(Error::Liveness)
     );
@@ -590,4 +628,118 @@ fn a_signer_that_refuses_sends_nothing() {
         Some(Error::Signer)
     );
     assert!(handle.join().unwrap().is_none());
+}
+
+#[test]
+fn a_request_of_a_kind_version_two_does_not_carry_is_not_sent() {
+    let (mut session, handle) = opened(5, |_| {});
+    assert_eq!(
+        session
+            .submit(REQUEST_POLICY, vec![0; 8], [0; 64], SHORT)
+            .err(),
+        Some(Error::Request)
+    );
+    // Nothing went out: the next thing the server reads is the close.
+    session.close();
+    closed_with(handle, CloseReason::Normal);
+}
+
+#[test]
+fn the_newest_notice_keeps_its_revision_and_digest_together() {
+    let (mut session, handle) = opened(5, |peer| {
+        assert!(matches!(peer.recv(), Some(Frame::Submit { .. })));
+        peer.send(&Frame::Advanced(notice(6)));
+        peer.send(&Frame::Outcome(Verdict::Conflict(notice(7))));
+    });
+    assert_eq!(session.newest(), notice(5));
+    assert_eq!(submit(&mut session), Ok(Verdict::Conflict(notice(7))));
+    assert_eq!(session.newest(), notice(7));
+    session.close();
+    closed_with(handle, CloseReason::Normal);
+}
+
+#[test]
+fn another_digest_at_the_signed_revision_is_a_fork_and_ends_the_session() {
+    type Script = fn(&mut Peer);
+    // The request is signed for revision 5 and digest 9; the opening notice was digest 5.
+    let signed = Notice {
+        revision: 5,
+        digest: [9; 32],
+    };
+    let cases: Vec<(&str, Script)> = vec![
+        ("code 3", |peer| {
+            peer.send(&Frame::Outcome(Verdict::Refused(notice(5))));
+        }),
+        ("code 2", |peer| {
+            peer.send(&Frame::Outcome(Verdict::Conflict(notice(5))));
+        }),
+        ("code 0", |peer| {
+            peer.send(&Frame::Outcome(Verdict::Admitted(notice(5))));
+        }),
+        ("code 4", |peer| {
+            peer.send(&Frame::Outcome(Verdict::Unavailable(notice(5))));
+        }),
+        ("a notice while waiting", |peer| {
+            peer.send(&Frame::Advanced(notice(5)));
+        }),
+    ];
+    for (name, script) in cases {
+        let (mut session, handle) = opened(5, move |peer| {
+            assert!(matches!(peer.recv(), Some(Frame::Submit { .. })));
+            script(peer);
+        });
+        assert_eq!(
+            submit_bound(&mut session, signed).err(),
+            Some(Error::Fork),
+            "{name}"
+        );
+        // The server showed one digest at that revision and still shows it, so
+        // nothing broke the connection's own rule and the close is a normal one.
+        closed_with(handle, CloseReason::Normal);
+        assert_eq!(session.query().err(), Some(Error::Lost), "{name}");
+    }
+}
+
+#[test]
+fn a_fork_against_what_the_connection_already_shown_closes_with_reason_one() {
+    let (mut session, handle) = opened(5, |peer| {
+        assert!(matches!(peer.recv(), Some(Frame::Submit { .. })));
+        peer.send(&Frame::Outcome(Verdict::Refused(Notice {
+            revision: 5,
+            digest: [9; 32],
+        })));
+    });
+    let at = session.newest();
+    assert_eq!(submit_bound(&mut session, at).err(), Some(Error::Fork));
+    closed_with(handle, CloseReason::ProtocolViolation);
+}
+
+#[test]
+fn other_answers_are_not_a_fork() {
+    let signed = Notice {
+        revision: 5,
+        digest: [5; 32],
+    };
+    let (mut session, handle) = opened(5, |peer| {
+        // The digest it signed, at the revision it signed.
+        assert!(matches!(peer.recv(), Some(Frame::Submit { .. })));
+        peer.send(&Frame::Outcome(Verdict::Refused(notice(5))));
+        // A later revision, whatever its digest: an ordinary conflict.
+        assert!(matches!(peer.recv(), Some(Frame::Submit { .. })));
+        peer.send(&Frame::Outcome(Verdict::Conflict(notice(6))));
+        // A request that cannot be read was signed for nothing.
+        assert!(matches!(peer.recv(), Some(Frame::Submit { .. })));
+        peer.send(&Frame::Outcome(Verdict::Refused(notice(6))));
+    });
+    assert_eq!(
+        submit_bound(&mut session, signed),
+        Ok(Verdict::Refused(notice(5)))
+    );
+    assert_eq!(
+        submit_bound(&mut session, signed),
+        Ok(Verdict::Conflict(notice(6)))
+    );
+    assert_eq!(submit(&mut session), Ok(Verdict::Refused(notice(6))));
+    session.close();
+    closed_with(handle, CloseReason::Normal);
 }
