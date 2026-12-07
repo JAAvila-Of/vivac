@@ -1,310 +1,335 @@
 # Bootstrap implementation profile, version 1
 
 This profile fixes the bytes, channel and storage for the
-[initial organization trust](TEAM-BOOTSTRAP.md) ceremony: the first administrator
-of a new organization, with a passkey, accepted by the organization's own root key.
-It is the "reviewed implementation profile" that contract asks for. Nothing here is
+[initial organization trust](TEAM-BOOTSTRAP.md) ceremony: the first administrator of a
+new organization, with a passkey, accepted by the organization's own root key. It is
+the "reviewed implementation profile" that contract asks for. Nothing here is
 implemented yet; it is written for review first.
 
-It reuses, unchanged, the reviewed encodings of the
-[registration profile](PASSKEY-REGISTRATION.md) and the
-[final confirmation](FINAL-PROPOSAL-PROBE.md), and moves them from the laboratory into
-this ceremony. It adds the organization root key, the draft and final proposal bytes,
-the two acceptance signatures, a bootstrap channel, storage format 7 and transport
-version 3.
+It supports one arrangement only: the founder is both the organization's designated
+authority and its first principal, which the contract allows when the organization
+authorizes it.
 
-## Roles and keys
+## Who trusts what
 
-- **The founder** is the organization's designated authority and, in this profile,
-  also its first principal. The two roles remain distinct acts with distinct
-  signatures, as the contract allows.
-- **The organization root key** is an Ed25519 key the founder's trusted client
+- **The organization root key** is an Ed25519 key that the founder's trusted client
   creates in native custody, separate from any device key. It signs only the
-  organization-acceptance message below. It is the organization's trust anchor: its
-  public key is bound in the proposal and travels with every later invitation, like
-  the server's pin.
+  organization-acceptance message below; a trusted client refuses any other domain
+  with it, and refuses that domain with a device key.
+- **Its trust comes from the organization, not from Vivac.** The founder publishes the
+  root key's fingerprint through a channel the organization controls (an internal
+  document, the team's chat), and every member compares it when joining. An
+  invitation carries the fingerprint, but an invitation alone is not enough. Vivac
+  cannot prevent an operator from acting as founder; the organization's channel is
+  what does.
 - **The first device key** is the founder's ordinary [device key](DEVICE-KEYS.md). It
-  signs the candidate proof, the principal acceptance and the final possession
-  message, each under its own domain.
-- **The coordinator** verifies passkeys with Passki 0.5.0 on Graviola 0.4.5, which
-  requires Linux x86_64 with the CPU features of the
-  [assertion profile](DEVICE-ENROLLMENT-ASSERTIONS.md). A team server is therefore
-  Linux x86_64 until another verifier passes the same audit.
+  signs the candidate proof, the principal acceptance and the final possession, each
+  under its own domain.
+- **The coordinator** runs the reviewed WebAuthn verifier (Passki 0.5.0 on Graviola
+  0.4.5), which needs Linux x86_64 with the CPU features of the
+  [assertion profile](DEVICE-ENROLLMENT-ASSERTIONS.md). The trusted client does not
+  rely on that verifier for what it can check itself: it derives every registration
+  field from the response it relayed, so a coordinator cannot substitute the passkey's
+  key.
+- **Root key custody.** The root key lives in the founder's native custody like a
+  device key. Backing it up and replacing it on loss are the organization's
+  responsibility and need their own reviewed procedure; until then, losing it means no
+  further root acts.
 
-A trusted client refuses to sign with the root key any message whose domain is not
-`vivac.team.bootstrap.organization-acceptance.v1`, and refuses to sign that domain
-with a device key. The separation is by key purpose as well as by domain.
-
-## Independent expectations
-
-The founder's trusted client builds the draft and the final proposal itself. Its
-expectations come from the founder, never from the server: the organization and
-operation identifiers it generates, the server's endpoint and pin as given by the
-operator out of band, the grant plan the founder chooses, and the root and device
-keys it creates. Values observed from the server (the registration result and the
-ceremony challenges) enter the proposal only as evidence bound by their
-commitments. The server never supplies a digest for the founder to compare.
+The founder's client builds the draft and the proposal from the founder's own
+expectations: the identifiers it generates, the endpoint and pin the operator gave
+out of band, the grant plan the founder chooses and the keys it creates. Values from
+the coordinator enter only as bound evidence. No digest supplied by the coordinator
+is ever the founder's expectation.
 
 ## The bootstrap code
 
-`vivac-server init` creates 16 random bytes, the **bootstrap code**, and shows it
-only on the server's console, written in the identifier alphabet as 26 characters
-grouped by four (the last group has two). The operator gives it to the founder out
-of band, with the endpoint and pin. It is what stops an unauthenticated first
-connection from being accepted because it is first.
+`vivac-server init` creates 16 random bytes, the **bootstrap code**, and keeps it in
+the state directory with owner-only access. It shows it only on the server's console,
+in the identifier alphabet, 26 characters grouped by four (the last group has two),
+most significant bits first with two zero bits appended. The operator gives it to the
+founder out of band with the endpoint and pin. It authenticates the bootstrap channel
+and grants nothing.
 
-The code is single use. It is consumed by the durable bootstrap commit. After five
-failed unlocks the server discards it, and the operator must create a new one.
-The code authenticates the channel; it grants no authority and is not part of the
-proposal.
+The code survives a restart. It is consumed by the durable bootstrap commit; the
+store records that a code was consumed, never the code. Wrong unlocks are
+rate-limited (one per second per source address and ten per minute in total), not
+counted towards discarding it, so nobody can burn it by guessing. Only one ceremony can
+be unlocked at a time; a second unlock while one is live is refused.
 
 ## Bootstrap channel
 
 While its state has no authority store, the server offers only ALPN
-`vivac-bootstrap/1` and refuses ordinary sessions. Once bootstrap commits it offers
-only the team transport. TLS, pinning, frame header, size limit and close codes are
-those of [transport version 1](TEAM-TRANSPORT.md); the frames differ:
+`vivac-bootstrap/1` and refuses every other connection. After the bootstrap commits it
+offers only `vivac-team/3`. TLS, pinning, frame header and close codes are those of
+[transport version 1](TEAM-TRANSPORT.md). The frames:
 
 | Type | Name | Sender | Payload |
 |---|---|---|---|
 | 1 | Challenge | server | 32 random bytes. |
-| 2 | Unlock | client | HMAC-SHA256 below, 32 bytes. |
-| 3 | Draft | client | Draft bytes (u16 length), then the candidate proof (u16 length). |
-| 4 | Register | server | The WebAuthn registration options' 32-byte challenge. |
-| 5 | Registered | client | The registration response JSON exactly as the browser returned it (u16 length). |
-| 6 | Registration | server | Registration outcome: code byte; when verified, the registration record commitment (32 bytes) and the registration fields of the final proposal, in its encoding (credential identifier through attestation format). |
-| 7 | Propose | client | Final proposal bytes (u16 length), organization-acceptance signature (64), principal-acceptance signature (64), final possession signature (64). |
-| 8 | Assert | server | The final assertion challenge (32 bytes), echoed for the client's comparison. |
-| 9 | Asserted | client | The assertion response JSON exactly as the browser returned it (u16 length). |
-| 10 | Admitted | server | Outcome code byte, revision 0 and the 32-byte initial checkpoint digest. |
+| 2 | Unlock | client | The unlock MAC, 32 bytes. |
+| 3 | Draft | client | Draft bytes with a 16-bit length, then the 64-byte candidate signature. |
+| 4 | Register | server | Registration context: 32-byte nonce, issuance as unsigned 64-bit seconds. |
+| 5 | Registered | client | The browser's registration response JSON, 16-bit length, at most 15,000 bytes. |
+| 6 | Registration | server | Code byte (0 verified, 3 refused, 4 unavailable). When 0: the registration record commitment (32 bytes) and the final context, a 32-byte nonce and issuance (unsigned 64-bit). |
+| 7 | Propose | client | Proposal bytes with a 16-bit length, then the organization acceptance, the principal acceptance and the final possession, 64 bytes each. |
+| 8 | Assert | server | The final assertion challenge, 32 bytes. |
+| 9 | Asserted | client | The browser's assertion response JSON, 16-bit length, at most 15,000 bytes. |
+| 10 | Admitted | server | Code byte, revision as unsigned 64-bit, 32-byte checkpoint digest. |
 | 11 | Close | either | Reason byte, as in transport version 1. |
 
-The unlock MAC is HMAC-SHA256 keyed with the 16 code bytes over ASCII
-`vivac.team.bootstrap.unlock.v1`, one zero byte, the server pin (32 bytes), the
-32-byte TLS exporter value with label `EXPERIMENTAL-vivac-team-bootstrap-v1` and empty
-context, and the challenge. A wrong MAC closes with reason 2 and counts toward the
-five failures. Frames arrive in the order of the table; anything else closes with
-reason 1. One ceremony per connection; a lost connection abandons it.
+Inner lengths must fill each payload exactly; anything else, and any frame out of this
+order, closes with reason 1. The unlock MAC is HMAC-SHA256 keyed with the 16 code bytes
+over ASCII `vivac.team.bootstrap.unlock.v1`, one zero byte, the server pin, the 32-byte
+TLS exporter value (label `EXPERIMENTAL-vivac-team-bootstrap-v1`, empty context) and
+the challenge. A wrong MAC closes with reason 2.
 
-Registration outcome codes: 0 verified, 3 refused. Admission outcome codes: 0
-admitted, 1 exact retry of the committed bootstrap, 3 refused, 4 unavailable, 5
-commit outcome unknown, with the reconciliation rules of transport version 1.
+Each side waits at most 300 seconds for the next frame, and the whole ceremony ends at
+the draft's expiry. A lost connection abandons the ceremony and its private state; the
+code stays unconsumed. Server clocks govern the deadlines; the client refuses issuance
+times more than 120 seconds away from its own clock.
 
-## Draft and final proposal
+Admitted codes: 0 admitted, 3 refused, 4 unavailable, 5 commit outcome unknown, with
+revision 0 and the checkpoint digest when 0, and zero revision and zero bytes
+otherwise.
 
-Both are a single byte string, fields in this order, with no separators:
+**After a lost Admitted.** The client connects again. If the server still offers
+`vivac-bootstrap/1`, nothing was committed and the ceremony can start again with the
+same code. If it offers `vivac-team/3`, the client opens an ordinary session with its
+device key, reads the revision-0 checkpoint and compares it with the one it computed
+itself; equal means admitted, anything else is a refusal it reports to the person.
+
+## Draft
+
+A single byte string, fields in order, no separators:
 
 | Field | Encoding |
 |---|---|
-| Domain | ASCII `vivac.team.bootstrap.draft.v1` or `vivac.team.bootstrap.proposal.v1`, then one zero byte. |
+| Domain | ASCII `vivac.team.bootstrap.draft.v1`, one zero byte. |
 | Organization | 26 canonical identifier bytes, new. |
-| Operation | 26 canonical identifier bytes, the bootstrap operation. |
+| Operation | 26 canonical identifier bytes. |
 | Profile version | Unsigned 16-bit big-endian, 1. |
 | Coordinator pin | 32 bytes. |
-| Coordinator endpoint | One length byte, then ASCII `host:port`, at most 255 bytes. |
-| Transport | One length byte, then the ALPN the store will serve: `vivac-team/3`. |
-| Organization root key | 32-byte Ed25519 public key. |
+| Coordinator endpoint | One length byte, then `host:port`: a lowercase DNS name, a dotted IPv4 address or a bracketed IPv6 address, and a port from 1 to 65535 without leading zeros. |
+| Transport | One length byte, then `vivac-team/3`. |
+| Organization root key | 32-byte Ed25519 public key, different from the device key. |
 | First principal, device, credential | 26 canonical identifier bytes each. |
 | Device key | 32-byte Ed25519 public key. |
-| Passkey user handle | One length byte, then 1 to 64 opaque random bytes. |
-| RP identifier | Unsigned 16-bit length, then ASCII `localhost`. |
-| Origin | Unsigned 16-bit length, then ASCII `http://localhost:<port>`. |
+| RP identifier | One length byte, then `localhost` or a lowercase DNS name. |
+| Origin | One length byte, then `http://localhost:<port>` with a port other than 80, or `https://<RP identifier>` with an optional port. |
 | User verification | One byte, 1 (required). |
-| Capabilities | One byte: bits 0 to 3 are manage members, manage projects, grant project access, manage organization capabilities. Other bits zero. |
+| Capabilities | One byte, bits 0 to 3: manage members, manage projects, grant project access, manage organization capabilities. Other bits zero. |
+| Delegation | One byte, 0: a holder of manage-organization-capabilities may grant and revoke these four capabilities for other principals, and nothing more. Any other value refuses. |
 | Enrollment-policy administrator | One byte, 0 or 1. |
 | Own additional device | One byte, 0 or 1. |
-| Project grants | One byte, 0. Bootstrap grants no project permission. |
-| Delegation rule | One byte, 0: the existing model's rule for each capability. Any other value refuses. |
+| Project permissions | One byte, 0: none granted. |
+| Governance permissions | One byte, 0: none granted. |
 | Recovery authority | One byte, 0: none established. |
 | Content-key custody | One byte, 0: none established. |
-| Ceremony nonce | 32 random bytes. |
-| Issuance and expiry | Unsigned 64-bit big-endian Unix seconds each. Expiry is at most 900 seconds after issuance. |
+| Client nonce | 32 random bytes. |
+| Expiry | Unsigned 64-bit seconds, at most 900 seconds after the client's clock when building the draft. |
 
-The draft ends there. The final proposal continues with:
+The passkey's WebAuthn user handle is the first principal's 26 identifier bytes.
+
+The **candidate signature** is the device key's signature over ASCII
+`vivac.team.bootstrap.candidate.v1`, one zero byte and the SHA-256 of the draft (the
+**draft commitment**). It is this ceremony's own purpose; the enrollment proof cannot
+stand in for it.
+
+## Registration
+
+The **registration challenge** is SHA-256 over ASCII
+`vivac.team.bootstrap.registration.v1`, one zero byte, the draft commitment, the
+candidate signature, and the registration context's nonce and issuance. The request
+offers EdDSA (-8) and ES256 (-7), requires user verification, requests no attestation
+and no extensions, and uses the draft's RP identifier and the principal as user
+handle.
+
+The trusted client serves the page that calls the browser. For the `localhost` RP it
+listens only on 127.0.0.1, at a path carrying a one-time random token, accepts only
+`Host: localhost:<port>` and the exact origin, and takes one response, after which the
+page is closed. For an HTTPS RP it uses the name and certificate the person configured,
+self-signed and locally trusted or an ordinary one, with the same token and single
+response.
+
+From the relayed response the client derives and checks itself: client data type
+`webauthn.create`, the exact challenge and origin, no cross-origin flag; attestation
+format `none` with an empty statement; the RP identifier hash; user presence, user
+verification and attested-data flags; no extension data; backup state not set without
+backup eligibility; the counter, AAGUID, credential identifier (1 to 1023 bytes) and
+COSE key (an Ed25519 or P-256 key whose point it validates). The coordinator runs the
+full verifier on the same response, and admission refuses unless its result equals
+these fields.
+
+The **registration record commitment** is SHA-256 over ASCII
+`vivac.team.bootstrap.registration-record.v1`, one zero byte, the registration
+challenge, the response's unsigned 32-bit length and the response. Both sides compute
+it; the client refuses a Registration frame that disagrees.
+
+**RP identifier risk.** With `localhost`, any page on any local port is ordinary web
+content that can ask the browser for a `localhost` passkey, the browser names every
+such request "localhost", and organizations share that RP identifier. A registration
+response with attestation `none` can be forged by anyone who knows the challenge. The
+token, the exact Host and Origin checks, the loopback-only listener and the single
+response limit who can deliver one; the final assertion requires fresh user
+verification on a challenge bound to this proposal. Anyone wanting a passkey isolated
+from other local pages uses the HTTPS option. The RP identifier covers every port, so
+a later ceremony may use another port; each ceremony binds its own origin.
+
+## Final proposal
+
+The draft's fields, with domain `vivac.team.bootstrap.proposal.v1` instead, followed by:
 
 | Field | Encoding |
 |---|---|
-| Draft commitment | 32 bytes, SHA-256 of the draft bytes. |
-| Credential identifier | Unsigned 16-bit length, then 1 to 1023 bytes. |
-| COSE public key | Unsigned 16-bit length, then the exact bytes registered, at most 256. |
-| Algorithm | Signed 32-bit big-endian: -8 (EdDSA) or -7 (ES256). |
-| Signature counter | Unsigned 32-bit big-endian, as registered. |
-| Backup eligible, backup state | One byte each, 0 or 1, as registered. |
-| AAGUID | 16 bytes, as registered. |
-| Attestation format | One length byte, then ASCII `none`. |
-| Registration record commitment | 32 bytes, the registration profile's commitment. |
+| Draft commitment | 32 bytes. |
+| Candidate signature | 64 bytes. |
+| Registration context | 32-byte nonce, issuance as unsigned 64-bit. |
+| Credential identifier | 16-bit length, then 1 to 1023 bytes. |
+| COSE key | 16-bit length, then at most 256 bytes. |
+| Algorithm | Signed 32-bit: -8 or -7. |
+| Counter | Unsigned 32-bit. |
+| Backup eligible, backup state | One byte each, 0 or 1. |
+| AAGUID | 16 bytes. |
+| Attestation format | One length byte, then `none`. |
+| Registration record commitment | 32 bytes. |
+| Final context | 32-byte nonce, issuance as unsigned 64-bit. |
 
-The **proposal commitment** is SHA-256 of the complete final proposal bytes.
-Decoders refuse truncation, trailing bytes, out-of-range lengths and values,
-non-canonical identifiers, a draft whose fields differ from the proposal's and an
-expiry already passed. Re-encoding reproduces the exact bytes.
+The **proposal commitment** is SHA-256 of the proposal. Decoders refuse truncation,
+trailing bytes, out-of-range lengths and values and non-canonical identifiers;
+re-encoding reproduces the bytes. They check no clock; expiry is checked by the live
+ceremony only.
 
-All registration fields are the registration verifier's output for the exact draft,
-as returned in Registration (frame 6). The client recomputes the record commitment
-itself from the registration challenge it received and the response it relayed, and
-refuses unless it equals the one in frame 6. It accepts the fields from no other
-source. Because the verifier runs on the coordinator, the client cannot check the
-fields against the response by itself; replay re-derives them from the retained
-response and refuses a store where they differ.
+## Acceptances and final evidence
 
-## Registration and final assertion
+Before either acceptance the trusted client shows the person what it binds, and asks
+for two separate confirmations in the terminal:
 
-Registration follows the [registration profile](PASSKEY-REGISTRATION.md) with its
-challenge, request policy and record commitment unchanged, with these inputs:
+1. **As the organization:** the organization identifier, the root key's fingerprint
+   (the one the organization publishes), the server endpoint and pin, and the complete
+   grant plan, including every "none". The root key then signs ASCII
+   `vivac.team.bootstrap.organization-acceptance.v1`, one zero byte, the organization,
+   the operation and the proposal commitment.
+2. **As the first principal:** the principal, the device and its key's fingerprint,
+   the passkey's RP identifier and origin, and the same grant plan. The device key then
+   signs ASCII `vivac.team.bootstrap.principal-acceptance.v1`, one zero byte, the
+   organization, the operation, the principal, the device, the credential and the
+   proposal commitment.
 
-- the candidate is the device key's possession proof over the draft commitment,
-  produced by `vivac device-key prove` for the bootstrap purpose;
-- the reviewed proposal commitment is the draft commitment;
-- the RP identifier is `localhost` and the origin `http://localhost:<port>`. This is
-  the one exception to that profile's HTTPS origin: a browser treats
-  `http://localhost` as a secure context, and the page is served by the trusted
-  client itself on loopback for the duration of the ceremony, never by the
-  coordinator.
+The device key also signs the **final possession**: ASCII
+`vivac.team.bootstrap.final-possession.v1`, one zero byte, the organization, the
+operation, the device, the credential and the proposal commitment. It proves the key,
+not the person; the human evidence is the terminal confirmation and the final
+assertion.
 
-The final assertion and the final possession signature follow the
-[final confirmation](FINAL-PROPOSAL-PROBE.md#experimental-challenge-and-signing-message)
-unchanged, with the proposal commitment as the opaque proposal input. The final
-possession signature is the device key's signature over
-`vivac.device.final-confirmation.v1`, one zero byte and that challenge.
-
-**RP identifier risk.** Every local page can ask the browser for an assertion of a
-`localhost` credential, and all organizations share that RP identifier. The
-challenge binds this organization, operation and proposal; the request allows only
-the exact registered credential; user verification is required each time. A local
-program able to drive the browser is already inside the device's trust boundary.
-
-## Acceptances
-
-The **organization acceptance** is the root key's Ed25519 signature over ASCII
-`vivac.team.bootstrap.organization-acceptance.v1`, one zero byte, the organization,
-the operation and the proposal commitment.
-
-The **principal acceptance** is the device key's Ed25519 signature over ASCII
-`vivac.team.bootstrap.principal-acceptance.v1`, one zero byte, the organization, the
-operation, the principal, the device, the credential and the proposal commitment.
-
-The trusted client produces each only after showing the person the complete grant
-plan, the server endpoint and pin, the RP identifier and origin, and the expiry, and
-after the person confirms in the terminal. Confirming once produces neither
-signature for another proposal. A passkey verification or a possession signature
-alone is not acceptance.
+The **final assertion challenge** is SHA-256 over ASCII
+`vivac.team.bootstrap.assertion.v1`, one zero byte and the proposal commitment. The
+client computes it and refuses an Assert frame that differs. The request allows only
+the registered credential and requires user verification. The client checks the
+client data (type `webauthn.get`, challenge, origin), the RP identifier hash, user
+presence and user verification flags and the user handle; the coordinator verifies the
+signature with the full verifier, under the counter and backup rules of the
+[contract](TEAM-BOOTSTRAP.md#state-and-purpose-of-the-final-assertion).
 
 ## Admission
 
-The server, holding the ceremony state privately with its original deadline,
-checks before committing, refusing at the first failure: the unlock; the draft and
-candidate proof; the registration under the registration profile; that the
-proposal's draft fields equal the draft's and its registration fields equal the
-verified result; the organization acceptance under the root key in the proposal;
-the principal acceptance and final possession under the device key in the proposal;
-the final assertion with fresh UP and UV under the exact registered credential; that
-the expiry has not passed; and that no authority store exists yet.
+The server holds the ceremony privately with its deadline and checks, refusing at the
+first failure: the unlock; the draft's pin, endpoint and transport equal its own; root
+key and device key differ; the candidate signature; the registration under its
+verifier, with the result equal to the proposal's fields; the proposal's draft fields
+equal the draft and its contexts equal the ones it issued; both acceptances and the
+final possession; the final assertion; the expiry; and that no authority store exists.
 
-It then creates the store in one durable transition containing the organization,
-the first principal and its signing binding, the passkey association with its
-verified successor counter and backup state, the explicit grants, the consumed code
-and the complete evidence. Acknowledgement follows the commit. A retry after a lost
-acknowledgement sends the same Propose and Asserted frames and receives code 1 with
-the same checkpoint, without a second assertion being consumed.
+It then commits, in one durable transition, a format-7 store with the organization, the
+first principal and its signing binding, the passkey association with its successor
+counter and backup state, the grants exactly as the proposal states them, the consumed
+code and the complete evidence. The grants are checked for equality with the proposal,
+every empty set included, before the commit. Acknowledgement follows the commit.
 
 ## Storage format 7
 
-Format 7 is [format 6](TEAM-CHECKPOINT-BINDING.md#storage-format-6) with metadata
-version 7, plus a one-row `bootstrap` table holding the final proposal, the three
-signatures, the registration response and the assertion response, and a `passkeys`
-table holding, per principal, the credential identifier, COSE key, algorithm,
-counter and backup flags. Formats 2 to 6 and format 7 refuse each other.
+[Format 6](TEAM-CHECKPOINT-BINDING.md#storage-format-6) with metadata version 7 and a
+one-row `bootstrap` table holding: the draft, the candidate signature, the registration
+context, the registration response, the final context, the proposal, the three
+signatures, the assertion response and the successor counter and backup state. Passkey
+state is not a separate mutable table; it is derived from this record by replay.
+Formats 2 to 6 and 7 refuse each other.
 
-Its revision-0 checkpoint digest is SHA-256 over ASCII
+The **evidence commitment** is SHA-256 over ASCII `vivac.team.bootstrap.evidence.v1`,
+one zero byte, the organization acceptance, the principal acceptance, the final
+possession, the registration response and the assertion response each preceded by its
+unsigned 32-bit length, the successor counter (unsigned 32-bit) and the successor
+backup state (one byte). The **revision-0 checkpoint digest** is SHA-256 over ASCII
 `vivac.team.authority.bootstrap.v1`, one zero byte, the proposal commitment and the
-SHA-256 of the three signatures and the two responses, each response preceded by its
-unsigned 16-bit length. It is not derived from any fixture domain.
+evidence commitment. The founder's client computes it, keeps it as its first accepted
+checkpoint and keeps the evidence.
 
-Opening a format-7 store replays the bootstrap record completely: both acceptances,
-the final possession, the registration and the final assertion, against the
-proposal's own keys. A store whose bootstrap record does not verify refuses to open.
-Replay therefore also requires the Linux x86_64 verifier.
+Opening a format-7 store replays the bootstrap record with no clock: every signature,
+the registration and the assertion under the full verifier, and the derived fields.
+A record that does not verify refuses to open. The coordinator also keeps comparing
+against its retained checkpoint, as before. Replay needs the Linux x86_64 verifier, so a
+format-7 store can be opened only there; [SERVER-PLATFORMS](SERVER-PLATFORMS.md) says
+so.
 
 ## Transport version 3
 
 [Transport version 2](TEAM-CHECKPOINT-BINDING.md#transport-version-two) with ALPN
-`vivac-team/3`, served over a format-7 store. Everything else is unchanged. A client
-learns the organization root key, pin and endpoint from its own bootstrap or from an
-invitation, and keeps the initial checkpoint as its first accepted revision.
+`vivac-team/3`, over a format-7 store. Everything else is unchanged.
 
 ## What this profile does not provide
 
-It establishes no recovery custodian and no content key; those need their own acts
-signed by the root key. It does not protect against a coordinator that verifies
-passkeys falsely at the moment of the ceremony: the retained evidence lets any later
-reader re-verify it. It does not define invitations or the admission of other
-members, which come next.
+No recovery custodian and no content key: those need their own acts signed by the root
+key. No admission of further members, which needs invitations. If the coordinator lies
+about the final assertion at the moment of the ceremony, the client cannot see it; it
+can only see that the passkey key bound in the proposal is the one it derived. The
+retained evidence lets the coordinator's own replay and any later reader with the
+verifier re-check it.
 
 ## Test vectors
 
-Identifiers, device key and pin are those of the [transport vectors](TEAM-TRANSPORT.md#test-vectors),
-plus these (text unless noted):
+Identifiers, device key and pin are those of the
+[transport vectors](TEAM-TRANSPORT.md#test-vectors). The registration and assertion
+responses below are placeholders that exercise the commitments, not authenticator
+output; real responses belong to the implementation's recorded tests.
 
 | Item | Value |
 |---|---|
-| Operation | `01jx000000000000000000b0t1` |
-| Organization root key seed (hex) | `404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f` |
-| Organization root public key (hex) | `2543b92ff1095511476adc8369db6ddc933665a11978dda1404ee1066ca9559d` |
-| Endpoint | `10.16.100.16:7443` |
-| User handle (hex) | `a0a1a2a3a4a5a6a7a8a9aaabacadaeaf` |
-| Origin | `http://localhost:47100` |
-| Grants | capabilities `0x0f`, enrollment administrator 1, own additional device 1 |
-| Nonce (hex) | 32 bytes of `5a` |
-| Issuance, expiry | 1797000000, 1797000900 |
-| Credential identifier (hex) | `101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f` |
-| COSE key (hex) | `a401010327200621582029acbae141bccaf0b22e1a94d34d0bc7361e526d0bfe12c89794bc9322966dd7` |
-| Algorithm, counter, backup flags, AAGUID | -8, 0, 0 and 0, sixteen zero bytes |
-| Registration record commitment (hex) | SHA-256 of ASCII `registration record vector` |
-| Bootstrap code (hex) | `c0c1c2c3c4c5c6c7c8c9cacbcccdcecf`, displayed `r30w-5gy4-rq3c-fj69-sb5w-skee-sw` |
-| Exporter value, challenge (hex) | the transport vectors' exporter value; 32 bytes of `33` |
+| Operation (text) | `01jx000000000000000000b0t1` |
+| Root key seed | `404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f` |
+| Root public key | `2543b92ff1095511476adc8369db6ddc933665a11978dda1404ee1066ca9559d` |
+| Endpoint, RP, origin (text) | `10.16.100.16:7443`, `localhost`, `http://localhost:47100` |
+| Grant bytes | `0f 00 01 01 00 00 00 00` |
+| Client nonce, expiry | 32 bytes of `5a`; 1797000900 |
+| Registration context | 32 bytes of `11`; 1797000010 |
+| Registration response (text) | `{"type":"public-key","id":"vector"}` |
+| Credential identifier | `101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f` |
+| COSE key | `a40101032720062158207d4d0e7f6153a69b6242b522abbee685fda4420f8834b108c3bdae369ef549fa` |
+| Algorithm, counter, backup, AAGUID | -8, 0, 0 and 0, sixteen zero bytes |
+| Final context | 32 bytes of `22`; 1797000100 |
+| Assertion response (text) | `{"type":"public-key","id":"vector-assertion"}` |
+| Successor counter, backup state | 1, 0 |
+| Bootstrap code | `c0c1c2c3c4c5c6c7c8c9cacbcccdcecf`, shown `r30w-5gy4-rq3c-fj69-sb5w-skee-sw` |
+| Unlock exporter, challenge | the transport vectors' exporter value; 32 bytes of `33` |
 
-Draft commitment (397-byte draft):
-`26ae8d0545ade535ad4a4ef123a0fe41673cf1cf031071745bba9a82ecaf3cce`
+| Result | Value |
+|---|---|
+| Draft (371 bytes) commitment | `51a6f4c8a3647c2238c2e1ec7b4044c698b1c8c720818e04a3d1cb69460a0820` |
+| Candidate signature | `7b27f8674d18aaebb27a6e62c5ae86b54a45b8d32515cb9cdb6a250fb2f94378fefb0d93f1c409ca7abb8fc3f4e1d611cae061be80904e3c184bbf3551e21902` |
+| Registration challenge | `a7c4632055407343461396a2a56e9c1c283f530c82619c0c1aeb73841e94040a` |
+| Registration record commitment | `f80cfac839efdee345948dd4b968f280770a1ffdfb25729827b272c77e694f5d` |
+| Proposal (691 bytes) commitment | `6d90c5237432fb985b78848e1ce08d043bbded0ad16f0fb38e0fa52b1f217cab` |
+| Organization acceptance | `1faf63601eeb4c2c9f17213f6dab7886ab0aedb0118628b824af3a6918383e1429387af919e5c2baca340211bfabb599e09ea521fa668aaec0d41b7435268a02` |
+| Principal acceptance | `ff7acdaf42b445a659ce5d777a796c5d3b10775ca6ec223280ac20aecf93893a8689ac038b188974efb2d1c7764701f8137db92fdb83a4420321fefbdb83a50b` |
+| Final possession | `614d3981927f4f8197edee78b9f07c561ec2275824534a139686d561331dcd16fe8a0fd068db173d19399f7473c25d52b28e02a70f811ea8f8724b283dbed202` |
+| Assertion challenge | `0b592185f2fbd3ecf312588f45f86f9a785288e7d175dec53d10e14a67825108` |
+| Evidence commitment | `50082b4da0d078ef1a64c6cd46784df7122568a29127fef00f964f2041b01237` |
+| Revision-0 checkpoint | `42c53630ac813182e65c7ec7d64d4e8cf65639704076a4147860927e17b44c2c` |
+| Unlock MAC | `77ca0f8994a6973057c7e93cb74cd6ba1d33f940ea1914973a7dcf5341e8adcf` |
 
-Final proposal, 573 bytes:
-
-```
-76697661632e7465616d2e626f6f7473747261702e70726f706f73616c2e7631
-0030316a783030303030303030303030303030303030303030726730316a7830
-3030303030303030303030303030303030623074310001824c89aa8efb95ef93
-629b4519599129cace4adac9a6180daba31ceed41ecee61131302e31362e3130
-302e31363a373434330c76697661632d7465616d2f332543b92ff1095511476a
-dc8369db6ddc933665a11978dda1404ee1066ca9559d30316a78303030303030
-30303030303030303030303070726e6330316a78303030303030303030303030
-3030303030303064657630316a78303030303030303030303030303030303030
-6372656403a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664
-125531b810a0a1a2a3a4a5a6a7a8a9aaabacadaeaf00096c6f63616c686f7374
-0016687474703a2f2f6c6f63616c686f73743a3437313030010f010100000000
-5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a
-000000006b1c0b40000000006b1c0ec426ae8d0545ade535ad4a4ef123a0fe41
-673cf1cf031071745bba9a82ecaf3cce0020101112131415161718191a1b1c1d
-1e1f202122232425262728292a2b2c2d2e2f002aa401010327200621582029ac
-bae141bccaf0b22e1a94d34d0bc7361e526d0bfe12c89794bc9322966dd7ffff
-fff800000000000000000000000000000000000000000000046e6f6e658cc8d8
-dcd30aa17d1b77a257af6916f02a37ae2c6570f8dd02e98a25e9bf51f4
-```
-
-Proposal commitment: `2a0a8d01102a77092c0f8e0af9620e70d9f3a3c711be4ae34dace4006e3c86fc`
-
-Organization acceptance signature (root key):
-`6cdaddfca4af26e130385338821728fae404a3b424d13b7610dda05f82c4003cd2716a93c9216209b6db5427aba03d67c04fe392969c3384bcd9724ba480ce06`
-
-Principal acceptance signature (device key):
-`854d174437bdcb0edc9b968185e7569e6ff747ce83332ddb400d2a6bfff086c1a5e0503b332244cabecd12fb9e6a141bc1bc1b421a03355317897c7b574d3d06`
-
-Unlock MAC: `77ca0f8994a6973057c7e93cb74cd6ba1d33f940ea1914973a7dcf5341e8adcf`
-
-Registration, final assertion and final possession vectors are those of their own
-profiles; a recorded end-to-end ceremony belongs to the implementation's tests.
+The implementation adds frame vectors and the contract's rejection cases.
 
 ## Review
 
-This profile is accepted only after independent review and the maintainer's
-approval. The person-facing display it requires is judged by a person before it is
-built. After acceptance, a change to any field, domain, label, limit or rule needs a
-new version.
+Accepted only after independent review and the maintainer's approval. The terminal
+display is judged by a person before it is built. After acceptance, a change to any
+field, domain, label, limit or rule needs a new version.

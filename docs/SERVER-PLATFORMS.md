@@ -5,6 +5,13 @@ independently. A server platform does not select a client's platform. The first
 pilot uses Ubuntu 24.04; that deployment choice is not a permanent Linux-only
 server requirement.
 
+A team coordinator that verifies passkeys uses the reviewed Passki and Graviola
+verifier, which runs only on Linux x86_64 with the CPU features of the
+[assertion profile](DEVICE-ENROLLMENT-ASSERTIONS.md). A store holding passkey
+evidence, such as the [bootstrap profile's](TEAM-BOOTSTRAP-PROFILE.md) format 7, can
+therefore be opened, replayed and restored only there until another verifier passes
+the same audit. Clients are not limited this way.
+
 This is an implementation and acceptance contract. No deployable central server
 or native Windows/macOS persistence adapter is provided by this document. The
 current isolated coordinator's durable store is Linux-specific. A successful
