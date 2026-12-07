@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::ffi::{c_int, CStr, CString};
+use std::io::Write;
 #[cfg(test)]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::ptr;
@@ -30,7 +31,7 @@ mod profiles;
 
 #[cfg(feature = "coordinator-probe")]
 pub(crate) use profiles::EnrollmentProfile;
-pub(crate) use profiles::{Profile, RegisteredProfile, V1Profile, V2Profile};
+pub(crate) use profiles::{BoundProfile, Profile, RegisteredProfile, V1Profile, V2Profile};
 
 const DATABASE: &CStr = c"authority.sqlite3";
 const MAX_DATABASE: i64 = 2 * 1024 * 1024;
@@ -83,6 +84,16 @@ pub(crate) struct FixtureRegisteredTrust {
 
 impl FixtureRegisteredTrust {
     pub(crate) fn bootstrap_checkpoint(&self) -> StoreResult<Checkpoint> {
+        self.checkpoint_under(b"vivac.team.authority.registered-fixture.v1\0")
+    }
+
+    /// The bootstrap digest of the bound history in format 6, which shares no
+    /// checkpoint with a format-4 history over the same trust.
+    pub(crate) fn bound_bootstrap_checkpoint(&self) -> StoreResult<Checkpoint> {
+        self.checkpoint_under(b"vivac.team.authority.registered-fixture.v2\0")
+    }
+
+    fn checkpoint_under(&self, domain: &[u8]) -> StoreResult<Checkpoint> {
         if self.base.known.is_empty() || self.base.known.len() > 128 {
             return Err(StoreError::Refused);
         }
@@ -95,7 +106,7 @@ impl FixtureRegisteredTrust {
         .map_err(|_| StoreError::Refused)?;
         let base = self.base.bootstrap_checkpoint()?;
         let mut digest = Sha256::new();
-        digest.update(b"vivac.team.authority.registered-fixture.v1\0");
+        digest.update(domain);
         digest.update(base.digest);
         digest.update(self.policy_admin.as_str().as_bytes());
         Ok(Checkpoint {
@@ -109,6 +120,12 @@ impl FixtureRegisteredTrust {
 pub(crate) enum RegisteredRequest {
     Policy(crate::team_authority::signed::v2::SignedRequestV2),
     Revoke(crate::team_authority::signed::v2::registry::SignedRevocation),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum BoundRequest {
+    Change(crate::team_authority::signed::v2::bound::SignedChangeV3),
+    Revoke(crate::team_authority::signed::v2::bound::SignedRevocationV2),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -130,6 +147,9 @@ pub(crate) struct Admitted {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Rejected {
     Conflict,
+    /// The request was signed on a history other than the one the store
+    /// holds.
+    Fork,
     Store(StoreError),
 }
 
@@ -225,6 +245,7 @@ pub(crate) enum FaultPoint {
 pub(crate) type AuthorityStore = ProfileStore<V1Profile>;
 pub(crate) type AuthorityStoreV2 = ProfileStore<V2Profile>;
 pub(crate) type AuthorityStoreRegistered = ProfileStore<RegisteredProfile>;
+pub(crate) type AuthorityStoreBound = ProfileStore<BoundProfile>;
 #[cfg(feature = "coordinator-probe")]
 pub(crate) type AuthorityStoreEnrollment = ProfileStore<EnrollmentProfile>;
 #[cfg(feature = "coordinator-probe")]
@@ -243,6 +264,7 @@ pub(crate) struct ProfileStore<P: Profile> {
     poisoned: bool,
     fault: Option<fn(FaultPoint) -> bool>,
     verified: Option<Verified<P>>,
+    fork_refusals: u64,
 }
 
 impl<P: Profile> ProfileStore<P> {
@@ -263,6 +285,7 @@ impl<P: Profile> ProfileStore<P> {
             poisoned: false,
             fault: None,
             verified: None,
+            fork_refusals: 0,
         };
         store.validate_files()?;
         store.database.configure(true)?;
@@ -342,6 +365,7 @@ impl<P: Profile> ProfileStore<P> {
             poisoned: false,
             fault: None,
             verified: None,
+            fork_refusals: 0,
         };
         store.validate_files()?;
         store.database.configure(false)?;
@@ -367,7 +391,7 @@ impl<P: Profile> ProfileStore<P> {
         self.admit_with_checkpoint(request)
             .map(|admitted| admitted.outcome)
             .map_err(|rejected| match rejected {
-                Rejected::Conflict => StoreError::Refused,
+                Rejected::Conflict | Rejected::Fork => StoreError::Refused,
                 Rejected::Store(error) => error,
             })
     }
@@ -441,9 +465,28 @@ impl<P: Profile> ProfileStore<P> {
             }
             Err(error) => {
                 self.rollback()?;
+                if error == Rejected::Fork {
+                    self.note_fork();
+                }
                 Err(error)
             }
         }
+    }
+
+    /// Counts a fork refusal and says so in the server log: the reason only,
+    /// never the request.
+    fn note_fork(&mut self) {
+        self.fork_refusals = self.fork_refusals.saturating_add(1);
+        let _ = writeln!(
+            std::io::stderr(),
+            "refused a request bound to another history (fork refusals: {})",
+            self.fork_refusals
+        );
+    }
+
+    /// How many requests this handle refused as forks since it was opened.
+    pub(crate) fn fork_refusals(&self) -> u64 {
+        self.fork_refusals
     }
 
     fn admit_in_transaction(
@@ -455,7 +498,7 @@ impl<P: Profile> ProfileStore<P> {
         self.apply_in_transaction(request)
             .map(|(applied, _)| (applied.outcome, applied.current))
             .map_err(|rejected| match rejected {
-                Rejected::Conflict => StoreError::Refused,
+                Rejected::Conflict | Rejected::Fork => StoreError::Refused,
                 Rejected::Store(error) => error,
             })
     }
@@ -531,7 +574,7 @@ impl<P: Profile> ProfileStore<P> {
         current: Checkpoint,
         digests: &[[u8; 32]],
     ) -> Result<Applied<P>, Rejected> {
-        let outcome = P::apply_classified(&self.trust, &mut authority, request, current)?;
+        let outcome = P::apply_classified(&self.trust, &mut authority, request, current, digests)?;
         if outcome.admission == Admission::Historical {
             let digest = usize::try_from(outcome.revision)
                 .ok()
@@ -758,7 +801,8 @@ impl<P: Profile> ProfileStore<P> {
             if operation != P::operation(&signed) {
                 return Err(StoreError::Refused);
             }
-            let outcome = P::apply_at(&self.trust, &mut authority, &signed, checkpoint)?;
+            let outcome =
+                P::apply_replayed(&self.trust, &mut authority, &signed, checkpoint, &digests)?;
             if outcome.admission != Admission::NewlyAdmitted
                 || outcome.revision != checkpoint.revision + 1
             {

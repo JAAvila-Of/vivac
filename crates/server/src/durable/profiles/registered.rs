@@ -19,6 +19,7 @@ fn classify(
     }
     .map_err(|rejection| match rejection {
         Rejection::Stale => Rejected::Conflict,
+        Rejection::Fork => Rejected::Fork,
         Rejection::Other => Rejected::Store(StoreError::Refused),
     })
 }
@@ -73,6 +74,7 @@ impl Profile for RegisteredProfile {
         authority: &mut RegisteredAuthority,
         request: &RegisteredRequest,
         _checkpoint: Checkpoint,
+        _digests: &[[u8; 32]],
     ) -> Result<Outcome, Rejected> {
         classify(authority, request)
     }
