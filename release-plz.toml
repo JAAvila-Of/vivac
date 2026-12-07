@@ -32,15 +32,46 @@ commit_parsers = [
     { message = "^(test|ci|chore)", group = "Internal" },
 ]
 
-# The workspace's other packages are not released: only the `vivac` binary is.
-# The team core and the coordinator server stay unpublished until a decision
-# says otherwise.
+# Three packages are released and one version number is shared by all of them:
+# the binary, and the two crates it will depend on for the team transport. The
+# crates are published so the product can depend on them, which is the only
+# reason they exist outside the binary. They carry no changelog, no tag and no
+# GitHub release of their own: the binary's is the one a reader looks for.
+#
+# Tags have to be named here. With more than one public package release-plz
+# defaults to `<package>-v<version>`, and the binary's tag would stop being
+# `v<version>` -- the name `release.yml`, the archives, `vivac update` and the
+# MCP registry listing all read.
+#
+# Publishing follows the dependency order on its own, so the client goes after
+# the core it names with an exact version.
+[[package]]
+name = "vivac"
+version_group = "vivac"
+git_tag_name = "v{{ version }}"
+git_release_name = "v{{ version }}"
+
 [[package]]
 name = "vivac-team-core"
+version_group = "vivac"
+changelog_update = false
+git_tag_enable = false
+git_release_enable = false
+
+[[package]]
+name = "vivac-team-client"
+version_group = "vivac"
+changelog_update = false
+git_tag_enable = false
+git_release_enable = false
+
+# The coordinator server and the laboratory client are not released.
+[[package]]
+name = "vivac-server"
 release = false
 publish = false
 
 [[package]]
-name = "vivac-server"
+name = "vivac-team-acceptance"
 release = false
 publish = false
