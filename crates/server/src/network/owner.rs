@@ -393,7 +393,7 @@ impl Owner {
         let Some(store) = self.store.as_mut() else {
             return;
         };
-        match store.admit_with_checkpoint(&request) {
+        match store.admit_verified(&request) {
             Ok(Admitted {
                 outcome,
                 checkpoint,
@@ -419,6 +419,14 @@ impl Owner {
             Err(Rejected::Store(StoreError::Unavailable | StoreError::Unpublished)) => {
                 let verdict = Verdict::Unavailable(notice(self.current));
                 self.tell(id, Event::Outcome(verdict));
+                // A stored head the owner did not write: read everything again.
+                if self
+                    .store
+                    .as_ref()
+                    .is_some_and(AuthorityStoreRegistered::needs_reopen)
+                {
+                    self.recover();
+                }
             }
             Err(Rejected::Store(StoreError::CommitUnknown)) => {
                 self.tell(id, Event::Outcome(Verdict::CommitUnknown));
