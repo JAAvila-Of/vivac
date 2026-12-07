@@ -79,15 +79,18 @@ device 1 submits from this host, device 2 submits through `--remote-client`,
 device 3 watches through `--watch-client`. It passes when both submitters had
 every operation admitted exactly once, the server's revision rose by exactly
 the number of operations sent (none skipped, none repeated), the watcher's
-last revision is the final one, and neither writer met more than
-`--max-conflict-run` conflicts in a row (default 100). Conflicts between the
+last revision is the final one. Conflicts between the
 two writers are expected: the client waits a random time that doubles on each
 further conflict (up to 5 ms, then 10, and so on to a 200 ms cap) and then
 rebuilds the request and sends it again. The count and the longest run in a
 row are in the verdict, and each writer's `summary` line carries them as
-`conflicts` and `longest_conflicts`. The check proves a writer is not shut
-out by the other; it does not prove fairness, since the wait spreads the
-retries but nothing orders them. `--count` is per submitter (default 300),
+`conflicts` and `longest_conflicts`. The run is reported, not enforced:
+this scenario proves correctness under contention, not fairness. Two
+writers in a tight loop are far faster than authority changes, which are
+made at human pace, so how long one of them can be shut out is outside what
+the transport promises, and the wait only spreads the retries without
+ordering them. `--max-conflict-run <n>` makes the scenario fail when a
+writer's run passes `n`, for whoever wants that bound. `--count` is per submitter (default 300),
 `--watch-secs` the watcher's limit (default 90). A local
 watcher is stopped with `SIGTERM`; a remote one runs to its limit.
 

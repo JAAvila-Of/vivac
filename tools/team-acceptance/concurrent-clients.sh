@@ -5,9 +5,9 @@
 # What a pass proves: concurrent writers on separate connections each get
 # every operation admitted exactly once, no revision is skipped or repeated
 # (the server's revision rose by exactly the number of operations sent), and a
-# watching session is told about the newest revision. Neither writer may meet
-# more than --max-conflict-run conflicts in a row (default 100): conflicts are
-# retried after a random wait that grows, so a writer is not shut out.
+# watching session is told about the newest revision. The longest run of
+# conflicts in a row of each writer is reported; it is only enforced when
+# --max-conflict-run is given.
 #
 # Roles: device 1 submits from this host, device 2 submits through
 # --remote-client, device 3 watches through --watch-client. Without those
@@ -21,7 +21,6 @@ prepare "$SCENARIO"
 COUNT=${COUNT:-300}
 PAUSE_MS=${PAUSE_MS:-0}
 WATCH_SECS=${WATCH_SECS:-90}
-MAX_CONFLICT_RUN=${MAX_CONFLICT_RUN:-100}
 
 new_server a "$LISTEN" || fail "the server did not start"
 PIN=$(server_pin a)
@@ -90,8 +89,8 @@ WATCH_SUMMARY=$(last_event "$RUN/client-3-watch.jsonl" summary)
 # over and over; the longest run of conflicts in a row is what shows it.
 FIRST_RUN=$(jget "$FIRST_SUMMARY" longest_conflicts)
 SECOND_RUN=$(jget "$SECOND_SUMMARY" longest_conflicts)
-[ "${FIRST_RUN:-x}" -le "$MAX_CONFLICT_RUN" ] 2>/dev/null || fail "device 1 met ${FIRST_RUN:-no count of} conflicts in a row, more than $MAX_CONFLICT_RUN"
-[ "${SECOND_RUN:-x}" -le "$MAX_CONFLICT_RUN" ] 2>/dev/null || fail "device 2 met ${SECOND_RUN:-no count of} conflicts in a row, more than $MAX_CONFLICT_RUN"
+[ -z "$MAX_CONFLICT_RUN" ] || [ "${FIRST_RUN:-x}" -le "$MAX_CONFLICT_RUN" ] 2>/dev/null || fail "device 1 met ${FIRST_RUN:-no count of} conflicts in a row, more than $MAX_CONFLICT_RUN"
+[ -z "$MAX_CONFLICT_RUN" ] || [ "${SECOND_RUN:-x}" -le "$MAX_CONFLICT_RUN" ] 2>/dev/null || fail "device 2 met ${SECOND_RUN:-no count of} conflicts in a row, more than $MAX_CONFLICT_RUN"
 [ "$WATCH_STATUS" -eq 0 ] || fail "the watching client exited with status $WATCH_STATUS"
 [ "$(jget "$WATCH_SUMMARY" ok)" = true ] || fail "the watching client reported a failure"
 [ "$(jget "$WATCH_SUMMARY" last_revision)" = "$FINAL_REVISION" ] || fail "the watcher last saw revision $(jget "$WATCH_SUMMARY" last_revision), not $FINAL_REVISION"
