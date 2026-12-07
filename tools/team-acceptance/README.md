@@ -100,6 +100,12 @@ the server refuses to start on it (it exits on its own with a nonzero status
 and never listens), and a control then shows the cause: with the current store
 restored, the same server starts and reports the same revision.
 
+This proves the store and the retained checkpoint guard each other, not more.
+A copy of the whole state directory, checkpoint included, is consistent, and
+the server starts on it: the server alone cannot tell. Detecting that rollback
+falls to clients that keep their last accepted authority revision, which needs
+the authority read profile that the transport does not carry yet.
+
 **Scenario 4, `interceptor.sh`.** Servers A and B are made from the same
 fixture trust and differ only in their TLS keys. B listens on A's port plus
 one. It passes when a client with A's pin reaches A, a client with B's pin
