@@ -128,7 +128,9 @@ All nonces/generations must be nonzero. Unknown versions, lengths, kinds, roles,
 reserved bits, extra fields and descriptor-bearing messages refuse. A decoded
 signature is only data; parsing never produces an authenticated result. These
 frames are not accepted by the existing 112-byte control protocol, and that
-protocol gains no variable payload or signing operation.
+protocol gains no variable payload or signing operation. The
+[team signing protocol](LINUX-TEAM-SIGNING.md) shares this listener under its own
+magic; neither protocol accepts the other's frames.
 
 Transport must receive with `MSG_CMSG_CLOEXEC`, require exactly one correctly
 sized `SCM_CREDENTIALS` record and reject data/control truncation. Every visible
@@ -147,7 +149,7 @@ JSON, hexadecimal wire fields, variable strings or caller-supplied signing data.
 | 0–29 | ASCII `vivac.linux.endpoint-proof.v1` followed by NUL |
 | 30–31 | Fixed verifier role 1, custodian role 2 |
 | 32–37 | Zero |
-| 38–69 | SHA-256 of the complete canonical version 2 admission record |
+| 38–69 | SHA-256 of the complete canonical admission record: version 2 for a device credential, version 3 for an organization root credential |
 | 70–117 | Six physical store-selection u64 words, big endian |
 | 118–149 | Custodian activation generation |
 | 150–181 | Verifier challenge nonce |
@@ -186,7 +188,8 @@ permanently closes that attempt and connection. There is no nonce reuse, silent
 reconnect, implicit reread of admission or refresh of the selected peer.
 
 The native identity must match the exact expected public key and protected
-device/credential comment. A purpose-specific typed constructor must connect
+device/credential comment, or for an organization root credential the
+[root comment](LINUX-TEAM-SIGNING.md#organization-root-key-in-linux-custody). A purpose-specific typed constructor must connect
 the internally built message to the native signing identity. It must not accept
 arbitrary bytes through the enrollment or creation entry point. The existing
 signing gate orders work and publication against lock, cancellation and lease

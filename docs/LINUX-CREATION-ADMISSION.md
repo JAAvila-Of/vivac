@@ -126,6 +126,13 @@ Changing a version field cannot establish producer history. Version separation
 prevents accidental reuse; only the trusted producer can establish the procedure
 within this profile's trusted-user boundary.
 
+Version 3 is the record of an organization root credential, defined by
+[team signing on Linux](LINUX-TEAM-SIGNING.md#organization-root-key-in-linux-custody):
+version 2's fields and rules with `purpose` (`organization-root`) in place of
+`device_id`. Version 2 stays the device record. Where this document says version
+2, the producer and reader of a root credential use version 3 under the same
+rules, and a reader refuses the version its expected purpose does not name.
+
 ### Candidate codec boundary
 
 The Linux [record codec](../src/device_keys/linux_creation_record.rs)

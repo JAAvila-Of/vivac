@@ -1,0 +1,227 @@
+# Team signing in device custody
+
+This contract fixes which team messages the platform custodies sign, with which key,
+and what each custody checks before signing. Until now a protected key signed only
+its [enrollment proof](DEVICE-ENROLLMENT-PROOFS.md) on Windows and macOS, and on
+Linux only the custody's own possession proofs. The
+[bootstrap profile](TEAM-BOOTSTRAP-PROFILE.md), the
+[transport](TEAM-TRANSPORT.md) and the
+[checkpoint-bound requests](TEAM-CHECKPOINT-BINDING.md) need more: a device key
+signing six team messages, and an organization root key signing one. Nothing here is
+implemented yet; it is written for review first.
+
+The three platforms are covered together. Windows and macOS keep their existing
+custody and add a separate root package. Linux adds a
+[signing protocol over its local endpoint](LINUX-TEAM-SIGNING.md) and a root
+credential in its account store.
+
+## Two keys, two purposes
+
+- **The device key** is the key of the [device-key contract](DEVICE-KEYS.md). Its
+  formats do not change by a single byte. It signs the team messages in the first
+  table below, and still signs its enrollment proof through the existing,
+  separate entry point.
+- **The organization root key** is an Ed25519 key in its own package, never in a
+  device package. It signs only the organization acceptance. On Linux, and only
+  there, its custody also signs its own possession proofs, the
+  [creation binding](LINUX-CREATION-BINDING.md) and the
+  [endpoint proof](LINUX-ENDPOINT-PROOF.md), as the bootstrap profile allows. Those
+  are built inside the custody and never reach it as a request.
+
+A root package carries a 16-byte credential identifier, like a device package. It
+names the package locally: the Linux store directories, the macOS keychain account,
+the receipt. It is not a team identifier and appears in no team message. The root
+package has no device identifier, because it is not a device.
+
+## Allowed messages
+
+The device key signs these messages, and no others, through the team path:
+
+| Code | Message | Domain, with its zero byte | Domain bytes | Message bytes |
+|---|---|---|---|---|
+| 1 | Bootstrap candidate | `vivac.team.bootstrap.candidate.v1` | 34 | 66 |
+| 2 | Principal acceptance | `vivac.team.bootstrap.principal-acceptance.v1` | 45 | 207 |
+| 3 | Final possession | `vivac.team.bootstrap.final-possession.v1` | 41 | 177 |
+| 4 | Session | `vivac.team.session.v1` | 22 | 222 |
+| 5 | Change request, version three | `vivac.team.change.v3` | 21 | 218 to 245 |
+| 6 | Credential revocation, version two | `vivac.team.credential-revocation.v2` | 36 | 258 |
+
+The organization root key signs this one:
+
+| Code | Message | Domain, with its zero byte | Domain bytes | Message bytes |
+|---|---|---|---|---|
+| 16 | Organization acceptance | `vivac.team.bootstrap.organization-acceptance.v1` | 48 | 132 |
+
+The codes are this contract's names for the messages; the Linux protocol carries them
+on the wire. The lengths follow from the layouts in the bootstrap profile, the
+transport and the checkpoint-bound requests, and the vectors there reproduce them.
+
+## Dispatch
+
+A signer reads the message's domain first: the full ASCII domain **and its zero
+byte**, compared with every entry of the key's table. Exactly one entry must match.
+Only then does it apply that domain's decoder, which requires the exact length
+(for a change request, the length its action tag implies) and re-encodes to the same
+bytes. Truncation, trailing bytes, noncanonical identifiers or out-of-range values
+refuse, as in each message's own profile.
+
+Length cannot choose the domain: a 222-byte session message falls inside the 218 to
+245 bytes of a change request. A prefix comparison without the zero byte cannot either, since a future domain could
+extend an existing one. Dispatch by full domain makes every other domain a refusal.
+
+The decoded value is a sealed type that only the decoder constructs:
+`DeviceTeamMessage` for the device table, `OrganizationAcceptance` for the root
+table. Signing entry points take one of these types, never a byte slice, and the bytes
+signed are the decoder's own canonical bytes.
+
+## Self-binding
+
+Where a message names the signing device and credential, they must be the custody's
+own, compared in the canonical 26-character encoding before any native work:
+
+| Message | Device bytes | Credential bytes |
+|---|---|---|
+| Principal acceptance | 123–148 | 149–174 |
+| Final possession | 93–118 | 119–144 |
+| Session | 74–99 | 100–125 |
+| Change request, version three | 73–98 | 99–124 |
+| Credential revocation, version two | 88–113 (signing device) | 114–139 (signing credential) |
+
+A revocation's target device and credential may be any. The organization, principal
+and actor are not checked by the custody: a device key does not know them, and the
+same key can serve more than one organization. The authority that admits the message
+checks them against its registry.
+
+Two messages name no device. The **bootstrap candidate** signs an opaque 32-byte
+draft commitment, so only its domain bounds it; the trusted client computes that
+commitment from the draft it built itself. The **organization acceptance** names the
+organization, the operation and the proposal commitment; the root key belongs to no
+device, and its organization is checked by the founder's confirmation and by
+admission.
+
+## What the team path never signs
+
+Every domain outside the key's table refuses before native work. In particular:
+
+| Domain | Why it is refused |
+|---|---|
+| `vivac.device.enrollment-proof.v1` | Its own entry point signs it, with its own challenge checks. |
+| `vivac.local.creation-binding.v1`, `vivac.linux.endpoint-proof.v1` | Built only inside the Linux custody from its retained context. |
+| `vivac.team.change.v1`, `vivac.team.change.v2` | Superseded; a new signature over an unbound request is not issued. |
+| `vivac.team.credential-revocation.v1` | Superseded for the same reason. |
+| `vivac.team.bootstrap.organization-acceptance.v1` with a device key | Only the root key accepts for the organization. |
+| Any device-table domain with the root key | The root key signs nothing else. |
+| Hashed or unsigned bootstrap domains (draft, proposal, registration, registration record, assertion, evidence, unlock, authority bootstrap) | They are inputs to digests, never signed messages. |
+| Laboratory and fixture domains | Not product messages. |
+
+The other direction holds too. The enrollment entry points refuse every team domain:
+`prove` builds its message itself from a validated challenge, and the Linux
+`SigningIdentity::new` accepts only messages that start with the full enrollment
+domain and its zero byte. Implementation adds tests that pass each team domain to
+both and observe the refusal.
+
+## Organization root key on Windows
+
+The root package is its own private directory, prepared and published with the
+device package's rules, containing exactly one member, `organization-root-key.bin`.
+Its wrapper is ASCII `vivac.dpapi-root-key.v1` followed by a zero byte (24 bytes),
+then a four-byte big-endian protected-blob length and exactly that many bytes; the
+whole file is at most 16 KiB. The wrapper magic is the DPAPI optional entropy.
+
+The plaintext payload is exactly 79 bytes: ASCII `vivac.organization-root-key.v1`
+followed by a zero byte (31 bytes), the 16-byte credential identifier and the 32-byte
+Ed25519 seed.
+
+A root file presented as a device file fails three times over: the wrapper magic
+differs, DPAPI refuses the other entropy, and the device payload parser accepts only
+84 bytes starting with `vivac.device-key.v1` and its zero byte. The same holds the
+other way. A directory with `device-key.bin` is not a root package, and a directory
+with both members is neither.
+
+## Organization root key on macOS
+
+The root package is its own private directory, under the macOS keychain profile's
+rules, with its own file-based keychain `organization-root.keychain` (or its native
+`-db` form), the exact native lock marker for that name, and the manifest
+`organization-root.json`. The keychain item uses service
+`org.vivac.organization-root.v1` and the credential identifier as account, and holds
+the same 79-byte payload as Windows, without a wrapper.
+
+The manifest is strict JSON, at most 2 KiB, unknown and duplicate fields refused,
+with exactly: `version` (1), `credential_id`, `public_key` (lowercase hex) and
+`database_digest`. It has no `device_id`. The device manifest `device-key.json` and
+service `org.vivac.device-key.v1` are unchanged, and each loader refuses the other's
+members.
+
+The root keychain has its own passphrase, entered with the same terminal rules. It
+must be unlocked before a signature is requested: signing never prompts, and the
+founder's terminal confirmations come first.
+
+## Receipts
+
+A root receipt reports `credential_id`, `public_key`, the **root fingerprint** as the
+bootstrap profile defines it (64 characters in groups of four), `protection` and
+`status` `local_key_only`. It is not a device receipt and has no `device_id`. The
+fingerprint is what the organization publishes; a shortened form is never shown as
+the comparison value.
+
+## Linux
+
+The Linux custody signs through the
+[team signing protocol](LINUX-TEAM-SIGNING.md) on its existing local endpoint, with
+the same tables, dispatch and self-binding, checked by both the client and the
+custodian. A root credential lives in the same account store with its own record and
+package versions, described there.
+
+## Who may ask
+
+A signature request comes from the trusted client of the same operating-system user.
+The tables are correctness inside the binary, not a barrier against another process
+of that user: on Windows any such process can decrypt the DPAPI payload, and on Linux
+any process of the account can reach the endpoint. A signature proves the key, not a
+person; the human evidence of the bootstrap is the terminal confirmations and the
+final passkey assertion, and the trusted client obtains those before it asks.
+
+## Test vectors
+
+The messages and signatures are those of the
+[bootstrap](TEAM-BOOTSTRAP-PROFILE.md#test-vectors),
+[transport](TEAM-TRANSPORT.md#test-vectors) and
+[checkpoint-binding](TEAM-CHECKPOINT-BINDING.md#test-vectors) vectors: a custody given
+the vector seed must produce the same signatures through the team path, the
+organization acceptance with the bootstrap vectors' root key seed. Payload and
+package vectors for the root key are added with its implementation.
+
+**Inputs the signers refuse**, each from a vector message by one change:
+
+| Change | Refused by |
+|---|---|
+| A session message with its domain replaced by `vivac.team.change.v3` and its zero byte | Change decoder |
+| A change request whose domain lacks its zero byte | Dispatch |
+| Each message one byte short or one byte longer | That message's decoder |
+| Device or credential bytes of another credential, for each row of the self-binding table | Self-binding |
+| The organization acceptance offered to the device key | Dispatch |
+| Each device-table message offered to the root key | Dispatch |
+| Each domain in the refusal table, with any length | Dispatch |
+| Each team message offered to `prove` and to `SigningIdentity::new` | Enrollment entry points |
+| A root file renamed `device-key.bin`, and the reverse | Windows loader |
+| A root manifest with `device_id`, or `version` 2 | macOS loader |
+
+## Acceptance
+
+- Unit tests run the dispatch, decoders, self-binding and refusals on every platform
+  in CI, with the vectors above.
+- Windows runs the root package's creation, loading and signing in CI, and the
+  cross-entropy refusals with the real DPAPI provider.
+- macOS runs the root package on the hosted runner and on the disposable account of
+  the [macOS profile](DEVICE-KEYS.md#development-isolation), never against a
+  maintainer's keychains.
+- Linux runs the [protocol's matrix](LINUX-TEAM-SIGNING.md#acceptance) in a virtual
+  machine.
+- The team clients sign through each platform's custody in the team acceptance runs
+  on all three systems.
+
+## Review
+
+Accepted only after independent review and the maintainer's approval. After
+acceptance, a change to any table, domain, code, length or rule needs a new version.

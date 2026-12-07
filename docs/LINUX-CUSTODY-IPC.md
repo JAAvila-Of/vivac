@@ -40,8 +40,11 @@ inside the profile's trust boundary. A trusted process can proxy someone else's
 request; this transport cannot determine that request's original authority.
 
 The existing [enrollment possession proof](DEVICE-ENROLLMENT-PROOFS.md) is not
-an endpoint handshake and is not repurposed. No new signature domain, arbitrary
-signing operation, unlock command or secret-carrying message is introduced.
+an endpoint handshake and is not repurposed. This inherited channel introduces no
+new signature domain, arbitrary signing operation, unlock command or
+secret-carrying message. The separate [team signing protocol](LINUX-TEAM-SIGNING.md)
+adds signatures over the team domains, and only those, on the independent
+endpoint below.
 
 ## Keeper supervisor startup
 
@@ -133,7 +136,9 @@ serving. The client verifies the fresh signed transcript on that same connection
 with its retained admission.
 A successful exchange establishes possession by that endpoint at the checked
 instant. Account eligibility authorizes this one proof and conveys no authority
-to unlock, close, reopen, recover or sign enrollment requests.
+to unlock, close, reopen, recover or sign enrollment requests. The same endpoint
+also serves one [team signing request](LINUX-TEAM-SIGNING.md) per connection,
+selected by its first packet, for the domains in that protocol's tables only.
 
 The custodian can admit independent connections only after the private startup
 proof completes and the foreground session enters its active state. The close
@@ -148,7 +153,8 @@ The I/O thread refuses ready contenders while a proof is in flight and watches
 the keeper's control channel throughout. It stops admission under the gate
 before handing the close result back to the creator, which owns native
 teardown. Both proof paths validate the challenge before taking the native
-attempt slot. Each independent connection has one challenge and one result.
+attempt slot. Each independent connection has one challenge or signing request
+and one result.
 The client has 20 seconds to locate the admission and verify a proof on one
 connection attempt. It does not reconnect, start a custodian, or repair runtime
 or store state.

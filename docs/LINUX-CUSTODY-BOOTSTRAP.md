@@ -142,6 +142,11 @@ entry point or authenticated result. Implementation must require:
   forwarded/relayed context and lost liveness, with no prompt, unlock or retry
   initiated by a non-terminal requester.
 
+Team signatures are a separate purpose with their own reviewed
+[protocol](LINUX-TEAM-SIGNING.md) under the same requirements: an independently
+admitted expectation, the session's own context, a typed constructor and no
+prompt, unlock or retry.
+
 Even a correctly bound endpoint proof would authenticate only this local
 custody relationship. It would not establish membership, permission to enroll,
 fresh human approval of an organizational change or globally current authority.
