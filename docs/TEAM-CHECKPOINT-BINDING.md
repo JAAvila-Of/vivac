@@ -91,18 +91,26 @@ Admission checks, in this order:
    requires today. Nothing below runs for bytes whose signer is not currently
    valid.
 2. An exact retry of an admitted operation returns its historical result. Exact
-   means the complete request bytes, digest included.
+   means the complete request bytes, digest included. The same operation with any
+   other bytes, or as the other request kind, is refused. A new operation when the
+   history already holds its maximum number of operations is refused. Both happen
+   before any revision check, as today.
 3. An expected revision lower than the current one is a conflict when its digest
    equals the stored digest of that revision. With any other digest it is a fork
    refusal: the signer was shown another history, or the store was restored.
-4. An expected revision higher than the current one is refused.
+4. An expected revision higher than the current one is refused, and recorded as a
+   fork refusal: a request ahead of the store is the clearest sign that the store
+   was restored to an older state.
 5. At the current revision, a digest different from the current one is a fork
    refusal.
 6. The change is decided against current authority, as before.
 
 A fork refusal is reported to the client as a refusal and recorded by the store
 as its own reason, apart from policy refusals and conflicts. It is not a conflict
-a client should rebuild and retry.
+a client should rebuild and retry. The client can recognise only the fork at its
+own revision (see transport version 2 below); a stale or future fork reaches it as
+an ordinary refusal, so it stops without being able to say why, and the reason is
+recorded only on the server.
 
 The digest each check compares with is the verified one. In owner mode it is the
 head the owner verified after its stored-head check, and the retained digest of
@@ -120,8 +128,11 @@ Format 6 has the same tables, limits and transaction rules as
 [format 4](TEAM-AUTHORITY-STORAGE.md#registered-history-in-format-4), with
 metadata version 6. Its entry DDL accepts change requests of 218 to 245 bytes or
 revocation requests of exactly 258 bytes. The two ranges are disjoint from each
-other and from every earlier format's, and the decoder dispatches on both bounds of
-each range to their strict codecs, without retrying another codec after a refusal. Format 6 refuses formats 2 to 5 and they refuse it; there
+other, and the decoder dispatches on both bounds of each range to their strict
+codecs, without retrying another codec after a refusal. They are not disjoint from
+older formats' lengths (format 4's 226-byte revision request falls inside the
+change range): what keeps the versions apart is the new signing domains and each
+format admitting only its own requests. Format 6 refuses formats 2 to 5 and they refuse it; there
 is no migration, because only fixture stores exist.
 
 Format 6 has no additional-device admission, which format 5 carries. Any store that
