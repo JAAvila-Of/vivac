@@ -1,8 +1,8 @@
-//! A server that lies, for the acceptance bench and nothing else.
+//! A server that lies, for the acceptance runs and nothing else.
 //!
 //! Compiled only with the `fork-lab` feature, and active only in a process
 //! whose environment says `VIVAC_FORK_LAB=lie`. Such a server shows every
-//! session a digest it does not hold, in Session and Advanced, and reports
+//! session a digest it does not hold, in `Session` and `Advanced`, and reports
 //! the checkpoint itself in each Outcome. A client that signs for what it
 //! was shown therefore meets another digest at its own revision, which is the
 //! case the client's fork rule exists for. Admission is untouched: the store
