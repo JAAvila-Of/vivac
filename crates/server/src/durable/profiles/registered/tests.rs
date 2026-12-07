@@ -1129,3 +1129,192 @@ fn the_binding_lookup_follows_the_store_after_reopening_and_stops_after_a_poison
         Some(StoreError::CommitUnknown)
     );
 }
+
+fn stored_entries(store: &AuthorityStoreRegistered) -> u64 {
+    let mut count = store
+        .database
+        .prepare("SELECT count(*) FROM entries")
+        .unwrap();
+    assert!(count.row().unwrap());
+    count.integer(0).unwrap()
+}
+
+#[test]
+fn the_owner_path_decides_exactly_as_a_full_replay_does() {
+    let (trust, key, other) = fixture_registered();
+    let (first_root, second_root) = (root(), root());
+    let mut reference =
+        AuthorityStoreRegistered::create_new(fd(&first_root), trust.clone()).unwrap();
+    let mut owner = AuthorityStoreRegistered::create_new(fd(&second_root), trust.clone()).unwrap();
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    let mut next = move |bound: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % bound
+    };
+    let mut history: Vec<RegisteredRequest> = Vec::new();
+    // Admitted, exact retries, stale revisions, refusals.
+    let mut seen = [0_usize; 4];
+    for step in 0..300_u64 {
+        let current = reference.retained_current().unwrap().revision;
+        let operation = 1000 + step;
+        let enabled = next(2) == 0;
+        let request = match next(10) {
+            0 | 1 if !history.is_empty() => history[next(history.len() as u64) as usize].clone(),
+            2 => policy(
+                &trust,
+                &key,
+                3,
+                4,
+                operation,
+                current + 1 + next(3),
+                enabled,
+            ),
+            3 => policy(
+                &trust,
+                &key,
+                3,
+                4,
+                operation,
+                current.saturating_sub(1 + next(3)),
+                enabled,
+            ),
+            4 => policy(&trust, &other, 3, 4, operation, current, enabled),
+            5 => revoke(&trust, &key, operation, current),
+            6 => policy(&trust, &other, 6, 7, operation, current, enabled),
+            7 if !history.is_empty() => {
+                // The operation of an earlier request, with other bytes.
+                let earlier = history[next(history.len() as u64) as usize].clone();
+                let id = match &earlier {
+                    RegisteredRequest::Policy(signed) => {
+                        signed.request.operation.as_str().to_owned()
+                    }
+                    RegisteredRequest::Revoke(signed) => {
+                        signed.request.operation.as_str().to_owned()
+                    }
+                };
+                let id = id.trim_start_matches('0').parse::<u64>().unwrap_or(0);
+                policy(&trust, &key, 3, 4, id, current, enabled)
+            }
+            _ => policy(&trust, &key, 3, 4, operation, current, enabled),
+        };
+        let expected = reference.admit_with_checkpoint(&request);
+        let actual = owner.admit_verified(&request);
+        assert_eq!(actual, expected, "step {step}");
+        seen[match &expected {
+            Ok(admitted) if admitted.outcome.admission == Admission::NewlyAdmitted => 0,
+            Ok(_) => 1,
+            Err(Rejected::Conflict) => 2,
+            Err(Rejected::Store(_)) => 3,
+        }] += 1;
+        assert_eq!(
+            owner.retained_current().unwrap(),
+            reference.retained_current().unwrap(),
+            "step {step}"
+        );
+        history.push(request);
+    }
+    assert!(seen.iter().all(|&count| count > 5), "{seen:?}");
+    assert!(!binding(&owner, &trust, 6, 7).unwrap().active);
+    assert_eq!(owner.checkpoint().unwrap(), reference.checkpoint().unwrap());
+    assert_eq!(stored_entries(&owner), stored_entries(&reference));
+    let head = owner.retained_current().unwrap();
+    drop(owner);
+    let reopened = AuthorityStoreRegistered::open_existing(fd(&second_root), trust, head).unwrap();
+    assert_eq!(reopened.retained_current().unwrap(), head);
+}
+
+#[test]
+fn a_head_that_is_not_the_verified_one_admits_nothing_and_asks_for_a_reopen() {
+    let (trust, key, _) = fixture_registered();
+    let bootstrap = trust.bootstrap_checkpoint().unwrap();
+    for tamper in [
+        "UPDATE meta SET head=zeroblob(32)",
+        "UPDATE meta SET revision=revision+1",
+    ] {
+        let root = root();
+        let mut store = AuthorityStoreRegistered::create_new(fd(&root), trust.clone()).unwrap();
+        store
+            .admit_verified(&policy(&trust, &key, 3, 4, 5, 0, true))
+            .unwrap();
+        let head = store.retained_current().unwrap();
+        // A second connection writes while the owner's handle is idle.
+        let behind_root = fd(&root);
+        let behind = Connection::open(&behind_root).unwrap();
+        behind.execute(tamper).unwrap();
+        assert!(!store.needs_reopen());
+        assert_eq!(
+            store.admit_verified(&policy(&trust, &key, 3, 4, 6, 1, false)),
+            Err(Rejected::Store(StoreError::Unavailable))
+        );
+        assert!(store.needs_reopen());
+        assert_eq!(
+            store.retained_current().err(),
+            Some(StoreError::CommitUnknown)
+        );
+        assert_eq!(
+            store.admit_verified(&policy(&trust, &key, 3, 4, 7, 1, false)),
+            Err(Rejected::Store(StoreError::CommitUnknown))
+        );
+        drop(behind);
+        // Nothing was stored, and replaying the whole history refuses the diverged head.
+        let entries = stored_entries(&store);
+        drop(store);
+        assert_eq!(entries, 1);
+        assert_eq!(
+            AuthorityStoreRegistered::open_exclusive(fd(&root), trust.clone(), head).err(),
+            Some(StoreError::Refused)
+        );
+    }
+    assert_eq!(bootstrap.revision, 0);
+}
+
+#[test]
+fn older_rows_that_change_are_found_by_the_full_replay_at_reopen() {
+    let (trust, key, _) = fixture_registered();
+    let root = root();
+    let mut store = AuthorityStoreRegistered::create_new(fd(&root), trust.clone()).unwrap();
+    store
+        .admit_verified(&policy(&trust, &key, 3, 4, 5, 0, true))
+        .unwrap();
+    let behind_root = fd(&root);
+    let behind = Connection::open(&behind_root).unwrap();
+    behind
+        .execute("UPDATE entries SET signature=zeroblob(64) WHERE seq=1")
+        .unwrap();
+    drop(behind);
+    // The head is intact, so the owner goes on from what it verified.
+    let two = store
+        .admit_verified(&policy(&trust, &key, 3, 4, 6, 1, false))
+        .unwrap()
+        .checkpoint;
+    drop(store);
+    assert_eq!(
+        AuthorityStoreRegistered::open_existing(fd(&root), trust, two).err(),
+        Some(StoreError::Refused)
+    );
+}
+
+#[test]
+fn the_owner_connection_keeps_every_other_connection_from_writing() {
+    let (trust, key, _) = fixture_registered();
+    let root = root();
+    let bootstrap = trust.bootstrap_checkpoint().unwrap();
+    let store = AuthorityStoreRegistered::create_new(fd(&root), trust.clone()).unwrap();
+    drop(store);
+    let mut owner =
+        AuthorityStoreRegistered::open_exclusive(fd(&root), trust.clone(), bootstrap).unwrap();
+    owner
+        .admit_verified(&policy(&trust, &key, 3, 4, 5, 0, true))
+        .unwrap();
+    let other_root = fd(&root);
+    let other = Connection::open(&other_root).unwrap();
+    assert!(other.execute("BEGIN IMMEDIATE").is_err());
+    assert!(other.execute("SELECT count(*) FROM entries").is_err());
+    assert!(AuthorityStoreRegistered::open_exclusive(fd(&root), trust.clone(), bootstrap).is_err());
+    assert!(AuthorityStoreRegistered::open_existing(fd(&root), trust.clone(), bootstrap).is_err());
+    drop(owner);
+    other.execute("BEGIN IMMEDIATE").unwrap();
+    other.execute("ROLLBACK").unwrap();
+}

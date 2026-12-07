@@ -185,6 +185,18 @@ impl AuthorityStoreRegistered {
             }))
     }
 
+    /// `admit_with_checkpoint`, deciding from the verified state this handle
+    /// holds instead of replaying the stored history. The stored head has to
+    /// be the one this handle last verified: otherwise nothing is admitted,
+    /// `Unavailable` comes back, and `needs_reopen` is true. Open the handle
+    /// with `open_exclusive`, so that nothing else can change the head.
+    pub(crate) fn admit_verified(
+        &mut self,
+        request: &RegisteredRequest,
+    ) -> Result<Admitted, Rejected> {
+        self.admit_by(request, Some(RegisteredAuthority::clone))
+    }
+
     pub(crate) fn binding_is_active(
         &mut self,
         organization: &OrganizationId,

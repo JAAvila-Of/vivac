@@ -122,6 +122,8 @@ struct Plan {
     limits: Option<Limits>,
     hook: Option<fn(FaultPoint) -> bool>,
     reopen_gate: Option<&'static AtomicBool>,
+    /// Open the store without the exclusive lock.
+    shared: bool,
 }
 
 fn unique(prefix: &str) -> PathBuf {
@@ -165,7 +167,11 @@ impl Harness {
     /// Starts a server on an initialised state directory.
     fn launch(directory: &Path, plan: Plan) -> Result<Server, crate::failure::Failure> {
         let identity = identity::Identity::load(directory).unwrap();
-        let (mut inner, retain, expected) = state::open(directory)?;
+        let (mut inner, retain, expected) = if plan.shared {
+            state::open_shared(directory)?
+        } else {
+            state::open(directory)?
+        };
         let hook = plan.hook;
         let gate = plan.reopen_gate;
         let opened = AtomicBool::new(false);
@@ -939,7 +945,10 @@ fn the_latency_and_memory_of_admission_are_recorded() {
     let mut client = harness.session(Who::First);
     let (before, _) = memory();
     let mut micros = Vec::new();
-    let count = 200_u64;
+    let count = std::env::var("VIVAC_MEASURE_ADMISSIONS")
+        .ok()
+        .and_then(|text| text.parse::<u64>().ok())
+        .unwrap_or(200);
     for index in 0..count {
         let frame = submit_policy(Who::First, 1000 + index, index, own_device(index % 2 == 0));
         let started = Instant::now();
@@ -948,10 +957,22 @@ fn the_latency_and_memory_of_admission_are_recorded() {
         micros.push(started.elapsed().as_micros() as u64);
     }
     let (after, high_water) = memory();
+    // The median of the first and of the last ten: what an admission costs
+    // on a short history and on a long one.
+    let median = |window: &[u64]| {
+        let mut sorted = window.to_vec();
+        sorted.sort_unstable();
+        sorted[sorted.len() / 2]
+    };
+    let width = micros.len().min(10);
+    let (early, late) = (
+        median(&micros[..width]),
+        median(&micros[micros.len() - width..]),
+    );
     micros.sort_unstable();
     let at = |rank: f64| micros[((micros.len() as f64 * rank) as usize).min(micros.len() - 1)];
     let text = format!(
-        "admissions {count}\nlatency_us p50 {} p90 {} p99 {} max {}\nrss_kb before {before} after {after} high_water {high_water}\n",
+        "admissions {count}\nfirst_ten_p50_us {early} last_ten_p50_us {late}\nlatency_us p50 {} p90 {} p99 {} max {}\nrss_kb before {before} after {after} high_water {high_water}\n",
         at(0.5),
         at(0.9),
         at(0.99),
@@ -960,6 +981,47 @@ fn the_latency_and_memory_of_admission_are_recorded() {
     let path: &Path = &std::env::temp_dir().join("vivac-admission-measurement.txt");
     fs::write(path, &text).unwrap();
     println!("{text}recorded in {}", path.display());
+}
+
+#[test]
+fn a_stored_head_the_owner_did_not_write_stops_admissions_until_it_reads_the_store_again() {
+    let harness = Harness::build(Plan {
+        shared: true,
+        ..Plan::default()
+    });
+    let store = harness.directory.join("store");
+    let mut author = harness.session(Who::First);
+    author
+        .send(&submit_policy(Who::First, 90, 0, own_device(true)))
+        .unwrap();
+    assert_eq!(revision(outcome(author.recv())), 1);
+    crate::durable::execute_behind(&store, "UPDATE meta SET revision=revision+1").unwrap();
+    author
+        .send(&submit_policy(Who::First, 91, 1, own_device(false)))
+        .unwrap();
+    assert!(matches!(outcome(author.recv()), Verdict::Unavailable(_)));
+    expect_close(&mut author, CloseReason::ServerUnavailable);
+    assert_eq!(
+        state::read_checkpoint(&harness.directory).unwrap().revision,
+        1
+    );
+    // Replaying the whole history refuses the diverged head, and accepts the real one.
+    assert!(harness.open(Who::First).is_err());
+    crate::durable::execute_behind(&store, "UPDATE meta SET revision=revision-1").unwrap();
+    let mut again = retry_session(&harness, Who::First);
+    again
+        .send(&submit_policy(Who::First, 91, 1, own_device(false)))
+        .unwrap();
+    assert_eq!(revision(outcome(again.recv())), 2);
+}
+
+#[test]
+fn while_the_owner_runs_no_other_connection_can_write_to_the_store() {
+    let harness = Harness::start();
+    let store = harness.directory.join("store");
+    assert!(crate::durable::execute_behind(&store, "BEGIN IMMEDIATE").is_err());
+    first_admission(&harness);
+    assert!(crate::durable::execute_behind(&store, "BEGIN IMMEDIATE").is_err());
 }
 
 fn first_admission(harness: &Harness) {

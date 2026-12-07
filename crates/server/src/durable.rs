@@ -139,12 +139,17 @@ impl From<StoreError> for Rejected {
     }
 }
 
+/// How the owner copies its verified authority to decide on the copy.
+type CopyAuthority<P> = fn(&<P as Profile>::Authority) -> <P as Profile>::Authority;
+
 /// What one admission leaves behind once its transaction commits.
 struct Applied<P: Profile> {
     outcome: Outcome,
     reported: Checkpoint,
     current: Checkpoint,
-    verified: Verified<P>,
+    authority: P::Authority,
+    /// The digest of the revision this admission added, if it added one.
+    appended: Option<[u8; 32]>,
 }
 
 /// What the last verified read or admission produced, kept in memory by the
@@ -297,12 +302,36 @@ impl<P: Profile> ProfileStore<P> {
         trust: P::Trust,
         expected: Checkpoint,
     ) -> StoreResult<Self> {
+        Self::open_with(root, trust, expected, false)
+    }
+
+    /// `open_existing` for the one owner of the store: the connection keeps
+    /// an exclusive lock until it closes, so no other process can write
+    /// while the owner decides from memory. It fails if another handle
+    /// holds the store.
+    pub(crate) fn open_exclusive(
+        root: Root,
+        trust: P::Trust,
+        expected: Checkpoint,
+    ) -> StoreResult<Self> {
+        Self::open_with(root, trust, expected, true)
+    }
+
+    fn open_with(
+        root: Root,
+        trust: P::Trust,
+        expected: Checkpoint,
+        exclusive: bool,
+    ) -> StoreResult<Self> {
         P::bootstrap_checkpoint(&trust)?;
         let root_identity = validate_root(&root)?;
         validate_shape(&root, true)?;
         let database_identity = validate_database(&root, true)?;
         let database = Connection::open(&root)?;
         database.validate_existing_header()?;
+        if exclusive {
+            database.lock_exclusive()?;
+        }
         let mut store = Self {
             database,
             root,
@@ -322,6 +351,12 @@ impl<P: Profile> ProfileStore<P> {
 
     pub(crate) fn set_fault_hook(&mut self, fault: Option<fn(FaultPoint) -> bool>) {
         self.fault = fault;
+    }
+
+    /// True once the handle refuses all work, because its verified state can
+    /// no longer be trusted: the owner has to open the store again.
+    pub(crate) fn needs_reopen(&self) -> bool {
+        self.poisoned
     }
 
     fn fault(&self, point: FaultPoint) -> bool {
@@ -344,13 +379,32 @@ impl<P: Profile> ProfileStore<P> {
         &mut self,
         request: &P::SignedRequest,
     ) -> Result<Admitted, Rejected> {
+        self.admit_by(request, None)
+    }
+
+    /// Admits one request and commits it, deciding either by replaying the
+    /// stored history or, when given the way to copy an authority,
+    /// from the verified state the owner holds.
+    fn admit_by(
+        &mut self,
+        request: &P::SignedRequest,
+        from_memory: Option<CopyAuthority<P>>,
+    ) -> Result<Admitted, Rejected> {
         self.validate_files()?;
         self.database
             .execute("BEGIN IMMEDIATE")
             .map_err(|_| StoreError::Unpublished)?;
         let mut transaction = Transaction::new(&self.database);
-        match self.apply_in_transaction(request) {
-            Ok(applied) => {
+        let decided = match from_memory {
+            Some(copy) => self
+                .apply_from_memory(request, copy)
+                .map(|applied| (applied, None)),
+            None => self
+                .apply_in_transaction(request)
+                .map(|(applied, digests)| (applied, Some(digests))),
+        };
+        match decided {
+            Ok((applied, replayed)) => {
                 if self.fault(FaultPoint::BeforeCommit) {
                     self.rollback()?;
                     return Err(StoreError::Unpublished.into());
@@ -364,8 +418,22 @@ impl<P: Profile> ProfileStore<P> {
                     self.poisoned = true;
                     return Err(StoreError::CommitUnknown.into());
                 }
+                let mut digests = match replayed {
+                    Some(digests) => digests,
+                    None => match self.verified.take() {
+                        Some(verified) => verified.digests,
+                        None => {
+                            self.poisoned = true;
+                            return Err(StoreError::CommitUnknown.into());
+                        }
+                    },
+                };
+                digests.extend(applied.appended);
                 self.expected = applied.current;
-                self.verified = Some(applied.verified);
+                self.verified = Some(Verified {
+                    authority: applied.authority,
+                    digests,
+                });
                 Ok(Admitted {
                     outcome: applied.outcome,
                     checkpoint: applied.reported,
@@ -385,17 +453,84 @@ impl<P: Profile> ProfileStore<P> {
         // A caller that commits on its own never refreshes the retained state.
         self.verified = None;
         self.apply_in_transaction(request)
-            .map(|applied| (applied.outcome, applied.current))
+            .map(|(applied, _)| (applied.outcome, applied.current))
             .map_err(|rejected| match rejected {
                 Rejected::Conflict => StoreError::Refused,
                 Rejected::Store(error) => error,
             })
     }
 
-    fn apply_in_transaction(&mut self, request: &P::SignedRequest) -> Result<Applied<P>, Rejected> {
+    fn apply_in_transaction(
+        &mut self,
+        request: &P::SignedRequest,
+    ) -> Result<(Applied<P>, Vec<[u8; 32]>), Rejected> {
         self.validate_files()?;
-        let (mut authority, current, mut digests) = self.replay_verified()?;
+        let (authority, current, digests) = self.replay_verified()?;
         self.expected = current;
+        let applied = self.apply_to(request, authority, current, &digests)?;
+        Ok((applied, digests))
+    }
+
+    /// Decides against the verified state the owner already holds, after the
+    /// stored head has been checked against it. A head that differs, or no
+    /// verified state at all, admits nothing and leaves the handle unusable
+    /// until the owner opens the store again and replays it in full.
+    fn apply_from_memory(
+        &mut self,
+        request: &P::SignedRequest,
+        copy: CopyAuthority<P>,
+    ) -> Result<Applied<P>, Rejected> {
+        self.validate_files()?;
+        let Some(verified) = self.verified.as_ref() else {
+            self.poisoned = true;
+            return Err(StoreError::Unavailable.into());
+        };
+        let Some(&digest) = verified.digests.last() else {
+            self.poisoned = true;
+            return Err(StoreError::Unavailable.into());
+        };
+        let current = Checkpoint {
+            revision: verified.digests.len() as u64 - 1,
+            digest,
+        };
+        if self.stored_head()? != current {
+            self.poisoned = true;
+            return Err(StoreError::Unavailable.into());
+        }
+        let authority = copy(&verified.authority);
+        self.expected = current;
+        let Some(verified) = self.verified.take() else {
+            return Err(StoreError::Unavailable.into());
+        };
+        let applied = self.apply_to(request, authority, current, &verified.digests);
+        self.verified = Some(verified);
+        applied
+    }
+
+    fn stored_head(&self) -> StoreResult<Checkpoint> {
+        let mut row = self
+            .database
+            .prepare("SELECT revision,head FROM meta WHERE singleton=1")?;
+        if !row.row()? {
+            return Err(StoreError::Refused);
+        }
+        let head = Checkpoint {
+            revision: row.integer(0)?,
+            digest: row
+                .blob(1, 32)?
+                .try_into()
+                .map_err(|_| StoreError::Refused)?,
+        };
+        Ok(head)
+    }
+
+    fn apply_to(
+        &mut self,
+        request: &P::SignedRequest,
+        mut authority: P::Authority,
+        current: Checkpoint,
+        digests: &[[u8; 32]],
+    ) -> Result<Applied<P>, Rejected> {
         let outcome = P::apply_classified(&self.trust, &mut authority, request, current)?;
         if outcome.admission == Admission::Historical {
             let digest = usize::try_from(outcome.revision)
@@ -410,7 +545,8 @@ impl<P: Profile> ProfileStore<P> {
                     digest,
                 },
                 current,
-                verified: Verified { authority, digests },
+                authority,
+                appended: None,
             });
         }
         let bytes = P::canonical_bytes(request);
@@ -435,12 +571,12 @@ impl<P: Profile> ProfileStore<P> {
         update.done().map_err(|_| StoreError::Unpublished)?;
         drop(update);
         self.validate_files()?;
-        digests.push(checkpoint.digest);
         Ok(Applied {
             outcome,
             reported: checkpoint,
             current: checkpoint,
-            verified: Verified { authority, digests },
+            authority,
+            appended: Some(checkpoint.digest),
         })
     }
 
@@ -676,6 +812,15 @@ fn advance(previous: Checkpoint, request: &[u8], signature: &[u8; 64]) -> Checkp
     }
 }
 
+/// Runs one statement on a connection of its own, as another writer would.
+#[cfg(test)]
+pub(crate) fn execute_behind(directory: &std::path::Path, text: &str) -> StoreResult<()> {
+    let root: Root = std::fs::File::open(directory)
+        .map_err(|_| StoreError::Unavailable)?
+        .into();
+    Connection::open(&root)?.execute(text)
+}
+
 struct Connection(*mut sql::sqlite3);
 
 struct Transaction {
@@ -786,6 +931,13 @@ impl Connection {
             return Err(StoreError::Unavailable);
         }
         Ok(connection)
+    }
+
+    /// Takes the exclusive lock now and keeps it until the connection closes.
+    fn lock_exclusive(&self) -> StoreResult<()> {
+        self.execute("PRAGMA locking_mode=EXCLUSIVE")?;
+        self.execute("BEGIN EXCLUSIVE")?;
+        self.execute("COMMIT")
     }
 
     fn configure(&self, creating: bool) -> StoreResult<()> {

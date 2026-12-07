@@ -127,6 +127,18 @@ fn create_store(_state: &Path, _fixture: &Path) -> Result<(), Failure> {
 /// Opens the store the state holds, with the way to open it again.
 #[cfg(any(test, feature = "fixture-trust"))]
 pub(crate) fn open(state: &Path) -> Result<(Reopen, Retain, Checkpoint), Failure> {
+    open_as(state, true)
+}
+
+/// `open`, without the exclusive lock: for tests that change the store from
+/// another connection while the owner runs.
+#[cfg(test)]
+pub(crate) fn open_shared(state: &Path) -> Result<(Reopen, Retain, Checkpoint), Failure> {
+    open_as(state, false)
+}
+
+#[cfg(any(test, feature = "fixture-trust"))]
+fn open_as(state: &Path, exclusive: bool) -> Result<(Reopen, Retain, Checkpoint), Failure> {
     use std::fs::File;
 
     use crate::durable::AuthorityStoreRegistered;
@@ -147,7 +159,11 @@ pub(crate) fn open(state: &Path) -> Result<(Reopen, Retain, Checkpoint), Failure
         move |expected| {
             let root =
                 File::open(&directory).map_err(|_| crate::durable::StoreError::Unavailable)?;
-            AuthorityStoreRegistered::open_existing(root.into(), trust.clone(), expected)
+            if exclusive {
+                AuthorityStoreRegistered::open_exclusive(root.into(), trust.clone(), expected)
+            } else {
+                AuthorityStoreRegistered::open_existing(root.into(), trust.clone(), expected)
+            }
         }
     };
     let retain = move |checkpoint| write_checkpoint(&kept, checkpoint);
