@@ -367,6 +367,11 @@ TLS channel, and frames that carry signed changes. `vivac-server` serves it on L
 fixture trust only, in the version the next paragraph names; it is not a
 deployable service.
 
+The [bootstrap profile](TEAM-BOOTSTRAP-PROFILE.md) fixes the first organization
+administrator's ceremony: the organization root key, the proposal, both acceptances,
+the passkey and a code-unlocked bootstrap channel. It is a proposal under review and
+is not implemented.
+
 The [checkpoint-binding profile](TEAM-CHECKPOINT-BINDING.md) adds the
 predecessor's checkpoint digest to both signed request kinds, with a storage
 format and a transport version that admit only them. `vivac-server`
