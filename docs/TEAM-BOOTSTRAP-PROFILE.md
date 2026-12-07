@@ -14,8 +14,12 @@ authorizes it.
 
 - **The organization root key** is an Ed25519 key that the founder's trusted client
   creates in native custody, separate from any device key. It signs only the
-  organization-acceptance message below; a trusted client refuses any other domain
-  with it, and refuses that domain with a device key.
+  organization-acceptance message below, and, where a platform's custody proves
+  possession of every key it holds, that custody's own possession proofs (on Linux,
+  the creation binding and the endpoint proof), whose domains cannot be read as a team
+  message. A trusted client refuses any other domain with it, and refuses the
+  organization-acceptance domain with a device key. This separation is correctness
+  inside the trusted client, not a barrier against another process of the same user.
 - **Its trust comes from the organization, not from Vivac.** The founder publishes the
   root key's fingerprint through a channel the organization controls (an internal
   document, the team's chat), and every member compares it in full when joining.
