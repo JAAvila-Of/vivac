@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use super::*;
 
+pub mod bound;
 pub mod registry;
 
 #[cfg(test)]
@@ -231,13 +232,21 @@ impl SignedAuthorityV2 {
         device: &KnownDevice,
     ) -> std::result::Result<Outcome, Rejection> {
         signed.verify(device)?;
-        let request = &signed.request;
+        self.apply_verified(&signed.request, device.key.to_bytes())
+    }
+
+    /// The decision after the signature has been verified against `key`.
+    pub fn apply_verified(
+        &mut self,
+        request: &DeviceRequestV2,
+        key: [u8; 32],
+    ) -> std::result::Result<Outcome, Rejection> {
         if request.organization != self.core.organization {
             return Err(Refused.into());
         }
         let actor = self.core.active(&request.actor)?;
         if let Some(receipt) = self.receipts.get(&request.operation) {
-            return if receipt.request == *request && receipt.key == device.key.to_bytes() {
+            return if receipt.request == *request && receipt.key == key {
                 Ok(Outcome {
                     admission: Admission::Historical,
                     revision: receipt.revision,
@@ -292,7 +301,7 @@ impl SignedAuthorityV2 {
             request.operation.clone(),
             SignedReceiptV2 {
                 request: request.clone(),
-                key: device.key.to_bytes(),
+                key,
                 revision,
             },
         );
