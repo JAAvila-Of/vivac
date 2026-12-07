@@ -10,9 +10,10 @@ admitted transition to bind its predecessor; a revision number alone does not.
 
 This profile adds the predecessor's checkpoint digest to the signed bytes, in new
 versions of both request kinds, a new storage format that admits only them, and a
-new version of the [transport](TEAM-TRANSPORT.md). Nothing here is implemented
-yet. It is written for review before implementation, like the contracts it
-extends.
+new version of the [transport](TEAM-TRANSPORT.md). `vivac-server`
+implements it on Linux with fixture trust only: it serves transport version 2
+over a format-6 store and nothing else, and the client library and the
+laboratory client follow the stop rule below. It is not a deployable service.
 
 ## The bound digest
 

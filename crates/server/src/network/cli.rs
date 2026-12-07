@@ -140,7 +140,17 @@ fn run(state: &std::path::Path, listen: SocketAddr, limits: Limits) -> Result<()
     let listener = TcpListener::bind(listen)
         .map_err(|error| Failure(format!("cannot listen on {listen}: {}", error.kind())))?;
     let signals = Signals::install()?;
-    let mut server = Server::start(listener, &identity, open, retain, expected, limits)?;
+    #[cfg(feature = "fork-lab")]
+    super::forged_digest::from_environment();
+    let mut server = Server::start(
+        listener,
+        &identity,
+        open,
+        retain,
+        super::standard_error(),
+        expected,
+        limits,
+    )?;
     let _ = writeln!(std::io::stdout(), "listening on {}", server.address());
     signals.wait();
     server.stop();

@@ -2,8 +2,10 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use ed25519_dalek::SigningKey;
-use vivac_team_core::signed::v2::{DeviceRequestV2, SignedAuthorityV2, SignedRequestV2, V2Action};
+use vivac_team_core::signed::v2::bound::{BoundAuthority, ChangeRequestV3, SignedChangeV3};
+use vivac_team_core::signed::v2::V2Action;
 use vivac_team_core::signed::KnownDevice;
+use vivac_team_core::transport::Notice;
 use vivac_team_core::{
     Admission, CredentialId, DeviceId, OperationId, OrganizationId, PrincipalId, MAX_OPERATIONS,
 };
@@ -182,16 +184,22 @@ fn a_run_stays_inside_the_operation_budget() {
 fn a_built_request_decodes_and_verifies_as_the_device_that_signed_it() {
     let identity = fixture::identity(2).unwrap();
     let key = SigningKey::from_bytes(&fixture::seed(2).unwrap());
-    let request = plan::build(&identity, &key, 2, 7, 41).unwrap();
-    let parsed = DeviceRequestV2::parse_canonical(&request.bytes).unwrap();
-    assert_eq!(parsed.base_revision, 41);
-    assert_eq!(parsed.device, identity.device);
-    assert_eq!(parsed.credential, identity.credential);
+    let at = Notice {
+        revision: 41,
+        digest: [7; 32],
+    };
+    let request = plan::build(&identity, &key, 2, 7, at).unwrap();
+    assert_eq!(request.at, at);
+    let parsed = ChangeRequestV3::parse_canonical(&request.bytes).unwrap();
+    assert_eq!(parsed.request.base_revision, 41);
+    assert_eq!(parsed.expected_digest, [7; 32]);
+    assert_eq!(parsed.request.device, identity.device);
+    assert_eq!(parsed.request.credential, identity.credential);
     assert_eq!(
-        parsed.operation.as_str(),
+        parsed.request.operation.as_str(),
         fixture::number(plan::operation_number(2, 7))
     );
-    let signed = SignedRequestV2 {
+    let signed = SignedChangeV3 {
         request: parsed,
         signature: request.signature,
     };
@@ -203,49 +211,72 @@ fn a_built_request_decodes_and_verifies_as_the_device_that_signed_it() {
 fn the_same_inputs_make_the_same_bytes() {
     let identity = fixture::identity(1).unwrap();
     let key = SigningKey::from_bytes(&fixture::seed(1).unwrap());
-    let first = plan::build(&identity, &key, 1, 3, 9).unwrap();
-    let again = plan::build(&identity, &key, 1, 3, 9).unwrap();
-    let rebased = plan::build(&identity, &key, 1, 3, 10).unwrap();
+    let at = |revision, byte| Notice {
+        revision,
+        digest: [byte; 32],
+    };
+    let first = plan::build(&identity, &key, 1, 3, at(9, 1)).unwrap();
+    let again = plan::build(&identity, &key, 1, 3, at(9, 1)).unwrap();
+    let rebased = plan::build(&identity, &key, 1, 3, at(10, 1)).unwrap();
+    let other_digest = plan::build(&identity, &key, 1, 3, at(9, 2)).unwrap();
     assert_eq!(first.bytes, again.bytes);
     assert_eq!(first.signature, again.signature);
     assert_ne!(first.bytes, rebased.bytes);
+    assert_ne!(first.bytes, other_digest.bytes);
+    assert_ne!(first.signature, other_digest.signature);
 }
 
 #[test]
 fn the_authority_admits_the_whole_planned_run_and_then_refuses() {
     let identity = fixture::identity(1).unwrap();
     let key = SigningKey::from_bytes(&fixture::seed(1).unwrap());
-    let mut authority = SignedAuthorityV2::bootstrap(
+    let mut authority = BoundAuthority::bootstrap_fixture(
         identity.organization.clone(),
         identity.principal.clone(),
         identity.principal.clone(),
+        vec![known(1)],
     )
     .unwrap();
-    let device = known(1);
+    // A history of arbitrary distinct digests: the authority only compares them.
+    let digest = |revision: u64| {
+        let mut digest = [0_u8; 32];
+        digest[..8].copy_from_slice(&revision.to_be_bytes());
+        digest
+    };
+    let mut digests = vec![digest(0)];
     let mut kinds = BTreeSet::new();
     for index in 0..MAX_OPERATIONS as u64 {
         let base = authority.revision();
-        let request = plan::build(&identity, &key, 1, index, base).unwrap();
-        let parsed = DeviceRequestV2::parse_canonical(&request.bytes).unwrap();
-        if let V2Action::SetOwnAdditionalDevice { enabled, .. } = &parsed.action {
+        let at = Notice {
+            revision: base,
+            digest: digests[base as usize],
+        };
+        let request = plan::build(&identity, &key, 1, index, at).unwrap();
+        let parsed = ChangeRequestV3::parse_canonical(&request.bytes).unwrap();
+        if let V2Action::SetOwnAdditionalDevice { enabled, .. } = &parsed.request.action {
             kinds.insert(*enabled);
         }
-        let signed = SignedRequestV2 {
+        let signed = SignedChangeV3 {
             request: parsed,
             signature: request.signature,
         };
-        let outcome = authority.apply_signed(&signed, &device).unwrap();
+        let outcome = authority.apply_change(&signed, &digests).unwrap();
         assert_eq!(outcome.admission, Admission::NewlyAdmitted);
         assert_eq!(outcome.revision, base + 1);
+        digests.push(digest(base + 1));
     }
     assert_eq!(kinds.len(), 2);
     let base = authority.revision();
-    let extra = plan::build(&identity, &key, 1, MAX_OPERATIONS as u64, base).unwrap();
-    let signed = SignedRequestV2 {
-        request: DeviceRequestV2::parse_canonical(&extra.bytes).unwrap(),
+    let at = Notice {
+        revision: base,
+        digest: digests[base as usize],
+    };
+    let extra = plan::build(&identity, &key, 1, MAX_OPERATIONS as u64, at).unwrap();
+    let signed = SignedChangeV3 {
+        request: ChangeRequestV3::parse_canonical(&extra.bytes).unwrap(),
         signature: extra.signature,
     };
-    assert!(authority.apply_signed(&signed, &device).is_err());
+    assert!(authority.apply_change(&signed, &digests).is_err());
 }
 
 #[test]
@@ -318,6 +349,8 @@ fn only_a_connection_that_can_recover_is_retried() {
 
     use crate::link::{error_name, retryable};
 
+    assert!(!retryable(&Error::Fork));
+    assert_eq!(error_name(&Error::Fork), "fork");
     assert!(retryable(&Error::Lost));
     assert!(retryable(&Error::TimedOut));
     assert!(retryable(&Error::Closed(CloseReason::from_byte(4))));

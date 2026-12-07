@@ -36,8 +36,13 @@ pub enum Error {
     Liveness,
     /// The signer refused.
     Signer,
-    /// The request does not fit in a frame.
+    /// The request does not fit in a frame, or is not one of the kinds that
+    /// transport version 2 carries.
     Request,
+    /// An Outcome or a notice reported, at the revision a request was signed
+    /// for, a digest other than the one it signed. The caller must not rebuild
+    /// or sign again: the cause cannot be settled from this side.
+    Fork,
 }
 
 impl fmt::Display for Error {
@@ -54,7 +59,10 @@ impl fmt::Display for Error {
             Self::Violation(_) => out.write_str("the server broke the profile"),
             Self::Liveness => out.write_str("the server did not answer in time"),
             Self::Signer => out.write_str("the signer declined"),
-            Self::Request => out.write_str("the request does not fit in a frame"),
+            Self::Request => out.write_str("the request cannot be sent in this transport version"),
+            Self::Fork => out.write_str(
+                "the server reported a different history for the point this request was signed for; the cause cannot be settled from this side",
+            ),
         }
     }
 }

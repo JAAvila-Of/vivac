@@ -1,9 +1,15 @@
 # vivac-server
 
 The organization's coordinator. On Linux it serves the [team transport
-profile](../../docs/TEAM-TRANSPORT.md): TLS 1.3 with a pinned server key, device
-sessions bound to the TLS channel, and signed authority changes admitted into the
-durable store by a single owner thread.
+profile](../../docs/TEAM-TRANSPORT.md) in the version the [checkpoint-binding
+profile](../../docs/TEAM-CHECKPOINT-BINDING.md#transport-version-two) defines:
+TLS 1.3 with a pinned server key, device sessions bound to the TLS channel, and
+signed authority changes admitted into the durable store by a single owner
+thread. Each change is signed for the revision and checkpoint digest of the
+history it extends, so the store is format 6 and the transport is version 2:
+ALPN `vivac-team/2` is the only name offered, and Submit kinds 4 (change,
+version three) and 5 (credential revocation, version two) are the only ones
+decoded. Kinds 2 and 3 of the earlier version are answered with result code 3.
 
 It is not a deployable service yet. No first-trust bootstrap exists, so a store
 can only be created from published test fixtures, with the non-default
@@ -17,6 +23,20 @@ Outside Linux the binary reports that its store is unsupported and exits.
   until interrupted, finishing the admission in progress. It keeps the last
   accepted checkpoint beside the store and refuses to start on an older or
   different history.
+
+A request signed for a history this store does not hold is refused with result
+code 3, whether its revision is the current one, an older one or one the store has
+not reached. The server counts these refusals apart from policy refusals and
+conflicts and writes one line for each to its standard error, naming the reason
+and the count and nothing of the request. Only the fork at the client's own
+revision is visible to the client, which stops there; the others reach it as an
+ordinary refusal.
+
+The non-default `fork-lab` feature is for the acceptance bench alone. A process
+built with it and started with `VIVAC_FORK_LAB=lie` in its environment shows
+sessions a digest it does not hold in Session and Advanced, so a client that signs
+for what it was shown meets another digest in its Outcome. Admission is unchanged:
+nothing signed for the shown digest is admitted. Never part of a release build.
 
 The durable module is included only here, outside the product's runtime and
 artifact SQLite process. The product's manifest and dependency policy remain

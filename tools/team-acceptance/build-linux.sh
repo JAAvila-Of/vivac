@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# Builds the two Linux binaries the acceptance runs need, statically linked
+# Builds the three Linux binaries the acceptance runs need, statically linked
 # for x86_64-unknown-linux-musl, inside a rust:1.89 container:
 #
 #   vivac-server              with the fixture-trust feature
 #   vivac-team-acceptance
+#   vivac-server-fork-lab     the same server, also with the fork-lab feature,
+#                             which can show sessions a digest it does not hold
+#                             (only the fork scenario starts it)
 #
 #   build-linux.sh <out-dir> [<repository-dir>]
 #
@@ -11,8 +14,9 @@
 # container's own filesystem, so nothing is written but <out-dir>. The musl
 # target and musl-tools are installed inside the container only.
 #
-# The server binary this makes can create state from a published fixture,
-# which a release never does. Never deploy it as a service.
+# The server binaries this makes can create state from a published fixture,
+# which a release never does, and one of them can lie on request. Never
+# deploy either as a service.
 
 set -eu
 
@@ -52,8 +56,12 @@ docker run --rm \
     for name in vivac-server vivac-team-acceptance; do
       cp "/build/$TARGET/release/$name" "/out/$name"
     done
-    (cd /out && sha256sum vivac-server vivac-team-acceptance >SHA256SUMS)
-    chown "$OWNER" /out/vivac-server /out/vivac-team-acceptance /out/SHA256SUMS
+    cargo build --release --locked --target "$TARGET" \
+      -p vivac-server \
+      --features vivac-server/fixture-trust,vivac-server/fork-lab
+    cp "/build/$TARGET/release/vivac-server" /out/vivac-server-fork-lab
+    (cd /out && sha256sum vivac-server vivac-team-acceptance vivac-server-fork-lab >SHA256SUMS)
+    chown "$OWNER" /out/vivac-server /out/vivac-team-acceptance /out/vivac-server-fork-lab /out/SHA256SUMS
   '
 
-echo "built $OUT/vivac-server and $OUT/vivac-team-acceptance for $TARGET"
+echo "built $OUT/vivac-server, $OUT/vivac-team-acceptance and $OUT/vivac-server-fork-lab for $TARGET"

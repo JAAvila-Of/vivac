@@ -31,8 +31,8 @@ set -f
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-ALL_SCENARIOS="concurrent-clients kill-loop old-store-copy interceptor measurement"
-SCENARIO_FILES="lib.sh server.sh relay.sh concurrent-clients.sh kill-loop.sh old-store-copy.sh interceptor.sh measurement.sh"
+ALL_SCENARIOS="concurrent-clients kill-loop old-store-copy interceptor measurement fork"
+SCENARIO_FILES="lib.sh server.sh relay.sh concurrent-clients.sh kill-loop.sh old-store-copy.sh interceptor.sh measurement.sh fork.sh"
 SSH_BASE="-o BatchMode=yes -o ConnectTimeout=10 -o LogLevel=ERROR"
 
 say() { printf '%s\n' "$*" >&2; }
@@ -42,14 +42,14 @@ usage() {
   cat >&2 <<'USAGE'
 usage: orchestrate.sh --bin <dir> --server <ssh-target> --listen <addr> --out <dir> [options]
 
-  --bin <dir>                 vivac-server and vivac-team-acceptance built for the server host
+  --bin <dir>                 vivac-server, vivac-team-acceptance and vivac-server-fork-lab built for the server host
   --server <ssh-target>       [user@]host that runs the server and the scenario scripts
   --listen <addr>             address the server binds there
   --out <dir>                 where the run directories are collected; made if absent
   --ssh-opts "<words>"        ssh options for the server host, split on spaces
   --server-addr <addr>        address clients use for the server, default --listen
   --server-work <dir>         working directory on the server host, default vivac-f2a-<id>
-  --scenarios "<names>"       default: concurrent-clients kill-loop old-store-copy interceptor measurement
+  --scenarios "<names>"       default: concurrent-clients kill-loop old-store-copy interceptor measurement fork
   --opts <name>="<words>"     options for one scenario, for example --opts kill-loop="--kills 5"
   --docker-network <name>     network for docker: clients
   --docker-prefix <prefix>    prefix for container names, default vivac-f2a-
@@ -129,6 +129,9 @@ done
 for name in vivac-server vivac-team-acceptance; do
   [ -f "$BIN/$name" ] || die "$BIN/$name is missing"
 done
+case " $SCENARIOS " in
+  *" fork "*) [ -f "$BIN/vivac-server-fork-lab" ] || die "$BIN/vivac-server-fork-lab is missing, and the fork scenario needs it" ;;
+esac
 BIN=$(cd "$BIN" && pwd)
 [ -n "$SERVER_ADDR" ] || SERVER_ADDR=$LISTEN
 case "$SERVER_ADDR" in
@@ -229,9 +232,11 @@ setup_server() {
     || die "cannot create $base on the server host (it must not exist yet)"
   SERVER_MADE=1
   server_ssh "mkdir $WORKDIR/bin $WORKDIR/scripts $WORKDIR/spool $WORKDIR/runs" || die "cannot prepare $WORKDIR"
-  send "$BIN" "vivac-server vivac-team-acceptance" server_ssh "tar -C $WORKDIR/bin -xf -" || die "cannot copy the binaries"
+  binaries="vivac-server vivac-team-acceptance"
+  [ ! -f "$BIN/vivac-server-fork-lab" ] || binaries="$binaries vivac-server-fork-lab"
+  send "$BIN" "$binaries" server_ssh "tar -C $WORKDIR/bin -xf -" || die "cannot copy the binaries"
   send "$HERE" "$SCENARIO_FILES" server_ssh "tar -C $WORKDIR/scripts -xf -" || die "cannot copy the scripts"
-  fixed=$(server_ssh "for file in $WORKDIR/bin/vivac-server $WORKDIR/bin/vivac-team-acceptance $WORKDIR/scripts/*.sh; do [ -x \$file ] || { chmod u+x \$file; echo \$file; }; done")
+  fixed=$(server_ssh "for file in $WORKDIR/bin/vivac-server* $WORKDIR/bin/vivac-team-acceptance $WORKDIR/scripts/*.sh; do [ -x \$file ] || { chmod u+x \$file; echo \$file; }; done")
   [ -z "$fixed" ] || say "restored the executable bit that the archive lost: $(echo $fixed)"
 }
 
