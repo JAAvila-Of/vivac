@@ -118,10 +118,12 @@ A receiver closes the connection with reason 1 on any of these:
 - a second Submit before its Outcome;
 - a Pong that does not answer the outstanding Ping.
 
-The revision and digest a client receives on one connection never decrease
-across Session, Advanced and Outcome codes 0, 2, 3 and 4. Code 1 reports a
-historical checkpoint and code 5 reports none, so neither takes part in that
-order.
+The revision a client receives on one connection never decreases across
+Session, Advanced and Outcome codes 0, 2, 3 and 4, and one revision always
+comes with the same digest on that connection. A client that receives a lower
+revision, or the same revision with another digest, closes with reason 1. Code 1
+reports a historical checkpoint and code 5 reports none, so neither takes part
+in that order.
 
 The server has no liveness duty toward the client. A client detects a dead
 server by sending Query and closing with reason 5 if no Session answer arrives

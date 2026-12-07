@@ -12,6 +12,8 @@ pub enum Violation {
     Unexpected,
     /// A revision lower than one already received on the connection.
     Lowered,
+    /// The same revision with another digest than the one already received.
+    Conflicting,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

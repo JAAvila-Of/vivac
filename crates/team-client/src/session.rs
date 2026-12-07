@@ -25,8 +25,9 @@ enum Event {
 pub struct Session {
     connection: Connection,
     opening: Notice,
-    /// The highest revision received on this connection.
-    highest: u64,
+    /// The highest revision received on this connection, and the one digest
+    /// that came with it.
+    highest: Notice,
     /// The latest notice of a newer revision that nobody has taken yet. It is a
     /// hint, so a newer one replaces an older one.
     pending: Option<Notice>,
@@ -78,7 +79,7 @@ impl Session {
             Frame::Session(opening) => Ok(Self {
                 connection,
                 opening,
-                highest: opening.revision,
+                highest: opening,
                 pending: None,
                 ended: false,
             }),
@@ -118,7 +119,7 @@ impl Session {
                         Verdict::Admitted(notice)
                         | Verdict::Conflict(notice)
                         | Verdict::Refused(notice)
-                        | Verdict::Unavailable(notice) => self.observe(notice.revision)?,
+                        | Verdict::Unavailable(notice) => self.observe(notice)?,
                         // Code 1 reports a historical checkpoint and code 5 none.
                         Verdict::ExactRetry(_) | Verdict::CommitUnknown => {}
                     }
@@ -145,7 +146,7 @@ impl Session {
             match self.step(deadline)? {
                 Event::Advanced => {}
                 Event::Answer(Frame::Session(notice)) => {
-                    self.observe(notice.revision)?;
+                    self.observe(notice)?;
                     return Ok(notice);
                 }
                 Event::Answer(_) => return Err(self.violation(Violation::Unexpected)),
@@ -202,11 +203,15 @@ impl Session {
         })
     }
 
-    fn observe(&mut self, revision: u64) -> Result<(), Error> {
-        if revision < self.highest {
+    fn observe(&mut self, notice: Notice) -> Result<(), Error> {
+        if notice.revision < self.highest.revision {
             return Err(self.violation(Violation::Lowered));
         }
-        self.highest = revision;
+        // One revision has one digest; another one means the server is not consistent.
+        if notice.revision == self.highest.revision && notice.digest != self.highest.digest {
+            return Err(self.violation(Violation::Conflicting));
+        }
+        self.highest = notice;
         Ok(())
     }
 
@@ -259,7 +264,7 @@ impl Session {
                     return Err(Error::Closed(reason));
                 }
                 Received::Frame(Frame::Advanced(notice)) => {
-                    self.observe(notice.revision)?;
+                    self.observe(notice)?;
                     self.pending = Some(notice);
                     return Ok(Event::Advanced);
                 }

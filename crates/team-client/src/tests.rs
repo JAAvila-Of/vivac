@@ -387,6 +387,26 @@ fn each_violation_is_answered_with_close_one() {
             Violation::Lowered,
         ),
         (
+            "Advanced with the opening revision and another digest",
+            |peer| {
+                peer.send(&Frame::Advanced(Notice {
+                    revision: 5,
+                    digest: [9; 32],
+                }))
+            },
+            Violation::Conflicting,
+        ),
+        (
+            "code 3 with the opening revision and another digest",
+            |peer| {
+                peer.send(&Frame::Outcome(Verdict::Refused(Notice {
+                    revision: 5,
+                    digest: [9; 32],
+                })))
+            },
+            Violation::Conflicting,
+        ),
+        (
             "a Session answer where an Outcome is due",
             |peer| peer.send(&Frame::Session(notice(5))),
             Violation::Unexpected,
@@ -431,6 +451,25 @@ fn an_outcome_for_a_query_and_a_lower_session_answer_break_the_profile() {
     assert_eq!(
         session.query().err(),
         Some(Error::Violation(Violation::Lowered))
+    );
+    closed_with(handle, CloseReason::ProtocolViolation);
+}
+
+#[test]
+fn two_digests_for_one_revision_break_the_profile_but_one_digest_twice_does_not() {
+    let (mut session, handle) = opened(5, |peer| {
+        assert!(matches!(peer.recv(), Some(Frame::Query)));
+        peer.send(&Frame::Session(notice(5)));
+        assert!(matches!(peer.recv(), Some(Frame::Query)));
+        peer.send(&Frame::Session(Notice {
+            revision: 5,
+            digest: [9; 32],
+        }));
+    });
+    assert_eq!(session.query().unwrap(), notice(5));
+    assert_eq!(
+        session.query().err(),
+        Some(Error::Violation(Violation::Conflicting))
     );
     closed_with(handle, CloseReason::ProtocolViolation);
 }
