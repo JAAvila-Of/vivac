@@ -11,6 +11,7 @@
 
 mod connection;
 mod error;
+pub mod profile;
 mod session;
 mod signer;
 mod tls;

@@ -15,7 +15,7 @@ use vivac_team_core::transport::{
 };
 use vivac_team_core::{CredentialId, DeviceId, OrganizationId, PrincipalId};
 
-use crate::tls::{crypto, spki_pin, ALPN, EXPORTER_LABEL};
+use crate::profile::{crypto, spki_pin, ALPN, EXPORTER_LABEL};
 use crate::{
     Connection, DeviceSigner, Error, Identity, MemorySigner, Session, SignerRefused, Violation,
 };

@@ -10,7 +10,8 @@ use rustls::{CertificateError, ClientConfig, ClientConnection};
 use vivac_team_core::transport::{CloseReason, Frame, Header, Pin, Sender, HEADER_BYTES};
 
 use crate::error::{Error, Violation};
-use crate::tls::{self, ALPN, EXPORTER_LABEL};
+use crate::profile::{ALPN, EXPORTER_LABEL};
+use crate::tls;
 
 /// A write that cannot finish in this long means the peer is not reading.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);

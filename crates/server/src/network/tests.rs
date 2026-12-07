@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use ed25519_dalek::{Signer, SigningKey};
 use rustls::HandshakeKind;
+use vivac_team_client::profile::crypto;
 use vivac_team_client::{
     Connection, Error as ClientError, Hooks, Identity, MemorySigner, Received, Session,
 };
@@ -20,7 +21,7 @@ use vivac_team_core::transport::{
 };
 
 use super::server::Server;
-use super::tls::{crypto, spki_pin, ALPN};
+use super::tls::{spki_pin, ALPN};
 use super::{identity, state, Limits};
 use crate::durable::FaultPoint;
 use crate::team_authority::signed::v2::registry::RevocationRequest;
