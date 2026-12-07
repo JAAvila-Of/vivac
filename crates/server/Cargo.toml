@@ -35,3 +35,6 @@ libc = "=0.2.191"
 rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std"] }
 rustls-webpki = { version = "=0.103.17", default-features = false, features = ["ring", "std"] }
 rcgen = { version = "=0.14.11", default-features = false, features = ["crypto", "ring"] }
+
+[dev-dependencies]
+vivac-team-client = { path = "../team-client", features = ["test-hooks"] }

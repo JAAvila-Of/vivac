@@ -1,7 +1,5 @@
 //! The service over real TLS on loopback, from the client's side.
 
-mod client;
-
 use std::fs;
 use std::io::Read;
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -13,11 +11,14 @@ use std::time::{Duration, Instant};
 
 use ed25519_dalek::{Signer, SigningKey};
 use rustls::HandshakeKind;
+use vivac_team_client::{
+    Connection, Error as ClientError, Hooks, Identity, MemorySigner, Received, Session,
+};
 use vivac_team_core::transport::{
-    CloseReason, Frame, Notice, Pin, Verdict, REQUEST_POLICY, REQUEST_REVOCATION,
+    Authenticate, CloseReason, Frame, Notice, Pin, SessionTranscript, Verdict, REQUEST_POLICY,
+    REQUEST_REVOCATION,
 };
 
-use self::client::{client_config, Client, Got, Identity};
 use super::server::Server;
 use super::tls::{crypto, spki_pin, ALPN};
 use super::{identity, state, Limits};
@@ -68,6 +69,10 @@ impl Who {
             Who::Second => (2, 6, 7),
             Who::Third => (10, 8, 9),
         }
+    }
+
+    fn signer(self) -> MemorySigner {
+        MemorySigner::from_seed(self.key().to_bytes())
     }
 
     fn identity(self) -> Identity {
@@ -194,21 +199,19 @@ impl Harness {
         self.server.as_ref().unwrap().address()
     }
 
-    fn config(&self) -> std::sync::Arc<rustls::ClientConfig> {
-        client_config(self.pin, false, &[ALPN])
+    fn connect(&self) -> Connection {
+        Connection::connect(self.address(), self.pin, WITHIN).unwrap()
     }
 
-    fn connect(&self) -> Client {
-        Client::connect(self.address(), self.config(), self.pin).unwrap()
+    /// The client's own session, or the reason the server gave for refusing it.
+    fn open(&self, who: Who) -> Result<Session, ClientError> {
+        Session::open(self.connect(), &who.identity(), &who.signer(), WITHIN)
     }
 
-    /// A connection that has completed its session.
-    fn session(&self, who: Who) -> Client {
-        let mut client = self.connect();
-        match client.authenticate(&who.identity(), &who.key()) {
-            Frame::Session(_) => client,
-            other => panic!("expected Session, got {:?}", other.kind()),
-        }
+    /// A connection that has completed its session, for tests that go on
+    /// to send frames the profile forbids.
+    fn session(&self, who: Who) -> Connection {
+        self.open(who).unwrap().into_connection()
     }
 
     fn stop(&mut self) {
@@ -282,7 +285,79 @@ fn outcome(frame: Frame) -> Verdict {
     }
 }
 
-fn expect_close(client: &mut Client, reason: CloseReason) {
+const WITHIN: Duration = Duration::from_secs(5);
+
+/// What the tests do with a bare connection.
+trait Frames {
+    fn recv(&mut self) -> Frame;
+    fn challenge(&mut self) -> [u8; 32];
+    /// The signature the profile asks for, over the given channel and
+    /// challenge, which a test may take from somewhere else on purpose.
+    fn sign(
+        &self,
+        who: &Identity,
+        key: &SigningKey,
+        exporter: &[u8; 32],
+        challenge: &[u8; 32],
+    ) -> [u8; 64];
+    fn authenticate_with(&mut self, who: &Identity, signature: [u8; 64]);
+    /// True once the server has said all it will say and closed.
+    fn is_closed(&mut self) -> bool;
+}
+
+impl Frames for Connection {
+    fn recv(&mut self) -> Frame {
+        match self.recv_within(WITHIN) {
+            Ok(Received::Frame(frame)) => frame,
+            Ok(Received::Elapsed) => panic!("no frame arrived"),
+            Err(error) => panic!("the connection ended: {error:?}"),
+        }
+    }
+
+    fn challenge(&mut self) -> [u8; 32] {
+        match self.recv() {
+            Frame::Challenge(challenge) => challenge,
+            other => panic!("expected Challenge, got {:?}", other.kind()),
+        }
+    }
+
+    fn sign(
+        &self,
+        who: &Identity,
+        key: &SigningKey,
+        exporter: &[u8; 32],
+        challenge: &[u8; 32],
+    ) -> [u8; 64] {
+        let message = SessionTranscript {
+            organization: &who.organization,
+            principal: &who.principal,
+            device: &who.device,
+            credential: &who.credential,
+            pin: &self.pin(),
+            channel_binding: exporter,
+            challenge,
+        }
+        .message();
+        key.sign(&message).to_bytes()
+    }
+
+    fn authenticate_with(&mut self, who: &Identity, signature: [u8; 64]) {
+        self.send(&Frame::Authenticate(Authenticate {
+            organization: who.organization.clone(),
+            principal: who.principal.clone(),
+            device: who.device.clone(),
+            credential: who.credential.clone(),
+            signature,
+        }))
+        .unwrap();
+    }
+
+    fn is_closed(&mut self) -> bool {
+        self.recv_within(WITHIN).is_err()
+    }
+}
+
+fn expect_close(client: &mut Connection, reason: CloseReason) {
     match client.recv() {
         Frame::Close(found) => assert_eq!(found, reason),
         other => panic!("expected Close, got {:?}", other.kind()),
@@ -304,28 +379,25 @@ fn revision(verdict: Verdict) -> u64 {
 #[test]
 fn a_client_with_the_right_pin_reaches_a_session() {
     let harness = Harness::start();
-    let mut client = harness.connect();
-    assert_eq!(client.selected_alpn().as_deref(), Some(ALPN));
-    match client.authenticate(&Who::First.identity(), &Who::First.key()) {
-        Frame::Session(notice) => assert_eq!(notice.revision, 0),
-        other => panic!("expected Session, got {:?}", other.kind()),
-    }
+    let client = harness.connect();
+    assert_eq!(client.selected_alpn(), Some(ALPN));
+    let session = Session::open(client, &Who::First.identity(), &Who::First.signer(), WITHIN);
+    assert_eq!(session.unwrap().opening().revision, 0);
 }
 
 #[test]
 fn a_client_with_the_wrong_pin_stops_before_any_frame() {
     let harness = Harness::start();
     let wrong = Pin::from_digest([7; 32]);
-    let config = client_config(wrong, false, &[ALPN]);
-    assert!(Client::connect(harness.address(), config, wrong).is_err());
+    assert!(Connection::connect(harness.address(), wrong, WITHIN).is_err());
 }
 
 #[test]
 fn every_connection_runs_a_full_handshake_even_for_a_peer_that_asks_for_resumption() {
     let harness = Harness::start();
-    let config = client_config(harness.pin, true, &[ALPN]);
+    let asks = Hooks::new(harness.pin, true, &[ALPN], true);
     for _ in 0..3 {
-        let mut client = Client::connect(harness.address(), config.clone(), harness.pin).unwrap();
+        let mut client = asks.connect(harness.address(), WITHIN).unwrap();
         assert_eq!(client.handshake_kind(), Some(HandshakeKind::Full));
         // Anything the server sent to resume with arrives before the first frame.
         let _ = client.challenge();
@@ -337,7 +409,7 @@ fn every_authentication_refusal_ends_in_the_same_close() {
     let harness = Harness::start();
     let mut admin = harness.session(Who::First);
     // Take the second device out so that its binding is known but dead.
-    admin.send(&submit_revocation(50, 0, (6, 7)));
+    admin.send(&submit_revocation(50, 0, (6, 7))).unwrap();
     assert_eq!(revision(outcome(admin.recv())), 1);
 
     let unknown = Identity {
@@ -358,12 +430,12 @@ fn every_authentication_refusal_ends_in_the_same_close() {
         (Who::First.identity(), Who::First.key(), false),
     ];
     let elsewhere = harness.connect();
-    let foreign_channel = elsewhere.exporter();
+    let foreign_channel = elsewhere.exporter().unwrap();
     for (identity, key, matching) in cases {
         let mut client = harness.connect();
         let challenge = client.challenge();
         let exporter = if matching {
-            client.exporter()
+            client.exporter().unwrap()
         } else {
             foreign_channel
         };
@@ -379,7 +451,12 @@ fn a_signature_over_the_wrong_challenge_is_refused() {
     let mut client = harness.connect();
     let _ = client.challenge();
     let who = Who::First.identity();
-    let signature = client.sign(&who, &Who::First.key(), &client.exporter(), &[9; 32]);
+    let signature = client.sign(
+        &who,
+        &Who::First.key(),
+        &client.exporter().unwrap(),
+        &[9; 32],
+    );
     client.authenticate_with(&who, signature);
     expect_close(&mut client, CloseReason::AuthenticationRefused);
 }
@@ -389,13 +466,17 @@ fn two_sessions_against_the_same_predecessor_get_admitted_and_conflict() {
     let harness = Harness::start();
     let mut first = harness.session(Who::First);
     let mut second = harness.session(Who::Second);
-    first.send(&submit_policy(Who::First, 60, 0, own_device(true)));
+    first
+        .send(&submit_policy(Who::First, 60, 0, own_device(true)))
+        .unwrap();
     let admitted = outcome(first.recv());
     assert!(matches!(admitted, Verdict::Admitted(_)));
     assert_eq!(revision(admitted), 1);
     // The other session is told, and its own request is now stale.
     assert!(matches!(second.recv(), Frame::Advanced(notice) if notice.revision == 1));
-    second.send(&submit_policy(Who::Second, 61, 0, own_device(true)));
+    second
+        .send(&submit_policy(Who::Second, 61, 0, own_device(true)))
+        .unwrap();
     let stale = outcome(second.recv());
     assert!(matches!(stale, Verdict::Conflict(_)));
     assert_eq!(revision(stale), 1);
@@ -406,27 +487,33 @@ fn an_exact_retry_a_refusal_and_changed_bytes_get_their_own_codes() {
     let harness = Harness::start();
     let mut client = harness.session(Who::First);
     let request = submit_policy(Who::First, 70, 0, own_device(true));
-    client.send(&request);
+    client.send(&request).unwrap();
     assert_eq!(revision(outcome(client.recv())), 1);
     // The same bytes again: an exact retry, at the checkpoint it was admitted.
-    client.send(&request);
+    client.send(&request).unwrap();
     let retry = outcome(client.recv());
     assert!(matches!(retry, Verdict::ExactRetry(_)));
     assert_eq!(revision(retry), 1);
     // Move on, then retry the first one: still reported at its own revision.
-    client.send(&submit_policy(Who::First, 71, 1, own_device(false)));
+    client
+        .send(&submit_policy(Who::First, 71, 1, own_device(false)))
+        .unwrap();
     assert_eq!(revision(outcome(client.recv())), 2);
-    client.send(&request);
+    client.send(&request).unwrap();
     assert_eq!(revision(outcome(client.recv())), 1);
     // The same operation with other bytes is refused, at the current checkpoint.
-    client.send(&submit_policy(Who::First, 70, 2, own_device(false)));
+    client
+        .send(&submit_policy(Who::First, 70, 2, own_device(false)))
+        .unwrap();
     let changed = outcome(client.recv());
     assert!(matches!(changed, Verdict::Refused(_)));
     assert_eq!(revision(changed), 2);
     // A request that speaks for another device is refused and the session lives.
-    client.send(&submit_policy(Who::Second, 72, 2, own_device(true)));
+    client
+        .send(&submit_policy(Who::Second, 72, 2, own_device(true)))
+        .unwrap();
     assert!(matches!(outcome(client.recv()), Verdict::Refused(_)));
-    client.send(&Frame::Query);
+    client.send(&Frame::Query).unwrap();
     assert!(matches!(client.recv(), Frame::Session(notice) if notice.revision == 2));
 }
 
@@ -435,14 +522,16 @@ fn a_request_of_an_unknown_kind_or_that_does_not_decode_is_refused_and_the_sessi
     let harness = Harness::start();
     let mut client = harness.session(Who::First);
     for (kind, request) in [(9_u8, vec![1_u8; 20]), (REQUEST_POLICY, vec![1_u8; 20])] {
-        client.send(&Frame::Submit {
-            kind,
-            request,
-            signature: [0; 64],
-        });
+        client
+            .send(&Frame::Submit {
+                kind,
+                request,
+                signature: [0; 64],
+            })
+            .unwrap();
         assert!(matches!(outcome(client.recv()), Verdict::Refused(_)));
     }
-    client.send(&Frame::Query);
+    client.send(&Frame::Query).unwrap();
     assert!(matches!(client.recv(), Frame::Session(_)));
 }
 
@@ -463,7 +552,7 @@ fn an_unknown_commit_closes_all_sessions_and_a_retry_reconciles_it() {
     let mut author = harness.session(Who::First);
     let mut watcher = harness.session(Who::Second);
     let request = submit_policy(Who::First, 80, 0, own_device(true));
-    author.send(&request);
+    author.send(&request).unwrap();
     assert!(matches!(outcome(author.recv()), Verdict::CommitUnknown));
     expect_close(&mut author, CloseReason::ServerUnavailable);
     expect_close(&mut watcher, CloseReason::ServerUnavailable);
@@ -471,13 +560,18 @@ fn an_unknown_commit_closes_all_sessions_and_a_retry_reconciles_it() {
     let mut newcomer = harness.connect();
     let challenge = newcomer.challenge();
     let who = Who::First.identity();
-    let signature = newcomer.sign(&who, &Who::First.key(), &newcomer.exporter(), &challenge);
+    let signature = newcomer.sign(
+        &who,
+        &Who::First.key(),
+        &newcomer.exporter().unwrap(),
+        &challenge,
+    );
     newcomer.authenticate_with(&who, signature);
     expect_close(&mut newcomer, CloseReason::ServerUnavailable);
     REOPEN_OPEN.store(true, Ordering::SeqCst);
     // Once it is back, the same bytes settle what happened.
     let mut again = retry_session(&harness, Who::First);
-    again.send(&request);
+    again.send(&request).unwrap();
     let confirmed = outcome(again.recv());
     assert!(
         matches!(confirmed, Verdict::ExactRetry(_)),
@@ -487,12 +581,11 @@ fn an_unknown_commit_closes_all_sessions_and_a_retry_reconciles_it() {
 }
 
 /// Sessions are refused until the reopened store is ready.
-fn retry_session(harness: &Harness, who: Who) -> Client {
+fn retry_session(harness: &Harness, who: Who) -> Connection {
     let until = Instant::now() + Duration::from_secs(10);
     loop {
-        let mut client = harness.connect();
-        if let Frame::Session(_) = client.authenticate(&who.identity(), &who.key()) {
-            return client;
+        if let Ok(session) = harness.open(who) {
+            return session.into_connection();
         }
         assert!(Instant::now() < until, "the store never came back");
         std::thread::sleep(Duration::from_millis(50));
@@ -520,14 +613,20 @@ fn a_second_submit_before_the_outcome_and_a_stop_during_an_admission() {
     });
     let mut client = harness.session(Who::First);
     let mut extra = harness.session(Who::Second);
-    client.send(&submit_policy(Who::First, 90, 0, own_device(true)));
+    client
+        .send(&submit_policy(Who::First, 90, 0, own_device(true)))
+        .unwrap();
     while !HELD.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(5));
     }
     // The admission is stuck in the store, so this session's first `Submit`
     // has no Outcome yet and its second one breaks the profile.
-    extra.send(&submit_policy(Who::Second, 91, 0, own_device(true)));
-    extra.send(&submit_policy(Who::Second, 92, 0, own_device(true)));
+    extra
+        .send(&submit_policy(Who::Second, 91, 0, own_device(true)))
+        .unwrap();
+    extra
+        .send(&submit_policy(Who::Second, 92, 0, own_device(true)))
+        .unwrap();
     expect_close(&mut extra, CloseReason::ProtocolViolation);
     // Stopping the server waits for the admission and still reports it.
     let stop_thread = std::thread::spawn(move || {
@@ -547,7 +646,7 @@ fn a_session_is_closed_before_advanced_when_its_credential_is_revoked() {
     let mut admin = harness.session(Who::First);
     let mut watcher = harness.session(Who::First);
     let mut revoked = harness.session(Who::Second);
-    admin.send(&submit_revocation(100, 0, (6, 7)));
+    admin.send(&submit_revocation(100, 0, (6, 7))).unwrap();
     assert!(matches!(outcome(admin.recv()), Verdict::Admitted(_)));
     // The closed session gets that close and nothing else.
     expect_close(&mut revoked, CloseReason::AuthenticationRefused);
@@ -561,21 +660,24 @@ fn revoking_a_principal_closes_its_sessions() {
     let added = V2Action::Classic(Action::AddPrincipal {
         principal: PrincipalId::parse(&number(10)).unwrap(),
     });
-    admin.send(&submit_policy(Who::First, 110, 0, added));
+    admin
+        .send(&submit_policy(Who::First, 110, 0, added))
+        .unwrap();
     assert!(matches!(outcome(admin.recv()), Verdict::Admitted(_)));
     let mut member = harness.session(Who::Third);
     let revoked = V2Action::Classic(Action::RevokePrincipal {
         principal: PrincipalId::parse(&number(10)).unwrap(),
     });
-    admin.send(&submit_policy(Who::First, 111, 1, revoked));
+    admin
+        .send(&submit_policy(Who::First, 111, 1, revoked))
+        .unwrap();
     assert!(matches!(outcome(admin.recv()), Verdict::Admitted(_)));
     expect_close(&mut member, CloseReason::AuthenticationRefused);
     // And it cannot come back.
-    let mut again = harness.connect();
-    assert!(matches!(
-        again.authenticate(&Who::Third.identity(), &Who::Third.key()),
-        Frame::Close(CloseReason::AuthenticationRefused)
-    ));
+    assert_eq!(
+        harness.open(Who::Third).err(),
+        Some(ClientError::Closed(CloseReason::AuthenticationRefused))
+    );
 }
 
 #[test]
@@ -602,13 +704,13 @@ fn malformed_frames_close_with_a_protocol_violation() {
     ];
     for bytes in cases {
         let mut client = harness.session(Who::First);
-        client.send_raw(&bytes);
+        client.send_raw(&bytes).unwrap();
         expect_close(&mut client, CloseReason::ProtocolViolation);
     }
     // A client frame other than `Authenticate` before `Session`.
     let mut early = harness.connect();
     let _ = early.challenge();
-    early.send(&Frame::Query);
+    early.send(&Frame::Query).unwrap();
     expect_close(&mut early, CloseReason::ProtocolViolation);
 }
 
@@ -675,11 +777,10 @@ fn the_session_limit_closes_with_reason_three_after_authentication() {
         ..Limits::default()
     });
     let _first = harness.session(Who::First);
-    let mut second = harness.connect();
-    match second.authenticate(&Who::Second.identity(), &Who::Second.key()) {
-        Frame::Close(reason) => assert_eq!(reason, CloseReason::LimitExceeded),
-        other => panic!("expected Close, got {:?}", other.kind()),
-    }
+    assert_eq!(
+        harness.open(Who::Second).err(),
+        Some(ClientError::Closed(CloseReason::LimitExceeded))
+    );
 }
 
 #[test]
@@ -701,16 +802,13 @@ fn the_time_to_session_is_enforced_before_and_after_tls() {
 fn a_connection_without_the_alpn_value_gets_no_frame() {
     let harness = Harness::start();
     // Offering nothing: the handshake completes and the server just closes.
-    let config = client_config(harness.pin, false, &[]);
-    let mut client = Client::connect(harness.address(), config, harness.pin).unwrap();
+    let offers_none = Hooks::new(harness.pin, false, &[], false);
+    let mut client = offers_none.connect(harness.address(), WITHIN).unwrap();
     assert_eq!(client.selected_alpn(), None);
-    assert!(matches!(
-        client.recv_within(Duration::from_secs(5)),
-        Got::Ended(_)
-    ));
+    assert!(client.recv_within(WITHIN).is_err());
     // Offering another value: the handshake itself fails.
-    let config = client_config(harness.pin, false, &[b"other/1"]);
-    assert!(Client::connect(harness.address(), config, harness.pin).is_err());
+    let offers_other = Hooks::new(harness.pin, false, &[b"other/1"], false);
+    assert!(offers_other.connect(harness.address(), WITHIN).is_err());
 }
 
 #[test]
@@ -723,7 +821,7 @@ fn the_server_sends_ping_to_a_quiet_session_and_closes_one_that_does_not_answer(
     let mut client = harness.session(Who::First);
     for _ in 0..2 {
         match client.recv() {
-            Frame::Ping(bytes) => client.send(&Frame::Pong(bytes)),
+            Frame::Ping(bytes) => client.send(&Frame::Pong(bytes)).unwrap(),
             other => panic!("expected Ping, got {:?}", other.kind()),
         }
     }
@@ -732,11 +830,11 @@ fn the_server_sends_ping_to_a_quiet_session_and_closes_one_that_does_not_answer(
 
     let mut wrong = harness.session(Who::First);
     assert!(matches!(wrong.recv(), Frame::Ping(_)));
-    wrong.send(&Frame::Pong([0; 8]));
+    wrong.send(&Frame::Pong([0; 8])).unwrap();
     expect_close(&mut wrong, CloseReason::ProtocolViolation);
 
     let mut unexpected = harness.session(Who::First);
-    unexpected.send(&Frame::Pong([1; 8]));
+    unexpected.send(&Frame::Pong([1; 8])).unwrap();
     expect_close(&mut unexpected, CloseReason::ProtocolViolation);
 }
 
@@ -744,7 +842,7 @@ fn the_server_sends_ping_to_a_quiet_session_and_closes_one_that_does_not_answer(
 fn a_clean_client_close_ends_the_session() {
     let harness = Harness::start();
     let mut client = harness.session(Who::First);
-    client.send(&Frame::Close(CloseReason::Normal));
+    client.send(&Frame::Close(CloseReason::Normal)).unwrap();
     assert!(client.is_closed());
 }
 
@@ -844,7 +942,7 @@ fn the_latency_and_memory_of_admission_are_recorded() {
     for index in 0..count {
         let frame = submit_policy(Who::First, 1000 + index, index, own_device(index % 2 == 0));
         let started = Instant::now();
-        client.send(&frame);
+        client.send(&frame).unwrap();
         assert!(matches!(outcome(client.recv()), Verdict::Admitted(_)));
         micros.push(started.elapsed().as_micros() as u64);
     }
@@ -865,16 +963,14 @@ fn the_latency_and_memory_of_admission_are_recorded() {
 
 fn first_admission(harness: &Harness) {
     let mut client = harness.session(Who::First);
-    client.send(&submit_policy(Who::First, 200, 0, own_device(true)));
+    client
+        .send(&submit_policy(Who::First, 200, 0, own_device(true)))
+        .unwrap();
     assert_eq!(revision(outcome(client.recv())), 1);
 }
 
 fn session_revision(harness: &Harness) -> u64 {
-    let mut client = harness.connect();
-    match client.authenticate(&Who::First.identity(), &Who::First.key()) {
-        Frame::Session(notice) => notice.revision,
-        other => panic!("expected Session, got {:?}", other.kind()),
-    }
+    harness.open(Who::First).unwrap().opening().revision
 }
 
 #[test]
@@ -932,5 +1028,66 @@ fn a_store_newer_than_the_retained_checkpoint_starts_and_is_accepted() {
     assert_eq!(
         state::read_checkpoint(&harness.directory).unwrap().revision,
         1
+    );
+}
+
+fn parts(frame: Frame) -> (u8, Vec<u8>, [u8; 64]) {
+    match frame {
+        Frame::Submit {
+            kind,
+            request,
+            signature,
+        } => (kind, request, signature),
+        other => panic!("expected Submit, got {:?}", other.kind()),
+    }
+}
+
+#[test]
+fn a_client_session_can_submit_query_and_poll() {
+    let harness = Harness::start();
+    let mut author = harness.open(Who::First).unwrap();
+    let mut watcher = harness.open(Who::Second).unwrap();
+    let (kind, request, signature) = parts(submit_policy(Who::First, 300, 0, own_device(true)));
+    let admitted = author
+        .submit(kind, request.clone(), signature, WITHIN)
+        .unwrap();
+    assert_eq!(revision(admitted), 1);
+    assert!(matches!(admitted, Verdict::Admitted(_)));
+    assert_eq!(watcher.poll(WITHIN).unwrap().map(|n| n.revision), Some(1));
+    let retry = author.submit(kind, request, signature, WITHIN).unwrap();
+    assert!(matches!(retry, Verdict::ExactRetry(_)));
+    assert_eq!(author.query().unwrap().revision, 1);
+    // This session built its request on revision 0, which is no longer current.
+    let (kind, request, signature) = parts(submit_policy(Who::Second, 301, 0, own_device(true)));
+    let stale = watcher.submit(kind, request, signature, WITHIN).unwrap();
+    assert!(matches!(stale, Verdict::Conflict(_)));
+    author.close();
+    watcher.close();
+}
+
+#[test]
+fn the_client_session_answers_the_servers_ping_by_itself() {
+    let harness = Harness::limited(Limits {
+        ping_after: Duration::from_millis(300),
+        pong_within: Duration::from_millis(400),
+        ..Limits::default()
+    });
+    let mut session = harness.open(Who::First).unwrap();
+    // Long enough for the server to ask twice, and to give up had nobody answered.
+    assert_eq!(session.poll(Duration::from_millis(1500)).unwrap(), None);
+    assert_eq!(session.query().unwrap().revision, 0);
+}
+
+#[test]
+fn a_client_session_is_closed_when_its_credential_is_revoked() {
+    let harness = Harness::start();
+    let mut admin = harness.open(Who::First).unwrap();
+    let mut revoked = harness.open(Who::Second).unwrap();
+    let (kind, request, signature) = parts(submit_revocation(310, 0, (6, 7)));
+    let verdict = admin.submit(kind, request, signature, WITHIN).unwrap();
+    assert!(matches!(verdict, Verdict::Admitted(_)));
+    assert_eq!(
+        revoked.poll(WITHIN).err(),
+        Some(ClientError::Closed(CloseReason::AuthenticationRefused))
     );
 }
