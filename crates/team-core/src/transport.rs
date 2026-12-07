@@ -9,9 +9,9 @@ use super::{CredentialId, DeviceId, OrganizationId, PrincipalId, Refused, Result
 mod tests;
 
 pub const HEADER_BYTES: usize = 4;
-pub const MAX_PAYLOAD: usize = 16_384;
+pub(crate) const MAX_PAYLOAD: usize = 16_384;
 pub const SESSION_MESSAGE_BYTES: usize = 222;
-pub const PIN_TEXT_BYTES: usize = 64;
+pub(crate) const PIN_TEXT_BYTES: usize = 64;
 /// `Submit` kinds of transport version 1. Version 2 answers both with code 3.
 pub const REQUEST_POLICY: u8 = 2;
 pub const REQUEST_REVOCATION: u8 = 3;
@@ -91,7 +91,7 @@ impl FrameKind {
 
     /// The payload size every frame of this kind has, or `None` for `Submit`,
     /// whose size follows its request.
-    pub fn fixed_size(self) -> Option<usize> {
+    pub(crate) fn fixed_size(self) -> Option<usize> {
         match self {
             Self::Challenge => Some(32),
             Self::Authenticate => Some(IDENTIFIERS_BYTES + 64),

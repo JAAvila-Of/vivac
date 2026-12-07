@@ -1,3 +1,10 @@
+//! The shared team protocol of vivac: identifiers, signed request formats, the
+//! authority registry and the transport frames.
+//!
+//! This crate exists so that vivac and its team server agree on one set of
+//! bytes. It has no stability guarantee while its version is 0.x, and it is
+//! not meant for use outside vivac.
+
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -142,7 +149,7 @@ struct Receipt {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Authority {
     organization: OrganizationId,
-    pub revision: u64,
+    revision: u64,
     principals: BTreeMap<PrincipalId, Principal>,
     projects: BTreeSet<ProjectId>,
     receipts: BTreeMap<OperationId, Receipt>,

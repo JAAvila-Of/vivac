@@ -164,18 +164,18 @@ impl SignedRequestV2 {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SignedReceiptV2 {
-    pub request: DeviceRequestV2,
-    pub key: [u8; 32],
-    pub revision: u64,
+struct SignedReceiptV2 {
+    request: DeviceRequestV2,
+    key: [u8; 32],
+    revision: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SignedAuthorityV2 {
-    pub core: Authority,
-    pub policy_admins: BTreeSet<PrincipalId>,
-    pub own_grants: BTreeSet<PrincipalId>,
-    pub receipts: BTreeMap<OperationId, SignedReceiptV2>,
+    core: Authority,
+    policy_admins: BTreeSet<PrincipalId>,
+    own_grants: BTreeSet<PrincipalId>,
+    receipts: BTreeMap<OperationId, SignedReceiptV2>,
 }
 
 impl SignedAuthorityV2 {
@@ -236,7 +236,7 @@ impl SignedAuthorityV2 {
     }
 
     /// The decision after the signature has been verified against `key`.
-    pub fn apply_verified(
+    pub(crate) fn apply_verified(
         &mut self,
         request: &DeviceRequestV2,
         key: [u8; 32],

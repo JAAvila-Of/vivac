@@ -132,7 +132,7 @@ fn snapshot(authority: &AdmissionAuthority) -> Snapshot {
     Snapshot {
         revision: authority.revision(),
         state: authority.passkeys.values().next().unwrap().commitment(),
-        bindings: authority.registry.bindings.len(),
+        bindings: authority.registry.binding_count(),
         receipts: authority.enrollments.len(),
         candidate: authority.candidate_nonces.clone(),
         ceremony: authority.ceremony_nonces.clone(),
@@ -438,7 +438,7 @@ fn enrollment_quota_is_hard_without_eviction_and_keeps_historical_receipts() {
         }
     }
     assert_eq!(authority.enrollments.len(), 64);
-    assert_eq!(authority.registry.bindings.len(), 65);
+    assert_eq!(authority.registry.binding_count(), 65);
     assert_eq!(authority.passkeys.values().next().unwrap().generation(), 64);
     let before = snapshot(&authority);
     assert!(authority

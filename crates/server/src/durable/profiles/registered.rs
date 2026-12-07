@@ -182,7 +182,7 @@ impl AuthorityStoreRegistered {
             .authority
             .binding_state(organization, principal, device, credential)
             .map(|(known, active)| BindingLookup {
-                key: known.key,
+                key: known.key(),
                 active,
             }))
     }
