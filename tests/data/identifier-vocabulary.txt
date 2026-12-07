@@ -59,6 +59,7 @@ additional
 additions
 addr
 address
+addrs
 adds
 adirectory
 adler
@@ -2868,8 +2869,11 @@ recognized
 recommends
 recomputed
 reconcile
+reconciled
 reconciles
 reconciliation
+reconnect
+reconnects
 reconstructed
 reconstructs
 record
