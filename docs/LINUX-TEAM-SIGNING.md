@@ -196,8 +196,9 @@ differ only in what they accept:
 | The Linux enrollment signing entry point, when it exists | Device only. |
 
 In a product build only the trusted bootstrap client creates a root credential,
-through the attended producer with the [secret policy](LINUX-OPENSSH-SECRET-POLICY.md) and terminal rules
-of device creation. `vivac device-key create-linux` keeps creating device keys only.
+through the attended producer with the
+[secret policy](LINUX-OPENSSH-SECRET-POLICY.md) and terminal rules of device
+creation. `vivac device-key create-linux` keeps creating device keys only.
 
 **Test-only creation.** Acceptance needs root credentials before the bootstrap
 client exists. A cargo feature, `linux-root-lab`, adds a hidden command,
@@ -253,9 +254,13 @@ require the product client to refuse before connecting.
 | A refused request | raw | The idle limit does not move. |
 | Idle and maximum expiry with shortened limits around served requests | product | Expiry follows the last sent signature and never passes the maximum. |
 | A root package presented with a version 1 manifest, a version 2 record or a device comment, and the reverse | none: `open-linux` and the package and admission readers | Refused when opened. |
-| A session signature whose custody reply cannot arrive before the 10-second transport limit, set up by holding the native slot with an endpoint proof until fewer than three seconds remain | product, against a team server | The client sends no Authenticate frame and closes the TLS connection. |
+| The time runs out: a test team server sends its Challenge seven seconds after the client's connection start, and a test custodian holds its valid signature for five seconds | product, against both test peers | The client stops waiting when its 10 seconds end, sends no Authenticate frame and closes the TLS connection. |
 | A fifth connection while four wait for their first packet ([listener limits](LINUX-CUSTODY-IPC.md#candidate-independent-verifier-rendezvous)) | raw | Closed without a reply; the four waiting are unaffected. |
-| A handled signing connection still unfinished after 15 seconds | raw | Closed; no signature is sent and the native slot is released after the worker joins. |
+| The native agent does not answer | raw | Closed when the three-second native exchange expires; no signature is sent; the slot is released after the worker joins. |
+
+A signing connection cannot reach the listener's 15-second connection deadline
+after dispatch, because its native exchange ends at three seconds; a peer that
+stalls before its first packet is the three-second row above.
 
 Tests distinguish a malformed frame, a kernel refusal, a signature refusal and
 uncertain cleanup. This acceptance runs on the pilot's Ubuntu 26.04 after the custody

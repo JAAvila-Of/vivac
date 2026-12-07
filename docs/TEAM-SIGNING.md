@@ -135,10 +135,13 @@ refusal tests can run each one:
 | The other key's table | The organization acceptance with a device key; codes 1 to 6 with the root key |
 
 **Keeping the list closed.** A workspace test in `crates/team-acceptance`, which is
-never published, scans the repository's `src`, `crates`, `tools`, `tests` and `docs`
-for every match of `vivac\.[a-z0-9-]+(\.[a-z0-9-]+)*\.v[0-9]+` and fails on one
-that is neither in the allowed tables nor in this list. The published codec does
-not read the repository, so it keeps working when packaged. A new domain
+never published, scans the repository's `src`, `crates`, `tools`, `tests`, `docs`
+and `.github` directories and its root-level files. Every match of
+`vivac\.[a-z0-9-]+(\.[a-z0-9-]+)*\.v[0-9]+` must be in the allowed tables or in this
+list. Every match of the broader `vivac\.[A-Za-z0-9_.-]*\.[vV][0-9]+` must also be a
+match of the first pattern, so a versioned name with an underscore or an uppercase
+letter fails instead of escaping the scan. The published codec does not read the
+repository, so it keeps working when packaged. A new domain
 therefore enters this document, as an allowed message or a refusal, in the same
 change that introduces it. The allow-list itself does not depend on the scan:
 anything not in the key's table refuses.
