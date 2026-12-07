@@ -27,7 +27,9 @@ jobs:
           - os: ubuntu-latest
             scope: --workspace
           # The coordinator server and its tests need Linux, so the other
-          # systems test the rest of the workspace.
+          # systems test the rest of the workspace. That includes the team
+          # client, which has to build and pass on all three systems and so
+          # must never be excluded here.
           - os: windows-latest
             scope: --workspace --exclude vivac-server
           - os: macos-latest

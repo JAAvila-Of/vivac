@@ -1,0 +1,22 @@
+[package]
+name = "vivac-team-client"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+publish = false
+license = "MIT OR Apache-2.0"
+description = "The client side of the team transport profile"
+
+[features]
+# Hooks that break the profile on purpose, for the server's tests. A product
+# build never turns this on.
+test-hooks = []
+
+[dependencies]
+vivac-team-core = { path = "../team-core" }
+ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["fast", "zeroize"] }
+rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std"] }
+rustls-webpki = { version = "=0.103.17", default-features = false, features = ["ring", "std"] }
+
+[dev-dependencies]
+rcgen = { version = "=0.14.11", default-features = false, features = ["crypto", "ring"] }
