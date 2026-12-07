@@ -56,6 +56,9 @@ All profiles use the same filesystem validation, procfd VFS, locks, connection
 configuration and transaction implementation. Database, journal, SQLite heap
 and operation limits remain unchanged. Opening and reading replay the complete
 signed history and compare its prefix with the independently retained checkpoint.
+The one owner of a store replays only when it opens or reopens it; between those
+points it serves reads from the verified state it holds (see
+[atomic admission](#atomic-admission)).
 Read-only policy queries do not establish global freshness.
 The root identity is the retained directory descriptor's capability, not its
 original pathname. Renaming that directory while retaining the same descriptor
@@ -283,14 +286,59 @@ sources still require their own accredited implementations.
 
 ## Atomic admission
 
-SQLite orders writers with `BEGIN IMMEDIATE`. Admission replays the current
-history while holding the transaction, checks the expected predecessor and
-stores the signed entry in the same transaction as the resulting revision.
+SQLite orders writers with `BEGIN IMMEDIATE`. A handle that is not the owner
+replays the current history while holding the transaction, checks the expected
+predecessor and stores the signed entry in the same transaction as the resulting
+revision.
 The journal mode is `DELETE` and synchronous mode is `FULL`. A successful
 acknowledgement requires a successful commit and final validation. A pre-commit
 failure must not publish a transition. An uncertain commit must invalidate the
 handle and require reopening and reconciliation, rather than return success or
 blindly resubmit the request.
+
+### Admission by the owner
+
+The coordinator runs one owner thread that holds the only handle to the store.
+That handle replays and verifies the complete signed history against the retained
+checkpoint when it opens, and again whenever the owner reopens it. It keeps the
+verified authority, the checkpoint digest of every revision and the verified head
+in memory. Replaying and re-verifying every signature on each admission cost time
+that grew with the length of the history, which is why the owner does not do it.
+
+Inside `BEGIN IMMEDIATE`, the owner reads the stored revision and head digest and
+requires both to equal the head it last verified. If they differ, it admits
+nothing, answers that the store is unavailable, rolls back, and reopens the store
+with a full replay against the retained checkpoint, the same path that follows an
+uncertain commit. Sessions are closed until that replay succeeds.
+
+When the head matches, the decision is made against a copy of the verified
+authority, in the same order as on the replaying path: an exact retry of an
+admitted operation first, then the revision and predecessor, then the policy. The
+accepted, refused and conflict results are the ones a replay would give for the
+same history and request. The signed entry and the new revision are stored in one
+transaction. The verified state (authority, digests and head) advances only after
+the commit succeeded and the final validation passed. An uncertain commit still
+invalidates the handle and goes through reopening and reconciliation.
+
+The owner opens its connection with SQLite's exclusive locking mode. The first
+access takes the lock and the connection keeps it until it closes, so no other
+connection or process that respects SQLite's locks can read or write the store
+while the owner runs. A second owner, or a tool that opens the store, fails to
+open it. Other handles, including those used by tests, open the store without
+this lock and keep the replaying admission.
+
+This does not weaken the trust model, because decisions never come from stored
+rows that were read after the open. They come from state that was verified in
+full, from the signed history and the independently retained checkpoint, and that
+only the owner's own successful commits have extended since. The head comparison
+catches a handle whose view of the store diverged, for example a writer that did
+not take the lock. Modified older rows are not looked at again until the next
+reopen: the full replay then re-verifies every signature and compares the history
+with the retained checkpoint, so the store does not start from changed history.
+A writer that bypasses SQLite's locks and writes the file directly is not seen by
+the head comparison while the owner runs, because in exclusive mode SQLite does not
+re-read pages it already holds. It cannot change what the owner decides, and the
+owner's next commit rewrites the head page; the reopen detects what remains.
 
 Hot rollback journals are recovery inputs, not trusted authority. Only bounded,
 private regular journals are eligible for SQLite's recovery. Recovery is followed
