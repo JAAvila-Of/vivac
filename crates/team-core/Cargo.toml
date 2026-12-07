@@ -1,11 +1,13 @@
 [package]
 name = "vivac-team-core"
-version = "0.1.0"
+version = "0.23.1"
 edition = "2021"
 rust-version = "1.89"
-publish = false
+description = "Shared team protocol of vivac: identifiers, signed request formats, registry and transport frames"
 license = "MIT OR Apache-2.0"
-description = "Team authority identifiers, signed request formats, registry and policy"
+repository = "https://github.com/JAAvila-Of/vivac"
+readme = "README.md"
+include = ["src/**", "README.md", "LICENSE-APACHE", "LICENSE-MIT"]
 
 [dependencies]
 sha2 = "=0.10.9"

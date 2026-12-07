@@ -2280,7 +2280,7 @@ dependencies = [
 
 [[package]]
 name = "vivac-team-client"
-version = "0.1.0"
+version = "0.23.1"
 dependencies = [
  "ed25519-dalek",
  "rcgen",
@@ -2291,7 +2291,7 @@ dependencies = [
 
 [[package]]
 name = "vivac-team-core"
-version = "0.1.0"
+version = "0.23.1"
 dependencies = [
  "ed25519-dalek",
  "sha2 0.10.9",
