@@ -189,8 +189,9 @@ reconnect, implicit reread of admission or refresh of the selected peer.
 
 The native identity must match the exact expected public key and protected
 device/credential comment, or for an organization root credential the
-[root comment](LINUX-TEAM-SIGNING.md#organization-root-key-in-linux-custody). A purpose-specific typed constructor must connect
-the internally built message to the native signing identity. It must not accept
+[root comment](LINUX-TEAM-SIGNING.md#organization-root-key-in-linux-custody).
+A purpose-specific typed constructor must connect the internally built message
+to the native signing identity. It must not accept
 arbitrary bytes through the enrollment or creation entry point. The existing
 signing gate orders work and publication against lock, cancellation and lease
 invalidation. Admission, provider, lease, connection and deadline are checked
@@ -239,10 +240,11 @@ exchange requires the native signing and transport context described below.
 
 ## Sealed native identity preparation
 
-`NativeSession::serve_endpoint_proof` reserves the temporal attempt before
-receiving a challenge. It takes ownership of a `CurrentAdmission` and uses the
-connected peer context captured by the endpoint transport. Preparation
-consumes the attempt before native work. It derives the record digest, physical
+`NativeSession::serve_endpoint_proof` receives and validates the challenge
+first, then reserves the temporal attempt and consumes it before preparation
+and native work, so a connection that sends no valid challenge never holds the
+slot. It takes ownership of a `CurrentAdmission` and uses the connected peer
+context captured by the endpoint transport. It derives the record digest, physical
 store selection, session generation and kernel peer tuples from those retained
 objects. It requires the admission's physical selection to agree with the
 session witness, and draws a fresh nonzero connection nonce without a weaker

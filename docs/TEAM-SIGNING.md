@@ -61,23 +61,28 @@ transport and the checkpoint-bound requests, and the vectors there reproduce the
 A signer reads the message's domain first: the full ASCII domain **and its zero
 byte**, compared with every entry of the key's table. Exactly one entry must match.
 Only then does it apply that domain's decoder, which requires the exact length
-(for a change request, the length its action tag implies) and re-encodes to the same
-bytes. Truncation, trailing bytes, noncanonical identifiers or out-of-range values
-refuse, as in each message's own profile.
+(for a change request, the length its action tag implies) and re-encodes to the
+same bytes. Truncation, trailing bytes, noncanonical identifiers or out-of-range
+values refuse, as in each message's own profile. Dispatch and decoding touch no
+key and happen before any native work.
 
-Length cannot choose the domain: a 222-byte session message falls inside the 218 to
-245 bytes of a change request. A prefix comparison without the zero byte cannot either, since a future domain could
-extend an existing one. Dispatch by full domain makes every other domain a refusal.
+Length cannot choose the domain: a 222-byte session message falls inside the 218
+to 245 bytes of a change request. A prefix comparison without the zero byte cannot
+either, since a future domain could extend an existing one. Dispatch by full domain
+makes every other domain a refusal.
 
 The decoded value is a sealed type that only the decoder constructs:
 `DeviceTeamMessage` for the device table, `OrganizationAcceptance` for the root
-table. Signing entry points take one of these types, never a byte slice, and the bytes
-signed are the decoder's own canonical bytes.
+table. Signing entry points take one of these types, never a byte slice, and the
+bytes signed are the decoder's own canonical bytes. The laboratory
+`DeviceSigner::sign`, which takes a 222-byte array, is replaced by typed entry points
+when the product signer is implemented; until then it serves only the in-memory
+fixture.
 
 ## Self-binding
 
 Where a message names the signing device and credential, they must be the custody's
-own, compared in the canonical 26-character encoding before any native work:
+own, compared in the canonical 26-character encoding before signing:
 
 | Message | Device bytes | Credential bytes |
 |---|---|---|
@@ -86,6 +91,15 @@ own, compared in the canonical 26-character encoding before any native work:
 | Session | 74–99 | 100–125 |
 | Change request, version three | 73–98 | 99–124 |
 | Credential revocation, version two | 88–113 (signing device) | 114–139 (signing credential) |
+
+The custody's own identifiers are the ones it authenticates, never a public file:
+
+- **Windows:** the device and credential inside the decrypted DPAPI payload. The
+  file outside it holds only the wrapper, a length and the protected blob.
+- **macOS:** those inside the keychain item's payload, read under the profile's
+  checks, not the public manifest.
+- **Linux:** the admission record and the protected comment the native agent
+  returns, which must agree.
 
 A revocation's target device and credential may be any. The organization, principal
 and actor are not checked by the custody: a device key does not know them, and the
@@ -101,24 +115,37 @@ admission.
 
 ## What the team path never signs
 
-Every domain outside the key's table refuses before native work. In particular:
+Every domain outside the key's table refuses before native work, whatever its
+length. The list below names every other `vivac.` domain in the repository, so the
+refusal tests can run each one:
 
-| Domain | Why it is refused |
+| Kind | Domains |
 |---|---|
-| `vivac.device.enrollment-proof.v1` | Its own entry point signs it, with its own challenge checks. |
-| `vivac.local.creation-binding.v1`, `vivac.linux.endpoint-proof.v1` | Built only inside the Linux custody from its retained context. |
-| `vivac.team.change.v1`, `vivac.team.change.v2` | Superseded; a new signature over an unbound request is not issued. |
-| `vivac.team.credential-revocation.v1` | Superseded for the same reason. |
-| `vivac.team.bootstrap.organization-acceptance.v1` with a device key | Only the root key accepts for the organization. |
-| Any device-table domain with the root key | The root key signs nothing else. |
-| Hashed or unsigned bootstrap domains (draft, proposal, registration, registration record, assertion, evidence, unlock, authority bootstrap) | They are inputs to digests, never signed messages. |
-| Laboratory and fixture domains | Not product messages. |
+| Signed through their own entry points | `vivac.device.enrollment-proof.v1`; on Linux `vivac.local.creation-binding.v1` and `vivac.linux.endpoint-proof.v1`, built only inside the custody |
+| Superseded team requests | `vivac.team.change.v1`, `vivac.team.change.v2`, `vivac.team.credential-revocation.v1` |
+| Signed in laboratory and enrollment profiles | `vivac.device.additional-endorsement.v1`, `vivac.device.final-confirmation.v1`, `vivac.bootstrap.organization-acceptance-probe.v1`, `vivac.bootstrap.principal-acceptance-probe.v1` |
+| Bootstrap digests and MAC inputs | `vivac.team.bootstrap.draft.v1`, `vivac.team.bootstrap.proposal.v1`, `vivac.team.bootstrap.registration.v1`, `vivac.team.bootstrap.registration-record.v1`, `vivac.team.bootstrap.assertion.v1`, `vivac.team.bootstrap.evidence.v1`, `vivac.team.bootstrap.unlock.v1`, `vivac.team.authority.bootstrap.v1`, `vivac.team.organization-root.v1` |
+| Other digests and records | `vivac.device.candidate-reference.v1`, `vivac.device.additional-admission.v1`, `vivac.device.additional-assertion.v1`, `vivac.device.additional-context.v1`, `vivac.device.enrollment-assertion.v1`, `vivac.device.registered-additional-policy.v1`, `vivac.passkey.configuration.v1`, `vivac.passkey.final-confirmation.v1`, `vivac.passkey.public-state.v1`, `vivac.passkey.registration-challenge.v1`, `vivac.passkey.registration-record.v1` |
+| Laboratory digests | `vivac.bootstrap.draft-probe.v1`, `vivac.bootstrap.proposal-probe.v1`, `vivac.bootstrap.acceptance-draft-probe.v1`, `vivac.bootstrap.acceptance-proposal-probe.v1` |
+| Fixture trust | `vivac.team.authority.fixture.v1`, `vivac.team.authority.fixture.v2`, `vivac.team.authority.registered-fixture.v1`, `vivac.team.authority.registered-fixture.v2`, `vivac.team.authority.enrollment-fixture.v1`, `vivac.fixture.additional-device-policy.v1` |
+| Linux custody launch and offer digests | `vivac.linux.keeper-admission.v1`, `vivac.linux.keeper-offer.v1`, `vivac.linux.keeper-pre-unlock-restricted.v1`, `vivac.linux.keeper-active-restricted.v1`, `vivac.linux.keeper-permit-active-restricted.v1`, `vivac.linux.keeper-reopened-active-restricted.v1` |
+| Probe tools | `vivac.native-store.probe.v1`, `vivac.native-store.signature-fixture.v1`, `vivac.native-key-store-probe.v1`, `vivac.native-key-store-probe.fixture.v1` |
+| Key payloads, wrappers and keychain services | `vivac.device-key.v1`, `vivac.dpapi-key.v1`, `vivac.organization-root-key.v1`, `vivac.dpapi-root-key.v1`, and the services `org.vivac.device-key.v1` and `org.vivac.organization-root.v1`, whose tails the scan reads as `vivac.device-key.v1` and `vivac.organization-root.v1` |
+| Names that are not cryptographic domains | `vivac.claude.opening.v1`, `vivac.claude.opening.v2`, `vivac.session-folder.v1`, `vivac.session-log.v1`, `vivac.artifact-checks.v1` |
+| The other key's table | The organization acceptance with a device key; codes 1 to 6 with the root key |
 
-The other direction holds too. The enrollment entry points refuse every team domain:
-`prove` builds its message itself from a validated challenge, and the Linux
-`SigningIdentity::new` accepts only messages that start with the full enrollment
-domain and its zero byte. Implementation adds tests that pass each team domain to
-both and observe the refusal.
+**Keeping the list closed.** The codec's tests scan the repository's sources and
+documents for every string of the form `vivac.` followed by a versioned name, and
+fail on one that is neither in the allowed tables nor in this list. A new domain
+therefore enters this document, as an allowed message or a refusal, in the same
+change that introduces it. The allow-list itself does not depend on the scan:
+anything not in the key's table refuses.
+
+The other direction holds too. The enrollment entry points never sign a team
+message. `prove` cannot receive a message at all: it builds the enrollment bytes
+itself from a validated challenge, so those bytes always start with the enrollment
+domain. The Linux `SigningIdentity::new` accepts only messages that start with that
+full domain and its zero byte.
 
 ## Organization root key on Windows
 
@@ -142,16 +169,21 @@ with both members is neither.
 
 The root package is its own private directory, under the macOS keychain profile's
 rules, with its own file-based keychain `organization-root.keychain` (or its native
-`-db` form), the exact native lock marker for that name, and the manifest
-`organization-root.json`. The keychain item uses service
+`-db` form, never both), the native lock marker for that name, and the manifest
+`organization-root.json`. The markers follow the rule the device store already
+relies on, the first four bytes of the name's SHA-1 in uppercase hexadecimal:
+`.fl24F431B5` for `organization-root.keychain` and `.fl480A40EC` for
+`organization-root.keychain-db`. Acceptance observes them on the real framework
+before they are fixed as constants. The keychain item uses service
 `org.vivac.organization-root.v1` and the credential identifier as account, and holds
 the same 79-byte payload as Windows, without a wrapper.
 
 The manifest is strict JSON, at most 2 KiB, unknown and duplicate fields refused,
 with exactly: `version` (1), `credential_id`, `public_key` (lowercase hex) and
 `database_digest`. It has no `device_id`. The device manifest `device-key.json` and
-service `org.vivac.device-key.v1` are unchanged, and each loader refuses the other's
-members.
+service `org.vivac.device-key.v1` are unchanged. Each loader refuses the other's
+members, looks up only its own service, and accepts only its own payload length and
+marker.
 
 The root keychain has its own passphrase, entered with the same terminal rules. It
 must be unlocked before a signature is requested: signing never prompts, and the
@@ -202,19 +234,24 @@ package vectors for the root key are added with its implementation.
 | Device or credential bytes of another credential, for each row of the self-binding table | Self-binding |
 | The organization acceptance offered to the device key | Dispatch |
 | Each device-table message offered to the root key | Dispatch |
-| Each domain in the refusal table, with any length | Dispatch |
-| Each team message offered to `prove` and to `SigningIdentity::new` | Enrollment entry points |
+| Each domain in the refusal list, followed by the bytes of a valid message | Dispatch |
+| The enrollment bytes `prove` builds from a valid challenge, offered to the team path | Dispatch |
+| Each team message offered to the Linux `SigningIdentity::new` | Enrollment constructor |
 | A root file renamed `device-key.bin`, and the reverse | Windows loader |
+| A root package directory given to the device loader, and the reverse | Windows and macOS loaders |
+| A keychain item stored under the other kind's service | macOS loader |
+| An 84-byte payload in a root item, and a 79-byte payload in a device item | macOS loader |
 | A root manifest with `device_id`, or `version` 2 | macOS loader |
 
 ## Acceptance
 
 - Unit tests run the dispatch, decoders, self-binding and refusals on every platform
-  in CI, with the vectors above.
+  in CI, with the vectors above and the closed-list scan.
 - Windows runs the root package's creation, loading and signing in CI, and the
   cross-entropy refusals with the real DPAPI provider.
-- macOS runs the root package on the hosted runner and on the disposable account of
-  the [macOS profile](DEVICE-KEYS.md#development-isolation), never against a
+- macOS runs the root package and its cross refusals on the hosted runner and on the
+  disposable account of the
+  [macOS profile](DEVICE-KEYS.md#development-isolation), never against a
   maintainer's keychains.
 - Linux runs the [protocol's matrix](LINUX-TEAM-SIGNING.md#acceptance) in a virtual
   machine.

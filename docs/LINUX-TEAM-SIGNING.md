@@ -33,9 +33,9 @@ verifier does. The locator carries no authority.
 
 The first packet on an accepted connection selects the protocol by its first eight
 bytes: `VVEP01` and two zero bytes for an endpoint proof, `VVTS01` and two zero bytes
-for a signature. Anything else closes the connection. The custodian receives with a
-buffer larger than the longest request and refuses data or control truncation,
-descriptors and unknown ancillary records, under the
+for a signature. Any other first packet closes the connection. The custodian
+receives with a buffer larger than the longest request and refuses a longer packet,
+data or control truncation, descriptors and unknown ancillary records, under the
 [endpoint proof's transport obligations](LINUX-ENDPOINT-PROOF.md#one-attempt-two-public-frames).
 
 ## Frames
@@ -61,8 +61,8 @@ A **signature** is exactly 80 bytes: kind 2, role 2, the request's purpose code,
 64, then the raw Ed25519 signature over the request's message. It carries no key,
 record or context for the client to adopt.
 
-Unknown versions, kinds, roles or codes, nonzero reserved bytes, a length that does
-not fill the packet exactly, or a second packet on the connection refuse.
+Unknown versions, kinds, roles or codes, nonzero bytes 12 and 13, or a length that
+does not fill the packet exactly refuse.
 
 ## One request per connection
 
@@ -72,12 +72,29 @@ the client reports a refusal. There is no retry or reconnect inside the protocol
 caller that tries again opens a new connection with a new request, and nothing of the
 refused attempt carries over.
 
-The listener's existing limits apply unchanged: at most four connections waiting for
+A second packet from the client before the signature is sent ends the attempt: the
+custodian discards any signature it holds, sends nothing and closes. It checks for
+pending input under the gate immediately before the send. After the send it shuts the
+connection down and closes it. A signing connection is never kept among the
+completed endpoint-proof connections the listener retains for their verifiers, since
+the client verifies against its admission and needs no live peer. While four such
+endpoint-proof connections are retained, the listener closes every new connection of
+either protocol, as it does today.
+
+The listener's other limits apply unchanged: at most four connections waiting for
 their first packet, three seconds each; one connection handled at a time under the
 15-second deadline; one native attempt per session, shared with endpoint proofs, so a
 request that finds it occupied refuses without queuing. The native exchange has three
 seconds, and the attempt never more than 30. The client has 20 seconds from opening
 its admission to verifying the signature. No clock value crosses the wire.
+
+**Inside a transport handshake.** The coordinator allows 10 seconds from TCP accept
+to the Session frame ([limits](TEAM-TRANSPORT.md#limits-and-timeouts)). The team
+client bounds its signing request by whichever ends first, that limit or its own 20
+seconds. When the custody refuses, including a busy native slot, the client sends no
+Session, closes the TLS connection and reports the refusal. A later attempt is a new
+TLS connection with a new challenge; the custody never holds a request waiting for
+the slot.
 
 ## The client
 
@@ -85,11 +102,12 @@ Before connecting, the client decodes its own message under the team signing
 contract: dispatch, exact length, re-encoding and self-binding against the device and
 credential of its retained admission. It sends nothing it would refuse.
 
-On the signature it requires the exact header, its purpose code and length 64, and
-verifies the signature with `verify_strict` against the public key of its retained
-admission over the bytes it sent. It checks the admission again after verifying. A
-signature that verifies is possession evidence for that key; no earlier endpoint
-proof on the connection is needed.
+On the reply it requires exactly 80 bytes, the header with kind 2, role 2, its own
+purpose code and length 64, and verifies the signature with `verify_strict` against
+the public key of its retained admission over the bytes it sent. Anything else is a
+refusal. It checks the admission again after verifying. A signature that verifies is
+possession evidence for that key; no earlier endpoint proof on the connection is
+needed.
 
 ## The custodian
 
@@ -100,8 +118,9 @@ root table. A code from the other table refuses.
 
 Before taking the native attempt slot it decodes the header and the message again
 itself, dispatches by full domain, requires the exact length and re-encoding, and
-binds the message's device and credential to its own retained admission. Then it
-reserves and consumes the attempt, as for an endpoint proof.
+binds the message's device and credential to its own retained admission. It does
+not rely on the client having done so. Then it reserves and consumes the attempt, as
+for an endpoint proof.
 
 It builds the native identity through a typed constructor that takes the sealed
 message, never bytes:
@@ -118,7 +137,8 @@ The existing `SigningIdentity::new` stays the enrollment constructor and
 `SigningIdentity::for_creation_binding` the creation one; neither accepts a team
 message, and the new ones accept neither of theirs.
 
-The native agent must list exactly one Ed25519 identity with that key and comment.
+The native agent must list exactly one Ed25519 identity, with that key and comment;
+zero identities, two, or one with another key or comment refuse without signing.
 Signing runs under the session's gate with the endpoint proof's checkpoints: lock,
 cancellation, lease invalidation, peer loss and deadline. The custodian verifies the
 returned signature strictly against the admission's key over the message, checks the
@@ -157,16 +177,36 @@ and locator as a device credential, keyed by its credential ID. What differs:
   bytes 38–69 carry the digest of the version 3 record, and the native identity check
   uses the root comment.
 
-`CurrentAdmission` opens a credential for an expected purpose. A reader expecting a
-device credential refuses a version 3 record, and one expecting a root credential
-refuses version 2. No device ID is invented for a root credential: an identifier that
-names no device would only create a false binding.
+No device ID is invented for a root credential: an identifier that names no device
+would only create a false binding.
+
+**Expected purpose.** Opening an admission reads its record version and carries the
+resulting purpose, device for version 2 and organization root for version 3, through
+every later check: the comment the native identity must show, the record digest in
+the creation binding and the endpoint transcript, and the signing table. Callers
+differ only in what they accept:
+
+| Caller | Accepts |
+|---|---|
+| `open-linux`, `close-linux`, `verify-linux-possession`, `retire-linux` | Either purpose; they receive only an ID, and their statuses and exit codes do not change. |
+| The keeper, supervisor and verifier, through `CurrentAdmission::open_fixed_namespace` | Either purpose, carried from the record and never chosen by a request. |
+| The team signing client | The purpose its message needs: device for codes 1 to 6, organization root for code 16. The other refuses before connecting. |
+| The creation producer | The purpose it was asked to create; its own record and manifest versions must agree. |
+| The Linux enrollment signing entry point, when it exists | Device only. |
 
 Only the trusted bootstrap client creates a root credential, through the attended
 producer with the [secret policy](LINUX-OPENSSH-SECRET-POLICY.md) and terminal rules
 of device creation. `vivac device-key create-linux` keeps creating device keys only.
-The `open-linux`, `close-linux`, `verify-linux-possession` and `retire-linux`
-commands accept a root credential ID and keep their statuses and exit codes.
+
+**Test-only creation.** Acceptance needs root credentials before the bootstrap
+client exists. A cargo feature, `linux-root-lab`, adds a hidden command,
+`vivac device-key lab-create-linux-root`, that runs the same attended producer for a
+root credential. The feature is off by default, like the server's laboratory
+features, so release archives and crates.io installs do not contain the command, and
+a test checks that a default build rejects it as unknown. The deny job already
+resolves every feature; the implementation adds a Linux lint step with this feature
+so the laboratory code is checked too. It
+uses the same isolated account rules as every Linux acceptance run.
 
 ## Acceptance
 
@@ -175,25 +215,40 @@ the Vivac binary, a keeper holding an active session and a client launched
 independently with only the credential ID. Each signature is checked by a verifier
 independent of Vivac.
 
-| Case | Required observation |
-|---|---|
-| One valid request per device code, and code 16 on a root session | One signature, verified independently; the session's idle limit moves once. |
-| One field changed in each message | The custodian refuses, or the signature fails verification for the original bytes. |
-| Enrollment, creation-binding and endpoint-proof domains; `change.v1`, `change.v2`, `credential-revocation.v1` | Refused before native work. |
-| Code 16 on a device session; codes 1 to 6 on a root session | Refused before native work. |
-| A code that does not name the message's domain; a 222-byte session message sent under code 5 | Refused. |
-| Each message one byte short or long; a header length that disagrees with the packet | Refused. |
-| Device or credential of another credential in each self-bound message | Refused before native work. |
-| An admission whose key or protected comment does not match the agent's identity | Refused without signing. |
-| A second packet on the connection | Refused; no second native operation. |
-| A request while an endpoint proof holds the native slot, and the reverse | The second refuses within its deadline without queuing. |
-| Close, cancellation or terminal loss with a native signature in flight | No signature is sent; teardown and permit publication follow the keeper's rules. |
-| Requester death before and after the native send | No signature is sent; the slot is released after the worker joins. |
-| A forwarded descriptor or a sender that is not the connected peer | Refused. |
-| A replaced locator, a residual socket, an expired session | The client refuses within its deadline; nothing prompts, retries or starts custody. |
-| A refused request | The idle limit does not move. |
-| Idle and maximum expiry with shortened limits around served requests | Expiry follows the last sent signature and never passes the maximum. |
-| A root package presented with a version 1 manifest, a version 2 record or a device comment, and the reverse | Refused when opened. |
+Two clients are used. The **product client** is the team signing client. The **raw
+client** is a test tool that sends exact frames, bypasses every client check and
+reports what came back, so the custodian's own refusals are observed apart from the
+client's. Rows marked "raw" run with it; rows marked "both" run with each client and
+require the product client to refuse before connecting.
+
+| Case | Client | Required observation |
+|---|---|---|
+| One valid request per device code, and code 16 on a root session | product | One signature, verified independently; the session's idle limit moves once. |
+| One self-bound device or credential field changed in each message | both | The custodian refuses before native work. |
+| One byte changed in any other field of a valid message | raw | A signature that verifies over the changed bytes and not over the original. |
+| Enrollment, creation-binding and endpoint-proof domains; each domain of the refusal list | both | Refused before native work. |
+| Code 16 on a device session; codes 1 to 6 on a root session | both | Refused before native work. |
+| A code that does not name the message's domain; a 222-byte session message sent under code 5 | both | Refused. |
+| Each message one byte short or long; a header length that disagrees with the packet | raw | Refused. |
+| Unknown magic in the first packet | raw | Closed without a reply. |
+| Unknown version, kind, role or code; nonzero bytes 12 and 13 | raw | Refused. |
+| A packet longer than the longest request; truncated data; truncated control | raw | Refused. |
+| A descriptor or an unknown ancillary record with the request | raw | Descriptors closed; refused. |
+| No first packet within three seconds | raw | Closed without holding the native slot. |
+| A second packet before the signature is sent | raw | No signature is sent; the connection closes. |
+| A second packet after the signature | raw | The connection is already closed; no second native operation. |
+| A reply with another code, a length other than 64, another kind or role, or a signature that does not verify | product, against a test custodian | The client reports a refusal. |
+| The agent lists no identity, two matching identities, or one with another key or comment | raw | Refused without signing. |
+| A request while an endpoint proof holds the native slot, and the reverse | both | The second refuses within its deadline without queuing. |
+| Four retained endpoint-proof connections, then a signing request | raw | Closed; after one retained connection ends, a new request succeeds. |
+| Close, cancellation or terminal loss with a native signature in flight | raw | No signature is sent; teardown and permit publication follow the keeper's rules. |
+| Requester death before and after the native send | raw | No signature is sent; the slot is released after the worker joins. |
+| A forwarded descriptor or a sender that is not the connected peer | raw | Refused. |
+| A replaced locator, a residual socket, an expired session | product | The client refuses within its deadline; nothing prompts, retries or starts custody. |
+| A refused request | raw | The idle limit does not move. |
+| Idle and maximum expiry with shortened limits around served requests | product | Expiry follows the last sent signature and never passes the maximum. |
+| A root package presented with a version 1 manifest, a version 2 record or a device comment, and the reverse | product | Refused when opened. |
+| A session signature requested with less than the transport's remaining time | product | The client sends no Session and closes the TLS connection. |
 
 Tests distinguish a malformed frame, a kernel refusal, a signature refusal and
 uncertain cleanup. This acceptance runs on the pilot's Ubuntu 26.04 after the custody

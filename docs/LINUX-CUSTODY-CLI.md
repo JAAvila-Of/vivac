@@ -391,8 +391,9 @@ opening automatically based on receipt absence.
   Exercise stale locators, replaced peers, expired exchanges and retired
   generations. Check the parser, receipt and exit code on both success and
   refusal, including stdout redirection during opening.
-- Open, verify, close and retire an organization root credential, and run the
-  [team signing matrix](LINUX-TEAM-SIGNING.md#acceptance).
+- Open, verify, close and retire an organization root credential created with
+  the [test-only command](LINUX-TEAM-SIGNING.md#organization-root-key-in-linux-custody),
+  and run the [team signing matrix](LINUX-TEAM-SIGNING.md#acceptance).
 - Retire a credential holding a permit and one left by a lost session with its
   endpoint socket and session record. Afterwards `open-linux` and
   `verify-linux-possession` refuse, `create-linux` succeeds, and other

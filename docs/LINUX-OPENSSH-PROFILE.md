@@ -81,8 +81,11 @@ public-key header alone does not establish the protected identity.
 
 Activation must load exactly one expected key into an empty owned agent, compare
 the returned comment and public key to the expected identity, and verify the
-signature over the existing canonical vivac challenge. The existing challenge,
-proof format and verification rules do not change. No private-key export is
+signature over the existing canonical vivac challenge. For an organization root
+credential the verified signature is the creation binding at creation and the
+endpoint proof at opening instead, because a root key never signs the
+enrollment challenge. The existing challenge, proof format and verification
+rules do not change. No private-key export is
 needed to make this comparison. A structurally valid package is not necessarily
 an unlocked, identity-validated credential.
 
