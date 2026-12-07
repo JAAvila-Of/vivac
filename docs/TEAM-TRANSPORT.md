@@ -6,7 +6,9 @@ authenticates a session, and the frames that carry signed authority changes.
 It is written for review before any implementation, as the
 [shared-authority contract](TEAM-AUTHORITY.md#separate-authority-records) and
 the [initial-trust contract](TEAM-BOOTSTRAP.md) require. `vivac-server`
-implements it on Linux, with fixture trust only.
+implemented version 1 on Linux, with fixture trust only, and now serves
+[version 2](TEAM-CHECKPOINT-BINDING.md#transport-version-two) instead. The
+rules of version 1 stay as accepted.
 
 It does not establish trust. A session can only authenticate a device that the
 coordinator's admitted authority already binds. How the first administrator and
