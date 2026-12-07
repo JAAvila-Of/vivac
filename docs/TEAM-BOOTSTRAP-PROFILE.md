@@ -18,8 +18,11 @@ authorizes it.
   with it, and refuses that domain with a device key.
 - **Its trust comes from the organization, not from Vivac.** The founder publishes the
   root key's fingerprint through a channel the organization controls (an internal
-  document, the team's chat), and every member compares it when joining. An
-  invitation carries the fingerprint, but an invitation alone is not enough. Vivac
+  document, the team's chat), and every member compares it in full when joining.
+  An invitation carries the fingerprint, but an invitation alone is not enough.
+  The **root fingerprint** is SHA-256 over ASCII `vivac.team.organization-root.v1`,
+  one zero byte and the 32-byte public key, written like the server pin: 64
+  characters in groups of four. A shortened form is never compared. Vivac
   cannot prevent an operator from acting as founder; the organization's channel is
   what does.
 - **The first device key** is the founder's ordinary [device key](DEVICE-KEYS.md). It
@@ -53,8 +56,9 @@ and grants nothing.
 
 The code survives a restart. It is consumed by the durable bootstrap commit; the
 store records that a code was consumed, never the code. Wrong unlocks are
-rate-limited (one per second per source address and ten per minute in total), not
-counted towards discarding it, so nobody can burn it by guessing. Only one ceremony can
+delayed, one per second per source address, never counted towards discarding it,
+so nobody can burn it by guessing. There is no global limit: a 128-bit code needs
+none, and one would let a stranger lock the founder out. Only one ceremony can
 be unlocked at a time; a second unlock while one is live is refused.
 
 ## Bootstrap channel
@@ -84,8 +88,11 @@ over ASCII `vivac.team.bootstrap.unlock.v1`, one zero byte, the server pin, the 
 TLS exporter value (label `EXPERIMENTAL-vivac-team-bootstrap-v1`, empty context) and
 the challenge. A wrong MAC closes with reason 2.
 
-Each side waits at most 300 seconds for the next frame, and the whole ceremony ends at
-the draft's expiry. A lost connection abandons the ceremony and its private state; the
+From TCP accept to a valid Unlock there are at most 10 seconds, with transport version
+1's pre-session connection ceilings. After Unlock each side waits at most 300 seconds
+for the next frame, and the whole ceremony ends at the draft's expiry. The server
+refuses a draft whose expiry is past or more than 1,020 seconds after its own clock
+(900 seconds plus the 120 seconds of tolerated skew). A lost connection abandons the ceremony and its private state; the
 code stays unconsumed. Server clocks govern the deadlines; the client refuses issuance
 times more than 120 seconds away from its own clock.
 
@@ -97,7 +104,11 @@ otherwise.
 `vivac-bootstrap/1`, nothing was committed and the ceremony can start again with the
 same code. If it offers `vivac-team/3`, the client opens an ordinary session with its
 device key, reads the revision-0 checkpoint and compares it with the one it computed
-itself; equal means admitted, anything else is a refusal it reports to the person.
+itself; a Session at revision 0 whose digest equals the one it computed means admitted;
+anything else is a refusal it reports to the person. A registration answered with
+code 3 or 4 ends the ceremony; a new one needs a new draft. A passkey created in an
+abandoned ceremony stays in the authenticator, unused; the client tells the person
+it can be deleted there.
 
 ## Draft
 
@@ -116,10 +127,10 @@ A single byte string, fields in order, no separators:
 | First principal, device, credential | 26 canonical identifier bytes each. |
 | Device key | 32-byte Ed25519 public key. |
 | RP identifier | One length byte, then `localhost` or a lowercase DNS name. |
-| Origin | One length byte, then `http://localhost:<port>` with a port other than 80, or `https://<RP identifier>` with an optional port. |
+| Origin | One length byte, then `http://localhost:<port>` with a port from 1 to 65535 other than 80 and without leading zeros, or `https://<RP identifier>` with an optional such port other than 443. |
 | User verification | One byte, 1 (required). |
 | Capabilities | One byte, bits 0 to 3: manage members, manage projects, grant project access, manage organization capabilities. Other bits zero. |
-| Delegation | One byte, 0: a holder of manage-organization-capabilities may grant and revoke these four capabilities for other principals, and nothing more. Any other value refuses. |
+| Delegation | One byte, 0: the authority model's rules, shown to the person as written below. Any other value refuses. |
 | Enrollment-policy administrator | One byte, 0 or 1. |
 | Own additional device | One byte, 0 or 1. |
 | Project permissions | One byte, 0: none granted. |
@@ -130,6 +141,21 @@ A single byte string, fields in order, no separators:
 | Expiry | Unsigned 64-bit seconds, at most 900 seconds after the client's clock when building the draft. |
 
 The passkey's WebAuthn user handle is the first principal's 26 identifier bytes.
+
+**What the grants allow, shown as such.** Under the authority model, a holder of
+manage-organization-capabilities can set organization capabilities for any active
+principal, itself included, limited to capabilities it holds itself, with no limit on
+how far that is passed on; together with enrollment-policy administration it can also
+name other enrollment-policy administrators. A holder of grant-project-access can grant
+project permissions to any principal, itself included, so "project permissions: none"
+at bootstrap does not stop the founder from granting itself content access later.
+Manage-members and manage-projects grant no content access by themselves. The trusted
+client shows these consequences, not just the capability names.
+
+The coordinator builds the authority with a constructor that takes this exact plan and
+adds nothing; the existing signed fixture bootstrap, which hard-codes all four
+capabilities and enrollment-policy administration, is not used. Admission checks that
+the resulting grants equal the plan, every empty set included.
 
 The **candidate signature** is the device key's signature over ASCII
 `vivac.team.bootstrap.candidate.v1`, one zero byte and the SHA-256 of the draft (the
@@ -146,9 +172,12 @@ and no extensions, and uses the draft's RP identifier and the principal as user
 handle.
 
 The trusted client serves the page that calls the browser. For the `localhost` RP it
-listens only on 127.0.0.1, at a path carrying a one-time random token, accepts only
-`Host: localhost:<port>` and the exact origin, and takes one response, after which the
-page is closed. For an HTTPS RP it uses the name and certificate the person configured,
+listens only on 127.0.0.1, at a path carrying a one-time random token, and accepts
+only `Host: localhost:<port>` and the exact origin. The first load of that path
+consumes the token and hands the page a second random secret, which the single
+response must carry; any later load gets an error. Another local user who reads the
+URL first therefore takes the ceremony down instead of injecting a response, and the
+founder sees the failure. For an HTTPS RP it uses the name and certificate the person configured,
 self-signed and locally trusted or an ordinary one, with the same token and single
 response.
 
@@ -157,9 +186,13 @@ From the relayed response the client derives and checks itself: client data type
 format `none` with an empty statement; the RP identifier hash; user presence, user
 verification and attested-data flags; no extension data; backup state not set without
 backup eligibility; the counter, AAGUID, credential identifier (1 to 1023 bytes) and
-COSE key (an Ed25519 or P-256 key whose point it validates). The coordinator runs the
+COSE key (an Ed25519 key that is not a weak point, or a P-256 point on the curve). The coordinator runs the
 full verifier on the same response, and admission refuses unless its result equals
 these fields.
+
+These challenge and record domains are this profile's own, so the coordinator needs a
+new wrapper around Passki for them; the audited laboratory wrapper does not cover them
+and its audit is repeated for the new one.
 
 The **registration record commitment** is SHA-256 over ASCII
 `vivac.team.bootstrap.registration-record.v1`, one zero byte, the registration
@@ -256,9 +289,9 @@ state is not a separate mutable table; it is derived from this record by replay.
 Formats 2 to 6 and 7 refuse each other.
 
 The **evidence commitment** is SHA-256 over ASCII `vivac.team.bootstrap.evidence.v1`,
-one zero byte, the organization acceptance, the principal acceptance, the final
-possession, the registration response and the assertion response each preceded by its
-unsigned 32-bit length, the successor counter (unsigned 32-bit) and the successor
+one zero byte, the organization acceptance, the principal acceptance and the final
+possession (64 bytes each, no length), the registration response and the assertion
+response (each preceded by its unsigned 32-bit length), the successor counter (unsigned 32-bit) and the successor
 backup state (one byte). The **revision-0 checkpoint digest** is SHA-256 over ASCII
 `vivac.team.authority.bootstrap.v1`, one zero byte, the proposal commitment and the
 evidence commitment. The founder's client computes it, keeps it as its first accepted
@@ -326,7 +359,30 @@ output; real responses belong to the implementation's recorded tests.
 | Revision-0 checkpoint | `42c53630ac813182e65c7ec7d64d4e8cf65639704076a4147860927e17b44c2c` |
 | Unlock MAC | `77ca0f8994a6973057c7e93cb74cd6ba1d33f940ea1914973a7dcf5341e8adcf` |
 
-The implementation adds frame vectors and the contract's rejection cases.
+Root fingerprint: `b4161616f919c8ed9e5149a1b51e0b0b15f98177d13b1cbe9f51b49ba483dac6`,
+shown `pgb1-c5qs-374e-v7jh-96gv-a7gb-1caz-k0bq-t4xh-sfmz-a6t9-q943-vb30`.
+
+**Inputs the decoders refuse**, each derived from the vectors above by one change:
+
+| Change | Refused by |
+|---|---|
+| Draft or proposal one byte short, or one byte longer | Draft and proposal decoders |
+| Profile version 2 | Draft decoder |
+| Transport `vivac-team/2` | Draft decoder |
+| Root key equal to the device key | Draft decoder |
+| Uppercase letter in an identifier | Draft decoder |
+| Endpoint port `07443`, or uppercase host | Draft decoder |
+| Origin `http://localhost:80`, `http://localhost`, or `https://example.test:443` | Draft decoder |
+| User verification 0 | Draft decoder |
+| Capability bit 4 set, delegation 1, project, governance, recovery or custody byte 1 | Draft decoder |
+| Credential identifier of 0 or 1024 bytes; COSE key of 257 bytes | Proposal decoder |
+| Algorithm -257 | Proposal decoder |
+| Backup state 1 with backup eligible 0 | Proposal decoder |
+| Attestation format `packed` | Proposal decoder |
+| Proposal whose draft fields differ from the draft in any byte | Admission |
+| Any acceptance or possession signed over another proposal commitment | Admission |
+
+The implementation adds frame vectors and recorded end-to-end ceremonies.
 
 ## Review
 

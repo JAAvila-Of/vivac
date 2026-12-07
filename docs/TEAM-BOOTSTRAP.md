@@ -159,7 +159,9 @@ profile may use RP identifier `localhost` with that origin instead of HTTPS, whe
 the trusted client itself serves the page on loopback for one ceremony and the
 profile states the shared-RP risk and how it limits who can deliver a response.
 That choice must still be demonstrated together with the real client and browser on
-each supported platform before activation. The
+each supported platform before activation. A `localhost` passkey can be asserted by any local page
+that obtains a user-verification gesture, in later ceremonies too, so reusing it for a
+later privileged confirmation needs that confirmation's own review. The
 [bootstrap profile](TEAM-BOOTSTRAP-PROFILE.md) uses it by default and offers HTTPS
 under a configured name as an option.
 
