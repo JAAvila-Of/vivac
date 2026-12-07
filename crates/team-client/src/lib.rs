@@ -9,6 +9,7 @@
 //! Nothing here depends on the server or on the store, and nothing is
 //! specific to one operating system.
 
+mod backoff;
 mod connection;
 mod error;
 pub mod profile;
@@ -19,6 +20,7 @@ mod tls;
 #[cfg(test)]
 mod tests;
 
+pub use backoff::Backoff;
 pub use connection::{Connection, Received};
 pub use error::{Error, Violation};
 pub use session::{Session, LIVENESS_WINDOW};

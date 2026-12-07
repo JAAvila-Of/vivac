@@ -28,6 +28,7 @@ DELAY_MIN=""
 DELAY_MAX=""
 SEED=""
 WATCH_SECS=""
+MAX_CONFLICT_RUN=""
 
 say() { printf '%s\n' "$*" >&2; }
 die() { say "error: $*"; exit 2; }
@@ -45,7 +46,7 @@ common options:
   --watch-client <cmd>      the same, for the watching client (default: remote)
   --watch-fixtures <dir>    the same, for the watching client (default: remote)
 scenario options: --count, --pause-ms, --kills, --delay-min, --delay-max,
-  --seed, --watch-secs
+  --seed, --watch-secs, --max-conflict-run
 USAGE
 }
 
@@ -72,6 +73,7 @@ parse_options() {
       --delay-max) DELAY_MAX=$2 ;;
       --seed) SEED=$2 ;;
       --watch-secs) WATCH_SECS=$2 ;;
+      --max-conflict-run) MAX_CONFLICT_RUN=$2 ;;
       *) usage_common; die "unknown option $1" ;;
     esac
     shift 2

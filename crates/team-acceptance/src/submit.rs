@@ -3,7 +3,7 @@
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use vivac_team_client::Session;
+use vivac_team_client::{Backoff, Session};
 use vivac_team_core::transport::Verdict;
 
 use crate::ledger::Ledger;
@@ -16,6 +16,13 @@ use crate::signal;
 /// up on it. Other writers moving the revision cause them, and a few are
 /// normal.
 const MAX_CONFLICTS: u64 = 500;
+
+/// The wait after a `Conflict` answer: random, up to a ceiling that starts
+/// here, grows on each further conflict and stops at the cap. Writers that
+/// lose the same race then stop retrying in step.
+const BACKOFF_BASE: Duration = Duration::from_millis(5);
+const BACKOFF_FACTOR: u32 = 2;
+const BACKOFF_CAP: Duration = Duration::from_millis(200);
 
 pub struct Settings {
     pub start: u64,
@@ -35,6 +42,9 @@ struct Run<'a> {
     admitted: u64,
     reconciled: u64,
     conflicts: u64,
+    conflict_run: u64,
+    peak_run: u64,
+    backoff: Backoff,
     lost: u64,
     reconnects: u64,
 }
@@ -50,6 +60,9 @@ pub fn run(target: &Target, settings: &Settings, log: &mut Log) -> bool {
         admitted: 0,
         reconciled: 0,
         conflicts: 0,
+        conflict_run: 0,
+        peak_run: 0,
+        backoff: Backoff::new(BACKOFF_BASE, BACKOFF_FACTOR, BACKOFF_CAP),
         lost: 0,
         reconnects: 0,
     };
@@ -121,6 +134,8 @@ impl Run<'_> {
                         .admit(position, notice.revision, false)
                         .map_err(|fault| fault.to_string())?;
                     self.admitted += 1;
+                    self.conflict_run = 0;
+                    self.backoff.reset();
                     let fields = [
                         ("device", self.device()),
                         ("index", Field::from(index)),
@@ -142,6 +157,8 @@ impl Run<'_> {
                         .map_err(|fault| fault.to_string())?;
                     self.admitted += 1;
                     self.reconciled += 1;
+                    self.conflict_run = 0;
+                    self.backoff.reset();
                     let fields = [
                         ("device", self.device()),
                         ("index", Field::from(index)),
@@ -157,16 +174,21 @@ impl Run<'_> {
                         .map_err(|fault| fault.to_string())?;
                     conflicts += 1;
                     self.conflicts += 1;
+                    self.conflict_run += 1;
+                    self.peak_run = self.peak_run.max(self.conflict_run);
+                    let wait = self.backoff.next_wait();
                     let fields = [
                         ("device", self.device()),
                         ("index", Field::from(index)),
                         ("revision", Field::from(notice.revision)),
                         ("retried", Field::from(retried)),
+                        ("wait_us", Field::from(wait.as_micros() as u64)),
                     ];
                     self.log.write("conflict", &fields);
                     if conflicts > MAX_CONFLICTS {
                         return Err(format!("operation {index} met {MAX_CONFLICTS} conflicts"));
                     }
+                    sleep(wait);
                 }
                 Ok(Verdict::Refused(notice)) => {
                     let fields = [
@@ -332,6 +354,7 @@ impl Run<'_> {
             ("admitted", Field::from(self.admitted)),
             ("reconciled", Field::from(self.reconciled)),
             ("conflicts", Field::from(self.conflicts)),
+            ("longest_conflicts", Field::from(self.peak_run)),
             ("lost", Field::from(self.lost)),
             ("reconnects", Field::from(self.reconnects)),
             ("final_revision", Field::from(last)),
