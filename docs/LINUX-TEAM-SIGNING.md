@@ -89,12 +89,13 @@ seconds, and the attempt never more than 30. The client has 20 seconds from open
 its admission to verifying the signature. No clock value crosses the wire.
 
 **Inside a transport handshake.** The coordinator allows 10 seconds from TCP accept
-to the Session frame ([limits](TEAM-TRANSPORT.md#limits-and-timeouts)). The team
-client bounds its signing request by whichever ends first, that limit or its own 20
-seconds. When the custody refuses, including a busy native slot, the client sends no
-Session, closes the TLS connection and reports the refusal. A later attempt is a new
-TLS connection with a new challenge; the custody never holds a request waiting for
-the slot.
+to the Session frame ([limits](TEAM-TRANSPORT.md#limits-and-timeouts)). The client
+cannot see the server's accept instant, so it measures from the start of its own
+connection attempt and bounds its signing request by whichever ends first, those 10
+seconds or its own 20. When the custody refuses, including a busy native slot, or
+the time runs out, the client sends no Authenticate frame, closes the TLS connection
+and reports the refusal. A later attempt is a new TLS connection with a new
+challenge; the custody never holds a request waiting for the slot.
 
 ## The client
 
@@ -194,19 +195,22 @@ differ only in what they accept:
 | The creation producer | The purpose it was asked to create; its own record and manifest versions must agree. |
 | The Linux enrollment signing entry point, when it exists | Device only. |
 
-Only the trusted bootstrap client creates a root credential, through the attended
-producer with the [secret policy](LINUX-OPENSSH-SECRET-POLICY.md) and terminal rules
+In a product build only the trusted bootstrap client creates a root credential,
+through the attended producer with the [secret policy](LINUX-OPENSSH-SECRET-POLICY.md) and terminal rules
 of device creation. `vivac device-key create-linux` keeps creating device keys only.
 
 **Test-only creation.** Acceptance needs root credentials before the bootstrap
 client exists. A cargo feature, `linux-root-lab`, adds a hidden command,
 `vivac device-key lab-create-linux-root`, that runs the same attended producer for a
 root credential. The feature is off by default, like the server's laboratory
-features, so release archives and crates.io installs do not contain the command, and
-a test checks that a default build rejects it as unknown. The deny job already
-resolves every feature; the implementation adds a Linux lint step with this feature
-so the laboratory code is checked too. It
-uses the same isolated account rules as every Linux acceptance run.
+features: release archives do not contain the command, and neither does a crates.io
+install unless the feature is requested explicitly. A test checks that a default
+build rejects the command as unknown. A binary built with the feature creates root
+credentials indistinguishable from product ones; it is for tests only, and a root
+key's trust never comes from how it was created but from the fingerprint the
+organization publishes. The deny job already resolves every feature; the
+implementation adds a Linux lint step with this feature so the laboratory code is
+checked too. It uses the same isolated account rules as every Linux acceptance run.
 
 ## Acceptance
 
@@ -225,7 +229,8 @@ require the product client to refuse before connecting.
 |---|---|---|
 | One valid request per device code, and code 16 on a root session | product | One signature, verified independently; the session's idle limit moves once. |
 | One self-bound device or credential field changed in each message | both | The custodian refuses before native work. |
-| One byte changed in any other field of a valid message | raw | A signature that verifies over the changed bytes and not over the original. |
+| One byte changed in any other field so that it no longer decodes: domain, identifier alphabet or first character, action tag, a fixed or reserved value | raw | Refused before native work. |
+| One byte changed in any other field to a value that still decodes canonically: a nonce, digest, commitment, revision or action payload | raw | A signature that verifies over the changed bytes and not over the original. |
 | Enrollment, creation-binding and endpoint-proof domains; each domain of the refusal list | both | Refused before native work. |
 | Code 16 on a device session; codes 1 to 6 on a root session | both | Refused before native work. |
 | A code that does not name the message's domain; a 222-byte session message sent under code 5 | both | Refused. |
@@ -247,8 +252,10 @@ require the product client to refuse before connecting.
 | A replaced locator, a residual socket, an expired session | product | The client refuses within its deadline; nothing prompts, retries or starts custody. |
 | A refused request | raw | The idle limit does not move. |
 | Idle and maximum expiry with shortened limits around served requests | product | Expiry follows the last sent signature and never passes the maximum. |
-| A root package presented with a version 1 manifest, a version 2 record or a device comment, and the reverse | product | Refused when opened. |
-| A session signature requested with less than the transport's remaining time | product | The client sends no Session and closes the TLS connection. |
+| A root package presented with a version 1 manifest, a version 2 record or a device comment, and the reverse | none: `open-linux` and the package and admission readers | Refused when opened. |
+| A session signature whose custody reply cannot arrive before the 10-second transport limit, set up by holding the native slot with an endpoint proof until fewer than three seconds remain | product, against a team server | The client sends no Authenticate frame and closes the TLS connection. |
+| A fifth connection while four wait for their first packet ([listener limits](LINUX-CUSTODY-IPC.md#candidate-independent-verifier-rendezvous)) | raw | Closed without a reply; the four waiting are unaffected. |
+| A handled signing connection still unfinished after 15 seconds | raw | Closed; no signature is sent and the native slot is released after the worker joins. |
 
 Tests distinguish a malformed frame, a kernel refusal, a signature refusal and
 uncertain cleanup. This acceptance runs on the pilot's Ubuntu 26.04 after the custody

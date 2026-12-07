@@ -134,9 +134,11 @@ refusal tests can run each one:
 | Names that are not cryptographic domains | `vivac.claude.opening.v1`, `vivac.claude.opening.v2`, `vivac.session-folder.v1`, `vivac.session-log.v1`, `vivac.artifact-checks.v1` |
 | The other key's table | The organization acceptance with a device key; codes 1 to 6 with the root key |
 
-**Keeping the list closed.** The codec's tests scan the repository's sources and
-documents for every string of the form `vivac.` followed by a versioned name, and
-fail on one that is neither in the allowed tables nor in this list. A new domain
+**Keeping the list closed.** A workspace test in `crates/team-acceptance`, which is
+never published, scans the repository's `src`, `crates`, `tools`, `tests` and `docs`
+for every match of `vivac\.[a-z0-9-]+(\.[a-z0-9-]+)*\.v[0-9]+` and fails on one
+that is neither in the allowed tables nor in this list. The published codec does
+not read the repository, so it keeps working when packaged. A new domain
 therefore enters this document, as an allowed message or a refusal, in the same
 change that introduces it. The allow-list itself does not depend on the scan:
 anything not in the key's table refuses.
