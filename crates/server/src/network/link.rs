@@ -102,17 +102,6 @@ where
         self.flush()
     }
 
-    /// Bytes that are not necessarily a valid frame, for tests that break the
-    /// profile on purpose.
-    #[cfg(test)]
-    pub(super) fn send_raw(&mut self, bytes: &[u8]) -> Result<(), Broken> {
-        self.tls
-            .writer()
-            .write_all(bytes)
-            .map_err(|_| Broken::Lost)?;
-        self.flush()
-    }
-
     pub(super) fn next(&mut self, deadline: Option<Instant>) -> Result<Wait, Broken> {
         loop {
             self.drain()?;

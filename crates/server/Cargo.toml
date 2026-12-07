@@ -31,7 +31,11 @@ vivac-team-core = { path = "../team-core" }
 libsqlite3-sys = { version = "=0.39.1", features = ["bundled"] }
 libc = "=0.2.191"
 # The team transport. Linux only, like the store it serves: the profile pins
-# `ring`, and `tls12` stays off so no older protocol is even compiled in.
+# `ring`, and `tls12` stays off so no older protocol is even compiled in. The
+# client package holds the settings both ends share.
 rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std"] }
-rustls-webpki = { version = "=0.103.17", default-features = false, features = ["ring", "std"] }
+vivac-team-client = { path = "../team-client" }
 rcgen = { version = "=0.14.11", default-features = false, features = ["crypto", "ring"] }
+
+[dev-dependencies]
+vivac-team-client = { path = "../team-client", features = ["test-hooks"] }

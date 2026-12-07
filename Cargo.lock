@@ -2261,11 +2261,22 @@ dependencies = [
  "passki",
  "rcgen",
  "rustls",
- "rustls-webpki",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "url",
+ "vivac-team-client",
+ "vivac-team-core",
+]
+
+[[package]]
+name = "vivac-team-client"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "rcgen",
+ "rustls",
+ "rustls-webpki",
  "vivac-team-core",
 ]
 
