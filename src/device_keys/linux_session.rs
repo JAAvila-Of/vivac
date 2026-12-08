@@ -22,6 +22,7 @@ mod endpoint_attempt;
 pub use endpoint_attempt::EndpointProofAttempt;
 #[path = "linux_session/endpoint_identity.rs"]
 mod endpoint_identity;
+pub use endpoint_identity::agent_identities_lost;
 use endpoint_identity::EndpointNativeIdentity;
 pub use endpoint_identity::VerifiedEndpointPossession;
 
@@ -634,6 +635,14 @@ impl NativeSession {
 
     pub fn gate(&self) -> Arc<Gate> {
         self.gate.clone()
+    }
+
+    /// Whether the agent has already exited, as the retained process
+    /// reference reports it. A reference that cannot be read is an error, not
+    /// an answer.
+    pub fn agent_has_exited(&mut self) -> io::Result<bool> {
+        let resources = self.resources.as_mut().ok_or_else(refused)?;
+        Ok(resources.owner.try_wait(resources.agent.token)?.is_some())
     }
 
     pub fn endpoint_witness(&self) -> io::Result<EndpointSessionWitness> {

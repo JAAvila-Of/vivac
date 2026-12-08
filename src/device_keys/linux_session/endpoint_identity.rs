@@ -20,6 +20,63 @@ fn invalid() -> io::Error {
     io::Error::from(io::ErrorKind::InvalidData)
 }
 
+/// The custody's own agent no longer holds exactly the custody key: it answered
+/// an identity list with none, with another key or with more than one. From
+/// version 10 the agent empties its keys on `SIGUSR1` without ending, and the
+/// same user can empty or change them with `ssh-add`, so a live agent no longer
+/// shows that the session holds its key. The supervisor ends such a session.
+#[derive(Debug)]
+pub(crate) struct AgentIdentitiesLost;
+
+impl std::fmt::Display for AgentIdentitiesLost {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("the custody agent holds no identity")
+    }
+}
+
+impl std::error::Error for AgentIdentitiesLost {}
+
+pub fn agent_identities_lost(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|inner| inner.is::<AgentIdentitiesLost>())
+}
+
+/// What an identities answer (message 12) says the agent holds.
+#[derive(Debug, Eq, PartialEq)]
+enum Held {
+    /// Exactly the custody key, with the custody comment.
+    Exact,
+    /// A well-formed list that is anything else: empty, another key, or more.
+    Other,
+    /// Not a well-formed identities answer.
+    Malformed,
+}
+
+fn agent_held(response: &[u8], public_key: &[u8; 32], comment: &[u8]) -> Held {
+    if response.len() < 5 || response.len() > LIMIT || response[0] != 12 {
+        return Held::Malformed;
+    }
+    let count = u32::from_be_bytes([response[1], response[2], response[3], response[4]]);
+    let mut input = &response[5..];
+    let mut entries = Vec::new();
+    for _ in 0..count {
+        let (Ok(blob), Ok(held)) = (take_string(&mut input), take_string(&mut input)) else {
+            return Held::Malformed;
+        };
+        entries.push((blob, held));
+    }
+    if !input.is_empty() {
+        return Held::Malformed;
+    }
+    match entries.as_slice() {
+        [(blob, held)] if *held == comment && identity_blob(blob, public_key).is_ok() => {
+            Held::Exact
+        }
+        _ => Held::Other,
+    }
+}
+
 fn stage_error(label: &'static str) -> impl FnOnce(io::Error) -> io::Error {
     move |error| io::Error::new(error.kind(), label)
 }
@@ -385,6 +442,9 @@ impl EndpointNativeIdentity {
             .map_err(stage_error("prepare-agent-peer"))?;
         check().map_err(stage_error("prepare-agent-peer"))?;
         before(io_deadline).map_err(stage_error("prepare-agent-deadline"))?;
+        if agent_held(&response, &record.public_key, &record.comment) == Held::Other {
+            return Err(io::Error::new(io::ErrorKind::NotFound, AgentIdentitiesLost));
+        }
         let identity = parse_identity(&response, record.public_key, &record.comment, &message)
             .map_err(stage_error("prepare-agent-identity"))?;
         context
@@ -401,6 +461,29 @@ impl EndpointNativeIdentity {
             .map_err(stage_error("prepare-revalidate"))?;
         before(io_deadline).map_err(stage_error("prepare-final-deadline"))?;
         Ok(prepared)
+    }
+}
+
+impl NativeSession {
+    /// Lists the agent's identities now and requires exactly the custody key.
+    /// A session that reports itself ready calls this right before it does, so
+    /// the report never rests on a key that has since gone.
+    pub fn confirm_key_held(&self, admission: &CurrentAdmission) -> io::Result<()> {
+        let record = admission.endpoint_record()?;
+        let resources = self.resources.as_ref().ok_or_else(invalid)?;
+        let deadline = Instant::now()
+            .checked_add(Duration::from_secs(3))
+            .ok_or_else(invalid)?;
+        let mut check = || Ok(());
+        let mut connection = connect(&resources.socket, deadline, &mut check)?;
+        require(peer_matches(resources.peer, peer_credentials(&connection)?))?;
+        let response = exchange(&mut connection, deadline, &mut check)?;
+        require(peer_matches(resources.peer, peer_credentials(&connection)?))?;
+        match agent_held(&response, &record.public_key, &record.comment) {
+            Held::Exact => Ok(()),
+            Held::Other => Err(io::Error::new(io::ErrorKind::NotFound, AgentIdentitiesLost)),
+            Held::Malformed => Err(invalid()),
+        }
     }
 }
 
@@ -874,6 +957,70 @@ mod tests {
         assert!(identity
             .challenge
             .starts_with(b"vivac.linux.endpoint-proof.v1\0"));
+    }
+
+    #[test]
+    fn only_a_session_whose_agent_holds_other_than_its_key_is_lost() {
+        let key = key(9);
+        let comment = b"custody comment";
+        let entry = |public_key: &[u8], held: &[u8]| {
+            let mut blob = Vec::new();
+            ssh_string(b"ssh-ed25519", &mut blob).unwrap();
+            ssh_string(public_key, &mut blob).unwrap();
+            let mut out = Vec::new();
+            ssh_string(&blob, &mut out).unwrap();
+            ssh_string(held, &mut out).unwrap();
+            out
+        };
+        let answer = |count: u32, entries: &[Vec<u8>]| {
+            let mut out = vec![12];
+            out.extend_from_slice(&count.to_be_bytes());
+            for item in entries {
+                out.extend_from_slice(item);
+            }
+            out
+        };
+        let exact = entry(&key, comment);
+        assert_eq!(
+            agent_held(&answer(1, std::slice::from_ref(&exact)), &key, comment),
+            Held::Exact
+        );
+        // Zero keys, another key, another comment, the key and one more: all lost.
+        for lost in [
+            answer(0, &[]),
+            answer(1, &[entry(&self::key(10), comment)]),
+            answer(1, &[entry(&key, b"another comment")]),
+            answer(2, &[exact.clone(), entry(&self::key(10), b"extra")]),
+            answer(2, &[entry(&self::key(10), b"extra"), exact.clone()]),
+        ] {
+            assert_eq!(agent_held(&lost, &key, comment), Held::Other);
+        }
+        // A frame that is not a well-formed identities answer is an error, never a loss.
+        let mut trailing = answer(1, std::slice::from_ref(&exact));
+        trailing.push(0);
+        let truncated = answer(1, std::slice::from_ref(&exact))[..20].to_vec();
+        for malformed in [
+            vec![],
+            vec![12, 0, 0, 0],
+            vec![5, 0, 0, 0, 0],
+            answer(2, std::slice::from_ref(&exact)),
+            trailing,
+            truncated,
+            vec![12, 255, 255, 255, 255],
+        ] {
+            assert_eq!(agent_held(&malformed, &key, comment), Held::Malformed);
+        }
+        let lost = io::Error::new(io::ErrorKind::NotFound, AgentIdentitiesLost);
+        assert!(agent_identities_lost(&lost));
+        assert!(!agent_identities_lost(&invalid()));
+        assert!(!agent_identities_lost(&io::Error::from(
+            io::ErrorKind::NotFound
+        )));
+        assert!(!agent_identities_lost(&stage_error(
+            "prepare-agent-identity"
+        )(invalid())));
+        // The parser alone still refuses it as a malformed single-identity reply.
+        assert!(parse_identity(&[12, 0, 0, 0, 0], key, b"c", &[0; 238]).is_err());
     }
 
     #[test]

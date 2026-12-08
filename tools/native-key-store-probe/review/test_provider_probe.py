@@ -25,6 +25,15 @@ class ProviderTests(unittest.TestCase):
             with self.subTest(mode=mode), self.assertRaises(probe.ProbeError):
                 probe.validate_metadata(SimpleNamespace(st_mode=stat.S_IFREG | mode, st_uid=0, st_size=32), executable=True)
 
+    def test_the_status_file_has_a_bound_above_the_other_metadata(self):
+        big = SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_uid=0, st_size=5 * 1024 * 1024)
+        with self.assertRaises(probe.ProbeError):
+            probe.validate_metadata(big)
+        probe.validate_metadata(big, limit=probe.STATUS_LIMIT)
+        big.st_size = probe.STATUS_LIMIT + 1
+        with self.assertRaises(probe.ProbeError):
+            probe.validate_metadata(big, limit=probe.STATUS_LIMIT)
+
     def test_setgid_is_only_explicitly_allowed_while_setuid_never_is(self):
         metadata = SimpleNamespace(st_mode=stat.S_IFREG | 0o2755, st_uid=0, st_size=32)
         with self.assertRaises(probe.ProbeError):
@@ -41,11 +50,32 @@ class ProviderTests(unittest.TestCase):
 
     def test_metadata_cannot_supply_shell_expressions_or_other_os(self):
         for value in (b'ID=ubuntu\nVERSION_ID="$(id)"\n', b'ID=ubuntu\nID=ubuntu\nVERSION_ID=24.04\n',
-                      b'ID=debian\nVERSION_ID=13\n', b'ID=ubuntu\nVERSION_ID=26.04\n'):
+                      b'ID=debian\nVERSION_ID=13\n', b'ID=ubuntu\nVERSION_ID=25.10\n'):
             with self.subTest(value=value), self.assertRaises(probe.ProbeError):
                 probe.parse_os_release(value)
         self.assertEqual(probe.parse_os_release(b'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\n'),
                          {"ID": "ubuntu", "VERSION_ID": "24.04"})
+
+    def test_both_accredited_releases_are_admitted(self):
+        for version in ("24.04", "26.04"):
+            data = f'ID=ubuntu\nVERSION_ID="{version}"\n'.encode()
+            self.assertEqual(probe.parse_os_release(data), {"ID": "ubuntu", "VERSION_ID": version})
+
+    def test_revision_rule_follows_the_product_profiles(self):
+        accepted = (("24.04", "1:9.6p1-3ubuntu13.20"), ("24.04", "1:9.6p1-3ubuntu13.21"),
+                    ("26.04", "1:10.2p1-2ubuntu3.8"), ("26.04", "1:10.2p1-2ubuntu3.9"))
+        refused = (("24.04", "1:9.6p1-3ubuntu13.19"), ("24.04", "1:9.6p1-3ubuntu13.020"),
+                   ("24.04", "1:9.6p1-3ubuntu14.20"), ("24.04", "1:9.7p1-3ubuntu13.20"),
+                   ("24.04", "1:10.2p1-2ubuntu3.8"), ("26.04", "1:10.2p1-2ubuntu3.7"),
+                   ("26.04", "1:10.2p1-2ubuntu4.9"), ("26.04", "1:10.3p1-2ubuntu3.9"),
+                   ("26.04", "1:9.6p1-3ubuntu13.20"), ("26.04", "1:10.2p1-2ubuntu3.9+esm1"))
+        for release, version in accepted:
+            with self.subTest(release=release, version=version):
+                self.assertTrue(probe.accredited_package(release, version, "amd64"))
+                self.assertFalse(probe.accredited_package(release, version, "arm64"))
+        for release, version in refused:
+            with self.subTest(release=release, version=version):
+                self.assertFalse(probe.accredited_package(release, version, "amd64"))
 
     def test_package_receipt_refuses_absent_extra_or_injected_fields(self):
         valid = b'openssh-client\t1:9.6p1-3ubuntu13.99\tamd64\tinstalled\n'
@@ -61,12 +91,35 @@ class ProviderTests(unittest.TestCase):
             with self.subTest(data=data), self.assertRaises(probe.ProbeError):
                 probe.parse_md5(data)
 
-    def test_package_owner_receipt_refuses_missing_duplicate_and_other_package(self):
-        lines = ['openssh-client: /usr/bin/' + name for name in probe.NAMES]
-        probe.package_owners(('\n'.join(lines) + '\n').encode())
-        for altered in (lines[:-1], lines[:-1] + [lines[0]], ['other: /usr/bin/ssh'] + lines[1:]):
+    def test_package_files_are_read_from_the_package_list_and_the_diversions(self):
+        lines = ['/usr/bin/' + name for name in probe.NAMES]
+        listed = ('\n'.join(lines) + '\n').encode()
+        probe.package_files(listed)
+        probe.package_files(listed, b'/usr/bin/other\n/usr/bin/other.real\npkg\n')
+        for altered in (lines[:-1], lines + [lines[0]], ['/usr/bin/other'] + lines[1:]):
             with self.subTest(altered=altered), self.assertRaises(probe.ProbeError):
-                probe.package_owners(('\n'.join(altered) + '\n').encode())
+                probe.package_files(('\n'.join(altered) + '\n').encode())
+        for diversion in (b'/usr/bin/ssh\n/usr/bin/ssh.real\npkg\n', b'/usr/bin/x\n/usr/bin/ssh-add\npkg\n', b'a\nb\n'):
+            with self.subTest(diversion=diversion), self.assertRaises(probe.ProbeError):
+                probe.package_files(listed, diversion)
+
+    def test_an_empty_diversions_file_is_admitted_only_where_allowed(self):
+        empty = SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_uid=0, st_size=0)
+        probe.validate_metadata(empty, allow_empty=True)
+        with self.assertRaises(probe.ProbeError):
+            probe.validate_metadata(empty)
+        with self.assertRaises(probe.ProbeError):
+            probe.validate_metadata(SimpleNamespace(st_mode=stat.S_IFREG | 0o666, st_uid=0, st_size=0), allow_empty=True)
+        listed = ('\n'.join('/usr/bin/' + name for name in probe.NAMES) + '\n').encode()
+        probe.package_files(listed, b'')
+
+    def test_only_a_newline_ends_a_line_and_other_separators_fail_closed(self):
+        self.assertEqual(probe.newline_lines('a\nb\n'), ['a', 'b'])
+        self.assertEqual(probe.newline_lines(''), [])
+        self.assertEqual(probe.newline_lines('a\rb\n'), ['a\rb'])
+        for data in (b'ID=ubuntu\rVERSION_ID=24.04\n', b'ID=ubuntu\r\nVERSION_ID="24.04"\r\n', b'ID=ubuntu\x0cVERSION_ID=24.04\n'):
+            with self.subTest(data=data), self.assertRaises(probe.ProbeError):
+                probe.parse_os_release(data)
 
     def test_digest_refuses_truncated_retained_object(self):
         retained = object.__new__(probe.RetainedFile)

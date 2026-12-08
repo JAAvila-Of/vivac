@@ -84,7 +84,11 @@ jobs:
 
   openssh-profile-observations:
     if: github.event_name == 'workflow_dispatch' && inputs.openssh_profile_review
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
       RUSTUP_TOOLCHAIN: "1.89.0"
@@ -134,11 +138,15 @@ jobs:
           --writer "$RUNNER_TEMP/openssh-writer-target/debug/ssh-writer-graph-audit"
           --report "$RUNNER_TEMP/openssh-writer-observations.json"
       - name: Build the disposable SSH terminal fixture
+        # These fixtures run in the pinned 24.04 image; the runner adds nothing.
+        if: matrix.os == 'ubuntu-24.04'
         run: >-
           docker build --tag vivac-terminal-review
           --file tools/native-key-store-probe/review/Dockerfile.terminal
           tools/native-key-store-probe/review
       - name: Check terminal input locally and over loopback SSH
+        # These fixtures run in the pinned 24.04 image; the runner adds nothing.
+        if: matrix.os == 'ubuntu-24.04'
         run: |
           mkdir "$RUNNER_TEMP/terminal-reports"
           docker run --rm --read-only --network none \
@@ -154,11 +162,15 @@ jobs:
             --writer /writer/debug/ssh-writer-graph-audit \
             --report /reports/terminal-observations.json
       - name: Build the persistent-package fixture
+        # These fixtures run in the pinned 24.04 image; the runner adds nothing.
+        if: matrix.os == 'ubuntu-24.04'
         run: >-
           docker build --tag vivac-package-review
           --file tools/native-key-store-probe/review/Dockerfile.package
           tools/native-key-store-probe/review
       - name: Check persistent package publication and native identity binding
+        # These fixtures run in the pinned 24.04 image; the runner adds nothing.
+        if: matrix.os == 'ubuntu-24.04'
         run: |
           package_volume="vivac-package-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           if docker volume inspect "$package_volume" >/dev/null 2>&1; then exit 1; fi
@@ -179,6 +191,8 @@ jobs:
             --verifier /proof/debug/openssh-proof-verifier-probe \
             --store-root /store --report /reports/package-observations.json
       - name: Check native agent exit after supervisor death without privileges
+        # These fixtures run in the pinned 24.04 image; the runner adds nothing.
+        if: matrix.os == 'ubuntu-24.04'
         run: |
           probe_uid="$(id -u)"
           probe_gid="$(id -g)"

@@ -8,6 +8,7 @@ use crate::linux_current_admission::CurrentAdmission;
 use crate::linux_session_control::{
     ClientFrame, ControlConnection, KeeperFrame, KeeperOutcome, CONTROL_SOCKET,
 };
+use crate::linux_session_keeper::{inspect_endpoint, EndpointHold};
 use crate::linux_session_record::{
     observe_evidence, ReopeningEvidence, SessionRecord, SessionRecords,
 };
@@ -40,10 +41,20 @@ const CANCELLATION_INTERVAL: Duration = Duration::from_millis(20);
 /// A remedy a refusal names on stderr, whether or not the receipt is JSON.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum RefusalHint {
-    EnableLinger { account: String },
+    EnableLinger {
+        account: String,
+    },
     CloseFirst,
     ProvisionEndpoints,
     ProvisionSessions,
+    /// Something that does not belong to this account holds the endpoint
+    /// name, so a session could not bind it. Nothing is removed.
+    EndpointOccupied {
+        live: bool,
+    },
+    /// This account's own socket holds the endpoint name and could be shown
+    /// neither stale nor answered. Nothing is removed.
+    EndpointUnknown,
 }
 
 impl RefusalHint {
@@ -58,6 +69,15 @@ impl RefusalHint {
             }
             Self::ProvisionSessions => {
                 "Run vivac device-key provision-linux-sessions, then retry.".to_owned()
+            }
+            Self::EndpointOccupied { live: true } => {
+                "A process is listening on the endpoint name of this credential. Stop it, then retry. vivac does not remove it.".to_owned()
+            }
+            Self::EndpointUnknown => {
+                "This account's own socket holds the endpoint name of this credential and could not be checked. Make sure nothing uses it, then remove it as its owner and retry. vivac does not remove it.".to_owned()
+            }
+            Self::EndpointOccupied { live: false } => {
+                "Something that does not belong to this account's own session holds the endpoint name of this credential. Remove it as its owner, then retry. vivac does not remove it.".to_owned()
             }
         }
     }
@@ -206,8 +226,27 @@ fn check(credential: &str) -> Result<UserManager, Option<RefusalHint>> {
         evidence,
         permit_present,
     ) {
-        Preflight::Open | Preflight::Reopen => Ok(manager),
-        Preflight::Refuse(hint) => Err(hint),
+        Preflight::Open | Preflight::Reopen => {}
+        Preflight::Refuse(hint) => return Err(hint),
+    }
+    // A session binds the endpoint name. A stale socket of this account is
+    // cleared by the keeper, but anything else on the name cannot be, and it
+    // is found now, before the unlock secret is asked for and anything is
+    // consumed.
+    let held = admission
+        .with_endpoint_location(|name, directory| Ok(inspect_endpoint(&directory, name).0))
+        .map_err(|_| None)?;
+    endpoint_refusal(held)?;
+    Ok(manager)
+}
+
+/// The refusal for what holds the endpoint name, if it blocks an opening.
+pub(super) fn endpoint_refusal(held: EndpointHold) -> Result<(), Option<RefusalHint>> {
+    match held {
+        EndpointHold::Absent | EndpointHold::Stale => Ok(()),
+        EndpointHold::Occupied { live } => Err(Some(RefusalHint::EndpointOccupied { live })),
+        EndpointHold::Unknown => Err(Some(RefusalHint::EndpointUnknown)),
+        EndpointHold::Unreadable => Err(None),
     }
 }
 
@@ -333,6 +372,42 @@ fn cancel(connection: &ControlConnection) -> OpeningOutcome {
 mod tests {
     use super::*;
     use crate::linux_session_control::KeeperOutcome;
+
+    #[test]
+    fn only_something_that_is_not_left_over_refuses_before_the_prompt() {
+        assert_eq!(endpoint_refusal(EndpointHold::Absent), Ok(()));
+        assert_eq!(endpoint_refusal(EndpointHold::Stale), Ok(()));
+        assert_eq!(
+            endpoint_refusal(EndpointHold::Occupied { live: true }),
+            Err(Some(RefusalHint::EndpointOccupied { live: true }))
+        );
+        assert_eq!(
+            endpoint_refusal(EndpointHold::Occupied { live: false }),
+            Err(Some(RefusalHint::EndpointOccupied { live: false }))
+        );
+        assert_eq!(
+            endpoint_refusal(EndpointHold::Unknown),
+            Err(Some(RefusalHint::EndpointUnknown))
+        );
+        // An entry that cannot be read refuses without a remedy to name.
+        assert_eq!(endpoint_refusal(EndpointHold::Unreadable), Err(None));
+    }
+
+    #[test]
+    fn the_occupied_texts_say_what_is_there_and_that_nothing_is_removed() {
+        let live = RefusalHint::EndpointOccupied { live: true }.remedy("c");
+        let object = RefusalHint::EndpointOccupied { live: false }.remedy("c");
+        assert!(live.starts_with("A process is listening"));
+        assert!(object.starts_with("Something that does not belong"));
+        let unknown = RefusalHint::EndpointUnknown.remedy("c");
+        assert!(unknown.starts_with("This account's own socket"));
+        assert!(unknown.contains("could not be checked"));
+        assert!(!unknown.to_lowercase().contains("foreign"));
+        for text in [live, object, unknown] {
+            assert!(text.contains("vivac does not remove it."));
+            assert!(text.is_ascii() && !text.contains('/') && !text.contains("home"));
+        }
+    }
 
     fn record() -> SessionRecord {
         SessionRecord {

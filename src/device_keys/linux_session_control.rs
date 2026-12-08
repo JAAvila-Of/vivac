@@ -537,7 +537,7 @@ mod tests {
 
     /// The one decision for a test that needs a kernel feature this host may
     /// lack. With `VIVAC_REQUIRE_LINUX_SESSION_KERNEL=1` (set in the Ubuntu
-    /// 24.04 VM) the test fails, so it cannot pass by skipping. Otherwise the
+    /// VM of each admitted release) the test fails, so it cannot pass by skipping. Otherwise the
     /// reason goes straight to stderr, which the libtest capture cannot hide.
     fn skip_or_fail(test: &str, reason: &str) {
         use std::io::Write;

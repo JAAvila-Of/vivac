@@ -1,6 +1,6 @@
 # Linux OpenSSH secret and KDF policy
 
-This is the selected creation contract for the candidate Ubuntu 24.04 backend,
+This is the selected creation contract for the candidate Ubuntu 24.04 and 26.04 backends,
 not backend admission. The disposable writer's `--generated-package-create` mode
 exercises generation and attended confirmation. Its historical modes still
 accept caller-selected passwords for retained experiments. Neither admits
@@ -184,7 +184,9 @@ filesystem and agent lifecycle gates still apply.
 OpenSSH's [versioned key format](https://github.com/openssh/openssh-portable/blob/V_9_6_P1/PROTOCOL.key)
 defines salt and iteration fields. Its
 [versioned KDF implementation](https://github.com/openssh/openssh-portable/blob/V_9_6_P1/openbsd-compat/bcrypt_pbkdf.c)
-defines the derivation loop. These establish compatibility, not vendor approval
+defines the derivation loop; the [10.2p1 format](https://github.com/openssh/openssh-portable/blob/V_10_2_P1/PROTOCOL.key)
+and [10.2p1 KDF](https://github.com/openssh/openssh-portable/blob/V_10_2_P1/openbsd-compat/bcrypt_pbkdf.c)
+are the Ubuntu 26.04 counterparts. These establish compatibility, not vendor approval
 of this product policy.
 
 NIST's informative [Strength of Passwords appendix](https://pages.nist.gov/800-63-4/sp800-63b/passwords/)

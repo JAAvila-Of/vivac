@@ -25,6 +25,8 @@ import session_probe as session
 
 BINARY_LIMIT = 16 * 1024 * 1024
 METADATA_LIMIT = 1024 * 1024
+# The package status file lists every installed package, so it has its own bound.
+STATUS_LIMIT = 64 * 1024 * 1024
 NAMES = ("ssh", "ssh-keygen", "ssh-agent", "ssh-add")
 SYSTEM_PATHS = {name: Path("/usr/bin") / name for name in (*NAMES, "dpkg-query")}
 CASES = ("system-package-identity", "retained-executable-objects", "path-poison-refused",
@@ -65,12 +67,18 @@ def signature(value):
                   "st_size", "st_mtime_ns", "st_ctime_ns"))
 
 
-def validate_metadata(value, *, executable=False, allow_setgid=False):
+def newline_lines(text):
+    """Lines as dpkg writes them: a newline alone ends one, so any other separator fails the check of its line."""
+    lines = text.split("\n")
+    return lines[:-1] if lines and lines[-1] == "" else lines
+
+
+def validate_metadata(value, *, executable=False, allow_setgid=False, limit=None, allow_empty=False):
     require(stat.S_ISREG(value.st_mode) and value.st_uid == 0 and not value.st_mode & 0o022,
             "system file ownership or permissions were refused")
     require(not value.st_mode & stat.S_ISUID and (allow_setgid or not value.st_mode & stat.S_ISGID),
             "system file privilege bits were refused")
-    require(0 < value.st_size <= (BINARY_LIMIT if executable else METADATA_LIMIT),
+    require((allow_empty or value.st_size > 0) and value.st_size <= (limit or (BINARY_LIMIT if executable else METADATA_LIMIT)),
             "system file size was refused")
     if executable:
         require(value.st_mode & 0o111, "system executable has no execute permission")
@@ -88,8 +96,9 @@ def check_directory_chain(path):
 
 
 class RetainedFile:
-    def __init__(self, path, *, executable=False, allow_setgid=False):
+    def __init__(self, path, *, executable=False, allow_setgid=False, limit=None, allow_empty=False):
         self.original = Path(path)
+        self.limit, self.allow_empty = limit, allow_empty
         self.fd = None
         self.executable, self.allow_setgid = executable, allow_setgid
         check_directory_chain(self.original)
@@ -98,7 +107,8 @@ class RetainedFile:
         self.path = self.original.resolve(strict=True)
         check_directory_chain(self.path)
         before = self.path.lstat()
-        validate_metadata(before, executable=executable, allow_setgid=allow_setgid)
+        validate_metadata(before, executable=executable, allow_setgid=allow_setgid, limit=limit,
+                          allow_empty=allow_empty)
         descriptor = os.open(self.path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
         try:
             self.identity = signature(os.fstat(descriptor))
@@ -133,7 +143,8 @@ class RetainedFile:
         check_directory_chain(self.path)
         require(signature(self.path.lstat()) == self.identity == signature(os.fstat(self.fd)),
                 "retained system file identity changed")
-        validate_metadata(os.fstat(self.fd), executable=self.executable, allow_setgid=self.allow_setgid)
+        validate_metadata(os.fstat(self.fd), executable=self.executable, allow_setgid=self.allow_setgid,
+                          limit=self.limit, allow_empty=self.allow_empty)
         require(self.digest("sha256") == self.sha256 and signature(os.fstat(self.fd)) == self.identity,
                 "retained system file content changed")
 
@@ -158,11 +169,15 @@ class RetainedFile:
             os.close(descriptor)
 
 
+# Accredited release -> (epoch and upstream version, revision family, reviewed update).
+PROFILES = {"24.04": ("1:9.6p1-", "3ubuntu13.", 20), "26.04": ("1:10.2p1-", "2ubuntu3.", 8)}
+
+
 def parse_os_release(data):
     require(len(data) <= METADATA_LIMIT, "OS metadata exceeded its bound")
     values = {}
     try:
-        for line in data.decode("ascii").splitlines():
+        for line in newline_lines(data.decode("ascii")):
             if line.split("=", 1)[0] not in ("ID", "VERSION_ID"):
                 continue
             match = re.fullmatch(r'(ID|VERSION_ID)=(?:"([A-Za-z0-9._-]+)"|([A-Za-z0-9._-]+))', line)
@@ -170,15 +185,25 @@ def parse_os_release(data):
             values[match[1]] = match[2] or match[3]
     except UnicodeError as error:
         raise ProbeError("OS metadata encoding was refused") from error
-    require(values == {"ID": "ubuntu", "VERSION_ID": "24.04"}, "OS family is outside the fixture profile")
+    require(values.get("ID") == "ubuntu" and set(values) == {"ID", "VERSION_ID"} and values["VERSION_ID"] in PROFILES,
+            "OS release is outside the accredited profiles")
     return values
+
+
+def accredited_package(version_id, version, architecture):
+    """The product rule: one upstream build per release, its revision family from the reviewed update upward."""
+    upstream, family, accredited = PROFILES[version_id]
+    prefix = upstream + family
+    update = version[len(prefix):] if version.startswith(prefix) else ""
+    return (architecture == "amd64" and re.fullmatch(r"0|[1-9][0-9]{0,5}", update) is not None
+            and int(update) >= accredited)
 
 
 def parse_md5(data):
     require(len(data) <= METADATA_LIMIT, "package metadata exceeded its bound")
     values = {}
     try:
-        for line in data.decode("ascii").splitlines():
+        for line in newline_lines(data.decode("ascii")):
             match = re.fullmatch(r"([0-9a-f]{32})  ([A-Za-z0-9_+./:@-]+)", line)
             require(match is not None, "package checksum metadata was refused")
             path = match[2]
@@ -201,19 +226,27 @@ def parse_package(data):
         raise ProbeError("package receipt encoding was refused") from error
 
 
-def package_owners(data):
-    require(len(data) <= 2048, "package ownership receipt exceeded its bound")
+def package_files(list_data, diversions_data=None):
+    """The package's own file list must name each executable once, and no diversion may cover one."""
+    require(len(list_data) <= METADATA_LIMIT, "package file list exceeded its bound")
     try:
-        lines = data.decode("ascii").splitlines()
+        listed = newline_lines(list_data.decode("ascii"))
+        diverted = newline_lines(diversions_data.decode("ascii")) if diversions_data is not None else []
     except UnicodeError as error:
-        raise ProbeError("package ownership encoding was refused") from error
-    expected = {"openssh-client: " + SYSTEM_PATHS[name].as_posix() for name in NAMES}
-    require(len(lines) == len(expected) and set(lines) == expected, "system executable package ownership differs")
+        raise ProbeError("package file list encoding was refused") from error
+    for name in NAMES:
+        path = SYSTEM_PATHS[name].as_posix()
+        require(listed.count(path) == 1, "openssh-client does not list " + path + " exactly once")
+    require(len(diverted) % 3 == 0, "package diversions are malformed")
+    paths = {SYSTEM_PATHS[name].as_posix() for name in NAMES}
+    for index, line in enumerate(diverted):
+        require(index % 3 == 2 or line not in paths, "a package diversion covers " + line)
 
 
 class Provider:
     def __init__(self):
         self.files = {}
+        self.version_id = None
 
     def open(self):
         try:
@@ -223,8 +256,10 @@ class Provider:
                                ("package-status", "/var/lib/dpkg/status"),
                                ("package-files", "/var/lib/dpkg/info/openssh-client.list"),
                                ("md5sums", "/var/lib/dpkg/info/openssh-client.md5sums")):
-                self.files[name] = RetainedFile(path)
-            parse_os_release(self.files["os-release"].read())
+                self.files[name] = RetainedFile(path, limit=STATUS_LIMIT if name == "package-status" else None)
+            if Path("/var/lib/dpkg/diversions").exists():
+                self.files["diversions"] = RetainedFile("/var/lib/dpkg/diversions", allow_empty=True)
+            self.version_id = parse_os_release(self.files["os-release"].read())["VERSION_ID"]
         except BaseException:
             self.close()
             raise
@@ -245,9 +280,10 @@ class Provider:
         code, output = self.execute("dpkg-query", ["-W", "-f=${Package}\t${Version}\t${Architecture}\t${db:Status-Status}\n", "openssh-client"], env)
         require(code == 0, "package metadata query failed")
         version, architecture = parse_package(output)
-        code, output = self.execute("dpkg-query", ["-S", *(SYSTEM_PATHS[name].as_posix() for name in NAMES)], env)
-        require(code == 0, "package ownership query failed")
-        package_owners(output)
+        require(accredited_package(self.version_id, version, architecture),
+                f"openssh-client {version} {architecture} is not accredited for Ubuntu {self.version_id}")
+        diversions = self.files.get("diversions")
+        package_files(self.files["package-files"].read(), diversions.read() if diversions else None)
         checksums = parse_md5(self.files["md5sums"].read())
         for name in NAMES:
             require(checksums.get(SYSTEM_PATHS[name].as_posix().lstrip("/")) == self.files[name].digest("md5"),
@@ -457,6 +493,7 @@ def run_probe(writer, verifier):
         provider.open()
         (root / "home").mkdir(mode=0o700)
         env = life.private_env(root)
+        report["os_version"] = provider.version_id
         version, architecture = provider.package(env)
         report.update(package_version=version, package_arch=architecture,
                       package_database_matched=True, system_package_md5_matched=True)

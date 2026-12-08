@@ -275,8 +275,11 @@ deadline ends three seconds after the connection to the agent. A peer that stall
 before its first packet is the three-second row above.
 
 Tests distinguish a malformed frame, a kernel refusal, a signature refusal and
-uncertain cleanup. This acceptance runs on the pilot's Ubuntu 26.04 after the custody
-is accredited there; results from 24.04 do not count for it.
+uncertain cleanup. The Linux custody is accredited on Ubuntu 26.04 and 24.04
+by the [OpenSSH profile](LINUX-OPENSSH-PROFILE.md). That accreditation does not
+run this acceptance: the team-signing protocol's VM acceptance still runs on the
+pilot's Ubuntu 26.04 together with its implementation, and results from 24.04
+do not count for it.
 
 ## Review
 

@@ -3,8 +3,8 @@
 //! again. The record is removed only after a durable publication.
 
 use super::{
-    next_connection, ready_now, refuse_request, refused, request_deadline, short_request,
-    wait_readable, Children, Keeper, CLOSE_BUDGET,
+    clear_endpoint, endpoint_allows_permit, next_connection, ready_now, refuse_request, refused,
+    request_deadline, short_request, wait_readable, Children, Endpoint, Keeper, CLOSE_BUDGET,
 };
 use crate::linux_admission_storage::PublishError;
 use crate::linux_ipc::registration::{
@@ -31,6 +31,9 @@ pub(super) enum CloseReason {
     ManagerStop,
     IdleExpiry,
     MaximumExpiry,
+    /// The supervisor ended the session on purpose and declared it first.
+    SupervisorEnded,
+    /// The agent or the supervisor ended without a declaration: a loss.
     SessionEnded,
 }
 
@@ -43,6 +46,12 @@ pub(super) enum RecordDisposition {
 /// The session cgroup could not be shown empty: nothing is published, and
 /// the record stays as evidence for the next opening.
 pub(super) const EMPTY_UNKNOWN: (KeeperOutcome, RecordDisposition) =
+    (KeeperOutcome::Interrupted, RecordDisposition::Keep);
+
+/// A session that ended by itself, such as an agent that exited or lost its
+/// key: the permit stays consumed and the record stays, which is what a lost
+/// session leaves.
+pub(super) const SESSION_LOST: (KeeperOutcome, RecordDisposition) =
     (KeeperOutcome::Interrupted, RecordDisposition::Keep);
 
 /// After a failed opening. A permit that is published again, or one that was
@@ -193,6 +202,17 @@ fn close_supervisor(children: &mut Children, deadline: Instant) -> io::Result<()
     Ok(())
 }
 
+/// Whether closing for `reason` asks the supervisor for its closure, the one
+/// step that reads the supervisor's channel. An end the supervisor declared
+/// or that nobody asked for leaves the channel alone: a loss reads nothing
+/// more from it, so nothing it could still say can turn it into a close.
+fn asks_supervisor(reason: CloseReason) -> bool {
+    !matches!(
+        reason,
+        CloseReason::SessionEnded | CloseReason::SupervisorEnded
+    )
+}
+
 /// Closes an active session for `reason`; `client` is the `close-linux`
 /// that asked, if any, and receives the outcome.
 pub(super) fn close_session(
@@ -202,13 +222,32 @@ pub(super) fn close_session(
     children: &mut Children,
 ) -> KeeperOutcome {
     let deadline = Instant::now() + CLOSE_BUDGET;
-    let closure =
-        reason != CloseReason::SessionEnded && close_supervisor(children, deadline).is_ok();
+    let closure = asks_supervisor(reason) && close_supervisor(children, deadline).is_ok();
     let empty = match keeper.session.kill_and_wait_empty(deadline) {
         Ok(empty) => empty,
         Err(_) => return finish(keeper, children, client, deadline, EMPTY_UNKNOWN),
     };
     await_reported_exits(children, deadline);
+    let endpoint = if closure {
+        Endpoint::Gone
+    } else {
+        // The supervisor that would have removed its endpoint socket is gone,
+        // killed or cut short. The socket goes once it is shown to be stale,
+        // before any permit can invite an opening. A socket that something
+        // else listens on stays, and is not this session's.
+        keeper
+            .admission
+            .with_endpoint_location(|name, directory| Ok(clear_endpoint(&directory, name)))
+            .unwrap_or(Endpoint::Blocked)
+    };
+    if reason == CloseReason::SessionEnded || !endpoint_allows_permit(endpoint) {
+        // Nobody asked for this end and the supervisor did not declare it, so
+        // it is not a lock: no permit is published and the record stays as
+        // the evidence of the loss. The next opening reopens on it. The same
+        // holds when a stale socket could not be removed: a permit would
+        // invite an opening that the leftover refuses.
+        return finish(keeper, children, client, deadline, SESSION_LOST);
+    }
     let result = empty_session_matches(&empty, &keeper.record.record).and_then(|()| {
         let adopted = children
             .adopted
@@ -299,6 +338,20 @@ mod tests {
             (PublicationUncertain, Keep)
         );
         assert_eq!(EMPTY_UNKNOWN, (Interrupted, Keep));
+        // An end nobody asked for is never reported as a close.
+        assert_eq!(SESSION_LOST, (Interrupted, Keep));
+        assert_ne!(SESSION_LOST.0, Closed);
+    }
+
+    #[test]
+    fn a_loss_or_a_declared_end_never_reads_the_supervisor_channel() {
+        use CloseReason::*;
+        for reason in [SessionEnded, SupervisorEnded] {
+            assert!(!asks_supervisor(reason));
+        }
+        for reason in [Request, ManagerStop, IdleExpiry, MaximumExpiry] {
+            assert!(asks_supervisor(reason));
+        }
     }
 
     #[test]

@@ -21,17 +21,38 @@ It is not a fallback provider that decrypts and signs inside vivac when native
 capabilities are missing. Executable provenance, capabilities and exact supported
 versions remain admission gates.
 
-The pilot's target is Ubuntu 24.04. Its
+The pilot's targets are Ubuntu 24.04 and 26.04. Its
 [provider experiment](../tools/native-key-store-probe/review/PROVIDER.md) separates
 administrator-trusted local package metadata, retained executable objects and
 observed native capabilities. It selects fixed system paths before executing
 anything, checks ownership and write permissions, and retains descriptors and
-digests across the operation. A package version or OpenSSH banner alone admits
+digests of the executables across the operation. The package metadata is read
+and checked once, at admission: the installed package from the database, the
+executables from the package's own file list and the list of diversions, which
+must name each executable once and cover none, and each executable against the
+package's checksums. Ownership is not searched for across every package, whose
+cost grows with the system. A package version or OpenSSH banner alone admits
 nothing. Other distributions and untested builds require their own evidence.
-The accredited amd64 build, `1:9.6p1-3ubuntu13.20`, was still published for
-Ubuntu 24.04 in the security channel when reviewed on 21 November 2026. It is
-the Ubuntu 24.04 fixed package in
-[USN-8928-1](https://ubuntu.com/security/notices/USN-8928-1).
+Accreditation is per Ubuntu `VERSION_ID` and upstream OpenSSH version, as an
+explicit table of profiles:
+
+| Release | Upstream `openssh-client` | Reviewed revision | Accepted revisions |
+|---|---|---|---|
+| Ubuntu 24.04 | `1:9.6p1` | `3ubuntu13.20` | `3ubuntu13.N`, `N >= 20` |
+| Ubuntu 26.04 | `1:10.2p1` | `2ubuntu3.8` | `2ubuntu3.N`, `N >= 8` |
+
+Both reviewed revisions were published in the security channel when reviewed
+and are the fixed packages in
+[USN-8928-1](https://ubuntu.com/security/notices/USN-8928-1). A later Ubuntu
+revision of the same upstream version inside the release's revision family is
+accepted: same epoch and upstream version, `N` a canonical decimal number not
+lower than the reviewed one, amd64, status `installed`. Each of the four
+OpenSSH binaries is still compared with the package's own `md5sums`. A
+different upstream version, release, family or architecture, or a revision
+below the reviewed security fix, is refused before anything runs. The refusal
+names the build that was found and the accredited ones, and `open-linux` and
+`create-linux` give it before they ask for the passphrase. A new upstream
+version needs its own review and a new row.
 
 The local package database is not an attestation of repository acquisition.
 Matching its stored file checksums establishes local consistency, not an
@@ -187,8 +208,10 @@ session ended or authorization to unlock the same store again.
 
 A live signing session needs more than a private socket or an old readiness
 receipt. The foreground supervisor owns the agent and any active loader. Native
-process identities and the retained package revision must remain valid across
-each operation. Clients must not discover or adopt an ambient login agent.
+process identities and the retained executables of the admitted package
+revision must remain valid across each operation. The package database is not
+rechecked per operation: an upgrade of the client package replaces the
+executables and ends the session, and an unrelated package change does not. Clients must not discover or adopt an ambient login agent.
 
 Startup may publish readiness only after an empty owned agent has loaded and
 validated exactly the protected credential. Closing admission precedes lock:
@@ -198,8 +221,8 @@ A proof already returned is not revoked by closing the session. An uncertain
 shutdown must not be reported as a successful lock.
 
 Supervisor death must also end native signing when no cleanup handler can run.
-OpenSSH 9.6p1's `-D` foreground mode does not enable its command-mode parent
-polling; foreground execution alone is not a parent-lifetime guarantee.
+OpenSSH's `-D` foreground mode (9.6p1 and 10.2p1) does not enable its
+command-mode parent polling; foreground execution alone is not a parent-lifetime guarantee.
 Deleting a socket pathname is insufficient: an already connected client may
 retain access to the process. Acceptance must observe native process exit and
 refusal through both an existing connection and a new connection, after first
@@ -207,6 +230,31 @@ verifying the same process's baseline proof with the shared verifier. The
 observer must use a retained process descriptor to establish native exit
 independently of socket state. It must preserve an unrelated owned sentinel
 agent throughout the experiment.
+
+Ubuntu 26.04's `openssh-client` enables a per-user `ssh-agent.socket`, wanted by
+`sockets.target`, at `$XDG_RUNTIME_DIR/openssh_agent`, and sets `SSH_AUTH_SOCK`
+in the user manager's environment. With linger, the keeper's transient unit
+therefore inherits that variable, although vivac launches every OpenSSH tool
+with an explicit environment that does not carry it. The custody neither
+adopts nor uses that agent: its own agent listens below its own
+`vivac-custody-<generation>` runtime directory, never at `openssh_agent`, the
+user's `ssh-agent.service` stays inactive and holds no vivac key, and the
+ambient socket is left untouched. Since 10.0, `ssh-askpass`
+is also triggered by `WAYLAND_DISPLAY`; the explicit environment omits it and
+`DISPLAY`, so the passphrase prompt always goes through the terminal.
+
+In OpenSSH 10.0 and later `SIGUSR1` empties the agent's keys without ending
+it, and `ssh-add -D` or `ssh-add` by the same user changes them, so a live agent
+process no longer implies a held key. The custody lists its agent's identities
+when the session reports itself open and in every proof. An agent that does not
+hold exactly the custody key, none, another or more, is the supervisor's own
+decision to end the session: it declares the end to the keeper, which closes the
+session and republishes the permit, so the next opening reports `open`. The
+proof that found it is refused. `SIGTERM` to the agent is different, because
+nobody declared it: the keeper observes the exit through its retained process
+descriptor and the session is lost, with no permit and the record kept, and the
+next opening reports `reopened`. Before OpenSSH 10 `SIGUSR1` is not handled and
+ends the agent, so it is a loss.
 
 The first Linux lifetime experiment investigates a kernel parent-death signal
 with `SIGKILL`, an explicit expected-parent check after arming, and
@@ -328,3 +376,4 @@ defines the native-process death and connection-refusal controls.
 - [No new privileges across exec](https://docs.kernel.org/userspace-api/no_new_privs.html)
 - [Process descriptors and exit observation](https://man7.org/linux/man-pages/man2/pidfd_open.2.html)
 - [OpenSSH 9.6p1 agent lifecycle source](https://github.com/openssh/openssh-portable/blob/V_9_6_P1/ssh-agent.c)
+- [OpenSSH 10.2p1 agent lifecycle source](https://github.com/openssh/openssh-portable/blob/V_10_2_P1/ssh-agent.c)
