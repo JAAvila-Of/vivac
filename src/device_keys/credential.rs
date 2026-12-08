@@ -1,17 +1,29 @@
 use super::proof::{Challenge, Proof};
 use super::{refused, PublicDeviceKey};
 use crate::failure::Failure;
-use ed25519_dalek::SigningKey;
+use ed25519_dalek::{Signer, SigningKey};
+use vivac_team_core::signing::{BoundTeamMessage, DeviceTeamMessage};
+use vivac_team_core::{CredentialId, DeviceId};
 
 pub(super) const PAYLOAD: &[u8] = b"vivac.device-key.v1\0";
 pub(super) const PAYLOAD_SIZE: usize = 84;
 
-pub(super) struct Credential<'a> {
+struct Credential<'a> {
     payload: &'a [u8],
 }
 
+/// The device and credential identifiers read from a payload. Only a
+/// [`Credential`] builds one, and the entry points below, which are `pub(super)`
+/// and take that payload, are the only way to make a `Credential`. A team
+/// message is bound to these identifiers, never to ones a caller names, and
+/// signing as the custody key needs its seed from that same payload.
+struct AuthenticatedIdentity {
+    device: DeviceId,
+    credential: CredentialId,
+}
+
 impl<'a> Credential<'a> {
-    pub(super) fn parse(payload: &'a [u8]) -> Result<Self, Failure> {
+    fn parse(payload: &'a [u8]) -> Result<Self, Failure> {
         if payload.len() != PAYLOAD_SIZE || !payload.starts_with(PAYLOAD) {
             return Err(refused(
                 "the protected key payload has an unsupported size or version.",
@@ -20,7 +32,7 @@ impl<'a> Credential<'a> {
         Ok(Self { payload })
     }
 
-    pub(super) fn receipt(&self, protection: &'static str) -> PublicDeviceKey {
+    fn receipt(&self, protection: &'static str) -> PublicDeviceKey {
         let (device_id, credential_id, public_key) = self.identity();
         PublicDeviceKey {
             device_id,
@@ -50,7 +62,7 @@ impl<'a> Credential<'a> {
         )
     }
 
-    pub(super) fn prove(&self, challenge: &Challenge, now: u64) -> Result<Proof, Failure> {
+    fn prove(&self, challenge: &Challenge, now: u64) -> Result<Proof, Failure> {
         challenge.validate(now)?;
         let (device_id, credential_id, public_key) = self.identity();
         if challenge.device_id != device_id
@@ -65,10 +77,60 @@ impl<'a> Credential<'a> {
     fn seed(&self) -> &[u8; 32] {
         self.payload[PAYLOAD_SIZE - 32..].try_into().unwrap()
     }
+
+    fn authenticated(&self) -> Result<AuthenticatedIdentity, Failure> {
+        let (device, credential, _) = self.identity();
+        Ok(AuthenticatedIdentity {
+            device: DeviceId::parse(&device).map_err(|_| invalid_identity())?,
+            credential: CredentialId::parse(&credential).map_err(|_| invalid_identity())?,
+        })
+    }
+
+    /// Signs one device-table team message. The binding is checked here, against
+    /// the identifiers of this authenticated payload, before the key is used.
+    fn sign_team(&self, message: DeviceTeamMessage) -> Result<[u8; 64], Failure> {
+        let identity = self.authenticated()?;
+        let bound = message
+            .check_self_binding(&identity.device, &identity.credential)
+            .map_err(|_| refused("the message does not name this key's device and credential."))?;
+        Ok(self.sign_bound(&bound))
+    }
+
+    fn sign_bound(&self, message: &BoundTeamMessage) -> [u8; 64] {
+        SigningKey::from_bytes(self.seed())
+            .sign(message.signed_bytes())
+            .to_bytes()
+    }
+}
+
+/// The public receipt of an authenticated device payload.
+pub(super) fn receipt(
+    payload: &[u8],
+    protection: &'static str,
+) -> Result<PublicDeviceKey, Failure> {
+    Ok(Credential::parse(payload)?.receipt(protection))
+}
+
+/// The enrollment possession proof, built from an authenticated payload.
+#[cfg(any(windows, target_os = "macos"))]
+pub(super) fn prove(payload: &[u8], challenge: &Challenge, now: u64) -> Result<Proof, Failure> {
+    Credential::parse(payload)?.prove(challenge, now)
+}
+
+/// Signs a device-table team message. The binding is checked against the
+/// identifiers of the authenticated payload, before the key is used.
+#[cfg(any(windows, target_os = "macos"))]
+pub(super) fn sign_team(payload: &[u8], message: DeviceTeamMessage) -> Result<[u8; 64], Failure> {
+    Credential::parse(payload)?.sign_team(message)
+}
+
+fn invalid_identity() -> Failure {
+    refused("the protected key identifiers are invalid.")
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::team_vectors;
     use super::*;
 
     // RFC 8032, section 7.1, test 1 supplies the seed and public key.
@@ -206,5 +268,47 @@ mod tests {
         assert!(signed.starts_with(b"vivac.device.enrollment-proof.v1\0"));
         assert!(vivac_team_core::signing::DeviceTeamMessage::decode(&signed).is_err());
         assert!(vivac_team_core::signing::OrganizationAcceptance::decode(&signed).is_err());
+    }
+
+    #[test]
+    fn the_vector_seed_signs_every_team_vector() {
+        let bytes = team_vectors::device_payload();
+        let credential = Credential::parse(&bytes).unwrap();
+        for (code, message, signature, _) in team_vectors::device_messages() {
+            let signed = credential
+                .sign_team(team_vectors::decode_device(&message))
+                .unwrap();
+            assert_eq!(signed.to_vec(), team_vectors::hex(signature), "code {code}");
+        }
+    }
+
+    #[test]
+    fn binding_comes_from_the_payload_and_refuses_every_other_identifier() {
+        let bytes = team_vectors::device_payload();
+        let credential = Credential::parse(&bytes).unwrap();
+        for (code, message, _, offsets) in team_vectors::device_messages() {
+            let Some((device, identity)) = offsets else {
+                continue;
+            };
+            for (at, other) in [
+                (device, team_vectors::OTHER_DEVICE),
+                (identity, team_vectors::OTHER_CREDENTIAL),
+            ] {
+                let changed = team_vectors::with_identifier(&message, at, other);
+                // A changed identifier is still a canonical message; only the
+                // binding refuses it.
+                let decoded = vivac_team_core::signing::DeviceTeamMessage::decode(&changed)
+                    .unwrap_or_else(|_| panic!("code {code} stays decodable"));
+                assert!(credential.sign_team(decoded).is_err(), "code {code}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_device_key_refuses_the_organization_acceptance_before_signing() {
+        assert!(vivac_team_core::signing::DeviceTeamMessage::decode(
+            &team_vectors::organization_acceptance()
+        )
+        .is_err());
     }
 }

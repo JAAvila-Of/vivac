@@ -26,6 +26,9 @@ NEW = b"New device key passphrase: "
 CONFIRM = b"Confirm device key passphrase: "
 UNLOCK = b"Device key passphrase: "
 PROTECTION = "macos_classic_keychain_passphrase"
+# The ignored native tests of the team keys: root signing, device vectors and
+# cross refusals.
+NATIVE_TEAM_TESTS = 3
 
 
 class Refused(Exception):
@@ -581,6 +584,43 @@ class Runner:
         self.reject(["show", directory_mode])
 
 
+def run_cargo_native_tests(profile):
+    """Run the ignored native tests of the team keys under the authorized profile.
+
+    The tests build real keychains, so they run only here, after the same guard
+    and with the same inventory check as the CLI exercise. The profile name goes
+    to them in the environment, and they repeat its cheap checks.
+    """
+    repository = Path(__file__).resolve().parent.parent
+    allow_missing = profile == "disposable-user"
+    before = inventory(allow_missing_default=allow_missing)
+    environment = os.environ.copy()
+    environment["VIVAC_NATIVE_KEYCHAIN_PROFILE"] = profile
+    result = subprocess.run(
+        ["cargo", "test", "--locked", "--bin", "vivac",
+         "device_keys::macos::store::tests::native",
+         "--", "--ignored", "--test-threads=1", "--nocapture"],
+        cwd=repository, env=environment, check=False, timeout=1800,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )
+    output = result.stdout.decode("utf-8", "replace")
+    sys.stdout.write(output)
+    # A renamed test path would run nothing and still exit 0, so the count of
+    # native tests that passed is part of the result.
+    failed = result.returncode != 0 or (
+        f"test result: ok. {NATIVE_TEAM_TESTS} passed; 0 failed;" not in output)
+    try:
+        require(inventory(allow_missing_default=allow_missing) == before)
+    except BaseException:
+        failed = True
+        print("failed: keychain inventory preservation", file=sys.stderr)
+    if failed:
+        print("failed: native team key validation", file=sys.stderr)
+        return 1
+    print("passed: native team key validation")
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path, nargs="?")
@@ -592,6 +632,8 @@ def main(argv=None):
     parser.add_argument("--account-marker")
     parser.add_argument("--operator-uid", type=int)
     parser.add_argument("--check-context", action="store_true")
+    parser.add_argument("--cargo-native-tests", action="store_true",
+                        help="run the ignored native tests of the team keys instead of the CLI exercise")
     arguments = parser.parse_args(argv)
     # This gate precedes temporary paths and all native operations.
     try:
@@ -602,6 +644,10 @@ def main(argv=None):
     if arguments.check_context:
         print(json.dumps({"status": "authorized", "profile": profile}))
         return 0
+    if arguments.cargo_native_tests:
+        if arguments.executable is not None:
+            parser.error("--cargo-native-tests takes no executable")
+        return run_cargo_native_tests(profile)
     if arguments.executable is None:
         parser.error("executable is required unless --check-context is used")
     root = None

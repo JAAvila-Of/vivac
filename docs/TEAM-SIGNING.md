@@ -7,8 +7,15 @@ Linux only the custody's own possession proofs. The
 [bootstrap profile](TEAM-BOOTSTRAP-PROFILE.md), the
 [transport](TEAM-TRANSPORT.md) and the
 [checkpoint-bound requests](TEAM-CHECKPOINT-BINDING.md) need more: a device key
-signing six team messages, and an organization root key signing one. Nothing here is
-implemented yet; it is written for review first.
+signing six team messages, and an organization root key signing one.
+
+**What is implemented.** The pure codec (dispatch, decoders, self-binding check and
+the closed domain scan) is in `vivac-team-core`. Windows and macOS custody implement
+this contract: the root package, typed signing with the device and root keys, the
+self-binding against the authenticated payload, the root receipt and the vectors
+below. **What remains.** The Linux signing protocol and root credential; the product
+signer that replaces the team client's laboratory signer; and the commands that
+create and use a root package, which arrive with `vivac team`.
 
 The three platforms are covered together. Windows and macOS keep their existing
 custody and add a separate root package. Linux adds a
@@ -74,10 +81,10 @@ makes every other domain a refusal.
 The decoded value is a sealed type that only the decoder constructs:
 `DeviceTeamMessage` for the device table, `OrganizationAcceptance` for the root
 table. Signing entry points take one of these types, never a byte slice, and the
-bytes signed are the decoder's own canonical bytes. The laboratory
-`DeviceSigner::sign`, which takes a 222-byte array, is replaced by typed entry points
-when the product signer is implemented; until then it serves only the in-memory
-fixture.
+bytes signed are the decoder's own canonical bytes. The Windows and macOS custody
+entry points follow this rule today. The team client's laboratory
+`DeviceSigner::sign`, which takes a 222-byte array, is not yet replaced; until the
+product signer is implemented it serves only the in-memory fixture.
 
 ## Self-binding
 
@@ -178,8 +185,11 @@ rules, with its own file-based keychain `organization-root.keychain` (or its nat
 `organization-root.json`. The markers follow the rule the device store already
 relies on, the first four bytes of the name's SHA-1 in uppercase hexadecimal:
 `.fl24F431B5` for `organization-root.keychain` and `.fl480A40EC` for
-`organization-root.keychain-db`. Acceptance observes them on the real framework
-before they are fixed as constants. The keychain item uses service
+`organization-root.keychain-db`. The native acceptance test lists a real root package
+and asserts that the marker the framework wrote is the one for the database name it
+produced. On the systems tested the framework produced only the `.keychain` form,
+so the marker for the `-db` form is fixed by the rule alone, as the device store's
+is. The keychain item uses service
 `org.vivac.organization-root.v1` and the credential identifier as account, and holds
 the same 79-byte payload as Windows, without a wrapper.
 
@@ -226,8 +236,22 @@ The messages and signatures are those of the
 [transport](TEAM-TRANSPORT.md#test-vectors) and
 [checkpoint-binding](TEAM-CHECKPOINT-BINDING.md#test-vectors) vectors: a custody given
 the vector seed must produce the same signatures through the team path, the
-organization acceptance with the bootstrap vectors' root key seed. Payload and
-package vectors for the root key are added with its implementation.
+organization acceptance with the bootstrap vectors' root key seed.
+
+**Root key payload.** The 79-byte payload for credential identifier
+`01jx000000000000000000cred` and the bootstrap vectors' root key seed:
+
+| Item | Value |
+|---|---|
+| Payload | `76697661632e6f7267616e697a6174696f6e2d726f6f742d6b65792e763100` (marker with its zero byte), then `019740000000000000000000000661cd` (credential identifier) and `404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f` (seed) |
+| Windows wrapper (24 bytes) | `76697661632e64706170692d726f6f742d6b65792e763100` |
+| Public key | `2543b92ff1095511476adc8369db6ddc933665a11978dda1404ee1066ca9559d` |
+| Receipt fingerprint | `pgb1-c5qs-374e-v7jh-96gv-a7gb-1caz-k0bq-t4xh-sfmz-a6t9-q943-vb30` |
+
+The DPAPI blob and the keychain database are not reproducible, so there is no
+package vector; the tests build a package from this payload and check what it
+reports and signs. The macOS manifest has no vector either, since its digest
+covers the keychain database; its field set is the one above.
 
 **Inputs the signers refuse**, each from a vector message by one change:
 
