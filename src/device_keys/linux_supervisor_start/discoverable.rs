@@ -109,14 +109,24 @@ pub(super) fn serve(
                                     Ok(())
                                 },
                             );
-                            if result.is_ok() {
-                                responses.push(connection);
-                                // The keeper's idle limit counts from the last served proof.
-                                registration::send_session_child_step(
-                                    controller,
-                                    registration::EndpointSessionStep::Served,
-                                    short_deadline(),
-                                )?;
+                            match result {
+                                Ok(()) => {
+                                    responses.push(connection);
+                                    // The keeper's idle limit counts from the last served proof.
+                                    registration::send_session_child_step(
+                                        controller,
+                                        registration::EndpointSessionStep::Served,
+                                        short_deadline(),
+                                    )?;
+                                }
+                                // An agent without its key ends the session: it
+                                // is lost, and must not go on reporting Ready.
+                                Err(error)
+                                    if crate::linux_session::agent_identities_lost(&error) =>
+                                {
+                                    return Err(error);
+                                }
+                                Err(_) => {}
                             }
                         }
                         provider.revalidate()?;

@@ -22,6 +22,7 @@ mod endpoint_attempt;
 pub use endpoint_attempt::EndpointProofAttempt;
 #[path = "linux_session/endpoint_identity.rs"]
 mod endpoint_identity;
+pub use endpoint_identity::agent_identities_lost;
 use endpoint_identity::EndpointNativeIdentity;
 pub use endpoint_identity::VerifiedEndpointPossession;
 
