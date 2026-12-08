@@ -26,7 +26,12 @@ The pilot's targets are Ubuntu 24.04 and 26.04. Its
 administrator-trusted local package metadata, retained executable objects and
 observed native capabilities. It selects fixed system paths before executing
 anything, checks ownership and write permissions, and retains descriptors and
-digests across the operation. A package version or OpenSSH banner alone admits
+digests of the executables across the operation. The package metadata is read
+and checked once, at admission: the installed package from the database, the
+executables from the package's own file list and the list of diversions, which
+must name each executable once and cover none, and each executable against the
+package's checksums. Ownership is not searched for across every package, whose
+cost grows with the system. A package version or OpenSSH banner alone admits
 nothing. Other distributions and untested builds require their own evidence.
 Accreditation is per Ubuntu `VERSION_ID` and upstream OpenSSH version, as an
 explicit table of profiles:
@@ -203,8 +208,10 @@ session ended or authorization to unlock the same store again.
 
 A live signing session needs more than a private socket or an old readiness
 receipt. The foreground supervisor owns the agent and any active loader. Native
-process identities and the retained package revision must remain valid across
-each operation. Clients must not discover or adopt an ambient login agent.
+process identities and the retained executables of the admitted package
+revision must remain valid across each operation. The package database is not
+rechecked per operation: an upgrade of the client package replaces the
+executables and ends the session, and an unrelated package change does not. Clients must not discover or adopt an ambient login agent.
 
 Startup may publish readiness only after an empty owned agent has loaded and
 validated exactly the protected credential. Closing admission precedes lock:
@@ -237,13 +244,17 @@ is also triggered by `WAYLAND_DISPLAY`; the explicit environment omits it and
 `DISPLAY`, so the passphrase prompt always goes through the terminal.
 
 In OpenSSH 10.0 and later `SIGUSR1` empties the agent's keys without ending
-it, and `ssh-add -D` by the same user does the same, so a live agent process
-no longer implies a held key. If the custody's own agent answers an identity
-list with zero identities, the session is lost: the proof is refused and the
-supervisor closes the session, so the agent, the unit and the session record are
-gone and a later opening starts a new session. It is never left reporting Ready
-without a key. `SIGTERM` also ends the session; the supervisor observes the
-agent's exit through its retained process descriptor.
+it, and `ssh-add -D` or `ssh-add` by the same user changes them, so a live agent
+process no longer implies a held key. The custody lists its agent's identities
+when the session reports itself open and in every proof. An agent that does not
+hold exactly the custody key, none, another or more, is the supervisor's own
+decision to end the session: it declares the end to the keeper, which closes the
+session and republishes the permit, so the next opening reports `open`. The
+proof that found it is refused. `SIGTERM` to the agent is different, because
+nobody declared it: the keeper observes the exit through its retained process
+descriptor and the session is lost, with no permit and the record kept, and the
+next opening reports `reopened`. Before OpenSSH 10 `SIGUSR1` is not handled and
+ends the agent, so it is a loss.
 
 The first Linux lifetime experiment investigates a kernel parent-death signal
 with `SIGKILL`, an explicit expected-parent check after arming, and
@@ -303,8 +314,7 @@ native loader and agent exit. These controls concern explicit channel closure;
 silent network partitions and other OpenSSH versions require their own evidence.
 
 The resident opening-permit fixture also exercises authenticated close and cold
-reopening through OpenSSH 9.6p1 in an isolated Ubuntu 24.04 guest and through 10.2p1 in
-an isolated Ubuntu 26.04 guest. An independent
+reopening through OpenSSH 9.6p1 in an isolated Ubuntu 24.04 guest. An independent
 verifier accepts a signature after the predecessor consumes the initial permit.
 Authenticated close publishes a single-use permit while the predecessor still
 holds the package reservation. A new SSH session consumes that permit and

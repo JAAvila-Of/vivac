@@ -220,6 +220,41 @@ symlink. It exercises filesystem and socket behavior in an isolated account
 fixture. Installation validation, generation ownership and proof require their
 own integration checks.
 
+## Session step frames
+
+The keeper and the supervisor of a session exchange fixed 16-byte frames on
+their private channel. Each read checks the sender against the process reference
+the keeper retains for the supervisor, or the supervisor's parent.
+
+| Bytes | Meaning |
+|---|---|
+| 0–6 | Magic `VVKEPSS` |
+| 7 | NUL |
+| 8 | Version 1 |
+| 9 | Sender: keeper 1, supervisor 2 |
+| 10 | Step: see below |
+| 11–15 | Reserved, all zero |
+
+Keeper steps: `Start` 2, `Prove` 5, `Close` 7, `Activate` 9, `Reopen` 12.
+Supervisor steps: `Prepared` 1, `Register` 3, `Unlocked` 4, `Proved` 6,
+`Closed` 8, `Active` 10, `Served` 11, `Ending` 13.
+
+`Ending` declares that the supervisor is ending an active session on its own
+account. Only two ends do that: the endpoint location or peer confirmed to be
+another one, and an agent that no longer holds exactly the custody key. The supervisor sends it
+once, before it stops the agent and only while the agent is still running. It
+carries nothing else.
+The keeper reads it only while it serves an active session, and only from the
+supervisor it started. A session that ends without one is lost; the
+[isolation contract](LINUX-CUSTODY-ISOLATION.md) defines the decision.
+
+A frame refuses when it is not exactly 16 bytes, when any byte differs, when
+the sender byte does not match the step's direction (the keeper cannot send
+`Ending`, the supervisor cannot send `Close`), when a reserved byte is not zero,
+or when it comes from any other process. `Ending` sent before activation,
+repeated, or after the keeper has decided a loss changes nothing: the first
+two fail the step they interrupt, and the last is never read.
+
 ## Fixed control frame
 
 Every packet is exactly 112 bytes; there is no variable payload.

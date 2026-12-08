@@ -156,8 +156,13 @@ authorized.
 ## Reopening after a lost session
 
 A session can end without a clean close: the machine loses power, the kernel
-kills the keeper, or the user manager is killed. The permit is then consumed and
-not republished. A released reservation is
+kills the keeper, the user manager is killed, the supervisor is killed, or the
+native agent exits without anyone having asked it to, as after `SIGTERM`. The
+permit is then consumed and not republished. In the last two cases the keeper
+kills what remains of the session, keeps the record and removes the endpoint
+socket once it is shown to refuse connections. `close-linux` reports
+`interrupted` and the next `open-linux` reports `reopened`. An end the
+supervisor declares first is not one of these: see below. A released reservation is
 [not an exit receipt](LINUX-CUSTODY-RESERVATION.md#a-released-lock-is-not-an-exit-receipt),
 so `open-linux` does not reopen on the lock. It reopens on positive evidence
 from the kernel that no process of the recorded session survives:
@@ -208,8 +213,18 @@ The discoverable endpoint is set to mode 0600 as soon as it is bound, before
 it accepts a connection, so its mode does not depend on the account's umask.
 A listener that replaces the discoverable endpoint is refused. The supervisor
 checks its endpoint location at least once a second, without waiting for a
-request, and ends the session once the location changes; the keeper then
-closes it and republishes the permit.
+request, and ends the session once the location changes. It declares that end
+to the keeper before it stops the agent, so the keeper
+[closes it and republishes the permit](LINUX-CUSTODY-ISOLATION.md), after
+removing the endpoint socket if it is stale. An agent that no longer holds
+exactly the custody key, none or another or more, ends the session the same way.
+The key is checked when the session reports itself open and in every proof; an
+idle session is not polled. The listener that replaced the endpoint is never
+removed. While it is there, `open-linux` refuses before it asks for the secret,
+with the status `refused` and one line on stderr that says whether a process is
+listening on the name or something else holds it. The permit is untouched. Once
+the person has stopped that process or removed that object, `open-linux` opens
+as usual.
 
 ## Attended retirement
 
@@ -401,8 +416,17 @@ opening automatically based on receipt absence.
   to name the build found and the accredited ones. On 26.04 with linger, check
   that the user's ambient `ssh-agent.socket` is neither used nor changed, that
   `WAYLAND_DISPLAY` and `DISPLAY` raise no askpass, and that `SIGUSR1` to the
-  custody agent, which empties its keys without ending it, refuses the next
-  proof, closes the session and never leaves it Ready.
+  custody agent, which empties its keys without ending it, makes the next proof
+  refuse and ends the session with a republished permit, and that an agent
+  holding a different key after `ssh-add -D` does the same. Send `SIGTERM` to
+  the agent, and `SIGKILL` to the supervisor, expect a lost session: no permit,
+  the record kept, `interrupted` from `close-linux` and `reopened` from the next
+  `open-linux`. Do this with a proof in flight, repeatedly, and expect a loss
+  every time. Replace the endpoint with a listener of your own and end the
+  session; expect the next `open-linux` to refuse before any prompt, and, once
+  the listener is gone, to open as usual. Also pad the package status file to
+  several megabytes and expect the openings to be accepted, and to a size past
+  its bound and expect a refusal before any prompt that names the file.
 - Retire a credential holding a permit and one left by a lost session with its
   endpoint socket and session record. Afterwards `open-linux` and
   `verify-linux-possession` refuse, `create-linux` succeeds, and other
