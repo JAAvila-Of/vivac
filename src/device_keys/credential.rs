@@ -195,4 +195,16 @@ mod tests {
         changed.nonce = "AB".repeat(32);
         assert!(credential.prove(&changed, 1000).is_err());
     }
+
+    #[test]
+    fn the_bytes_a_proof_signs_are_refused_by_the_team_path() {
+        let bytes = payload();
+        let credential = Credential::parse(&bytes).unwrap();
+        let proof = credential.prove(&challenge(), 1000).unwrap();
+        let signed = proof.challenge.canonical_bytes().unwrap();
+        assert_eq!(signed.len(), 251);
+        assert!(signed.starts_with(b"vivac.device.enrollment-proof.v1\0"));
+        assert!(vivac_team_core::signing::DeviceTeamMessage::decode(&signed).is_err());
+        assert!(vivac_team_core::signing::OrganizationAcceptance::decode(&signed).is_err());
+    }
 }
