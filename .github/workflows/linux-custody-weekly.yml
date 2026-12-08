@@ -1,0 +1,51 @@
+name: linux-custody-weekly
+
+# The custody admits one upstream version of the client per Ubuntu release and
+# accepts later revisions of it. A new revision that breaks something would
+# otherwise surface only in the next unrelated pull request, so this runs the
+# custody probe every week against the newest client package each release ships.
+on:
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-custody-weekly
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: tools/native-key-store-probe/review/rust-launcher
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.89.0
+        with:
+          components: clippy,rustfmt
+      - name: Take the newest openssh-client of the release
+        run: |
+          sudo apt-get update
+          sudo apt-get install --only-upgrade --no-install-recommends -y openssh-client
+          dpkg-query -W -f='${Package} ${Version} ${Architecture}\n' openssh-client
+          . /etc/os-release
+          echo "ubuntu $VERSION_ID"
+      - run: cargo fmt --check
+      - run: TMPDIR="$RUNNER_TEMP" cargo test --locked --release --all-targets -- --test-threads=1
+      - run: |
+          sudo install -d -o root -g root -m 0700 /var/lib/vivac-root-tests
+          sudo env "PATH=$PATH" "HOME=$HOME" "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" TMPDIR=/var/lib/vivac-root-tests cargo test --locked --release --all-targets -- --ignored --test-threads=1 ubuntu_provider::tests::retained_
+      - run: cargo clippy --locked --release --all-targets -- -D warnings
+      - name: Run the real admission against the upgraded package
+        run: VIVAC_REAL_PROVIDER_ADMISSION=1 cargo test --locked --release --all-targets -- --ignored --test-threads=1 ubuntu_provider::tests::system_package_admission

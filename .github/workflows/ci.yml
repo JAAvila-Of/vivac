@@ -63,7 +63,11 @@ jobs:
       - run: cargo check --locked --workspace --all-targets
 
   linux-custody-probe:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: tools/native-key-store-probe/review/rust-launcher
@@ -78,6 +82,13 @@ jobs:
           sudo install -d -o root -g root -m 0700 /var/lib/vivac-root-tests
           sudo env "PATH=$PATH" "HOME=$HOME" "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" TMPDIR=/var/lib/vivac-root-tests cargo test --locked --release --all-targets -- --ignored --test-threads=1 ubuntu_provider::tests::retained_
       - run: cargo clippy --locked --release --all-targets -- -D warnings
+      # The real admission, against the client package this runner has, once it
+      # is the newest of its release, so a refused revision or a checksum
+      # mismatch turns the job red.
+      - run: |
+          sudo apt-get update
+          sudo apt-get install --only-upgrade --no-install-recommends -y openssh-client
+          VIVAC_REAL_PROVIDER_ADMISSION=1 cargo test --locked --release --all-targets -- --ignored --test-threads=1 ubuntu_provider::tests::system_package_admission
 
   claude-module:
     runs-on: ubuntu-latest
