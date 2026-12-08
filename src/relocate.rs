@@ -365,11 +365,11 @@ pub fn run(
     // folder (step 1 already pinned it there), never at `destination`:
     // the origin is what a harness was actually set up against, and the
     // destination has nothing of its own yet. When neither marker is
-    // found both commands are still offered, as a choice rather than a
-    // guess at which one applies.
+    // found, every harness setup writes for is offered, as a choice rather
+    // than a guess at which one applies.
     let found = detected_setup_words(cwd);
     let advice_words: Vec<&str> = if found.is_empty() {
-        vec!["claude-code", "codex"]
+        crate::setup::HARNESSES.to_vec()
     } else {
         found.clone()
     };
@@ -402,8 +402,8 @@ pub fn run(
 /// binary that any harness can invoke the same way. Two independent
 /// checks rather than one, because a folder can carry both, and neither
 /// crowds the other out. Claude Code first, then Codex, when both are
-/// found (`d874`'s own order); an empty list means neither is, and `run`
-/// falls back to naming both as a choice.
+/// found (`d874`'s own order); an empty list means none is, and `run`
+/// falls back to naming every harness as a choice.
 fn detected_setup_words(dir: &Path) -> Vec<&'static str> {
     let mut words = Vec::new();
     if dir.join(".claude").join("settings.json").is_file() {

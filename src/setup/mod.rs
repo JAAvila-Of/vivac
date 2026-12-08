@@ -36,7 +36,8 @@ use crate::failure::Failure;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-const HARNESSES: &[&str] = &["claude-code", "codex", "antigravity", "opencode"];
+/// Every harness `vivac setup` writes for, in the order the advice names them.
+pub(crate) const HARNESSES: &[&str] = &["claude-code", "codex", "antigravity", "opencode"];
 
 /// Which harness this run was invoked as, so a command this run proposes
 /// is one the person can actually run from where they are (`f714`): the

@@ -65,6 +65,9 @@ fn init_over_an_empty_vivac_directory_plants_a_tree() {
     let out = c.ok(&["init", "--yes"]);
     assert!(out.contains("Written."), "{out}");
     assert!(out.contains("Next: set up the agent you use"), "{out}");
+    for harness in ["claude-code", "codex", "antigravity", "opencode"] {
+        assert!(out.contains(&format!("vivac setup {harness}")), "{out}");
+    }
     assert!(!out.contains("First node"), "{out}");
     assert!(c.0.join(".vivac").join("config").is_file());
     assert!(c.0.join(".vivac").join("events").is_file());
