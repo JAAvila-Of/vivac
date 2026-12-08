@@ -82,6 +82,10 @@ challenge with a protected key on Windows or macOS and verify the public
 result on Linux, macOS or Windows. The Linux enrollment signing entry point
 remains a prerequisite for a complete multiplatform team flow.
 
+The [team signing contract](TEAM-SIGNING.md) adds signatures over team messages
+with the same device key on all three platforms, and a separate organization root
+key package on each. The device formats in this document do not change.
+
 ## Protection and bounds
 
 The signing seed and identifiers use the operating system's cryptographic

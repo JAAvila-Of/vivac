@@ -67,8 +67,12 @@ has no defensive wipe guarantee for arbitrary internal bugs or future errors.
 Windows and macOS retain the common 84-byte credential payload. OpenSSH has its
 own versioned protected layout: native Ed25519 seed/public-key data and the
 exact ASCII comment `vivac.device-key.v1:<device_id>:<credential_id>`. Both IDs
-use the canonical 26-character encoding. The comment contains no seed,
-passphrase, personal identifier or private recovery data.
+use the canonical 26-character encoding. An organization root credential uses
+`vivac.organization-root-key.v1:<credential_id>` and
+[package manifest version 2](LINUX-TEAM-SIGNING.md#organization-root-key-in-linux-custody);
+its possession checks are the creation binding and the endpoint proof, never the
+enrollment challenge. The comment contains no seed, passphrase, personal
+identifier or private recovery data.
 
 The comment is inside the authenticated private ciphertext. Once loaded, the
 agent returns it as public metadata; putting the entire 84-byte payload there
@@ -77,8 +81,11 @@ public-key header alone does not establish the protected identity.
 
 Activation must load exactly one expected key into an empty owned agent, compare
 the returned comment and public key to the expected identity, and verify the
-signature over the existing canonical vivac challenge. The existing challenge,
-proof format and verification rules do not change. No private-key export is
+signature over the existing canonical vivac challenge. For an organization root
+credential the verified signature is the creation binding at creation and the
+endpoint proof at opening instead, because a root key never signs the
+enrollment challenge. The existing challenge, proof format and verification
+rules do not change. No private-key export is
 needed to make this comparison. A structurally valid package is not necessarily
 an unlocked, identity-validated credential.
 

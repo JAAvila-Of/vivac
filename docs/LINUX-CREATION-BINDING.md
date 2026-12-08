@@ -49,6 +49,10 @@ The message contains exactly:
 2. The 32-byte SHA-256 digest of the complete canonical version 2 record.
 3. A fresh 32-byte nonce from the operating system cryptographic random source.
 
+For an organization root credential, item 2 is the digest of its canonical
+[version 3 record](LINUX-TEAM-SIGNING.md#organization-root-key-in-linux-custody);
+the domain and layout are the same.
+
 There is no textual hexadecimal encoding, caller-controlled suffix, alternate
 domain or optional field in the signing bytes. The record digest binds its
 installation, creation, device and credential identifiers, public key, encrypted

@@ -199,6 +199,11 @@ possession at the time of the exchange. The command grants no reusable
 capability. The proof exchange has no operation for changing custody or
 signing an enrollment challenge.
 
+The same endpoint serves [team signing requests](LINUX-TEAM-SIGNING.md) from the
+trusted team client; they have no command here. `open-linux`, `close-linux`,
+`verify-linux-possession` and `retire-linux` also accept an organization root
+credential ID, with the same statuses and exit codes.
+
 The discoverable endpoint is set to mode 0600 as soon as it is bound, before
 it accepts a connection, so its mode does not depend on the account's umask.
 A listener that replaces the discoverable endpoint is refused. The supervisor
@@ -386,6 +391,9 @@ opening automatically based on receipt absence.
   Exercise stale locators, replaced peers, expired exchanges and retired
   generations. Check the parser, receipt and exit code on both success and
   refusal, including stdout redirection during opening.
+- Open, verify, close and retire an organization root credential created with
+  the [test-only command](LINUX-TEAM-SIGNING.md#organization-root-key-in-linux-custody),
+  and run the [team signing matrix](LINUX-TEAM-SIGNING.md#acceptance).
 - Retire a credential holding a permit and one left by a lost session with its
   endpoint socket and session record. Afterwards `open-linux` and
   `verify-linux-possession` refuse, `create-linux` succeeds, and other

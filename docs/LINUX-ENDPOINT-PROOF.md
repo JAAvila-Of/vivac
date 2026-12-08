@@ -128,7 +128,9 @@ All nonces/generations must be nonzero. Unknown versions, lengths, kinds, roles,
 reserved bits, extra fields and descriptor-bearing messages refuse. A decoded
 signature is only data; parsing never produces an authenticated result. These
 frames are not accepted by the existing 112-byte control protocol, and that
-protocol gains no variable payload or signing operation.
+protocol gains no variable payload or signing operation. The
+[team signing protocol](LINUX-TEAM-SIGNING.md) shares this listener under its own
+magic; neither protocol accepts the other's frames.
 
 Transport must receive with `MSG_CMSG_CLOEXEC`, require exactly one correctly
 sized `SCM_CREDENTIALS` record and reject data/control truncation. Every visible
@@ -147,7 +149,7 @@ JSON, hexadecimal wire fields, variable strings or caller-supplied signing data.
 | 0–29 | ASCII `vivac.linux.endpoint-proof.v1` followed by NUL |
 | 30–31 | Fixed verifier role 1, custodian role 2 |
 | 32–37 | Zero |
-| 38–69 | SHA-256 of the complete canonical version 2 admission record |
+| 38–69 | SHA-256 of the complete canonical admission record: version 2 for a device credential, version 3 for an organization root credential |
 | 70–117 | Six physical store-selection u64 words, big endian |
 | 118–149 | Custodian activation generation |
 | 150–181 | Verifier challenge nonce |
@@ -186,8 +188,10 @@ permanently closes that attempt and connection. There is no nonce reuse, silent
 reconnect, implicit reread of admission or refresh of the selected peer.
 
 The native identity must match the exact expected public key and protected
-device/credential comment. A purpose-specific typed constructor must connect
-the internally built message to the native signing identity. It must not accept
+device/credential comment, or for an organization root credential the
+[root comment](LINUX-TEAM-SIGNING.md#organization-root-key-in-linux-custody).
+A purpose-specific typed constructor must connect the internally built message
+to the native signing identity. It must not accept
 arbitrary bytes through the enrollment or creation entry point. The existing
 signing gate orders work and publication against lock, cancellation and lease
 invalidation. Admission, provider, lease, connection and deadline are checked
@@ -236,10 +240,11 @@ exchange requires the native signing and transport context described below.
 
 ## Sealed native identity preparation
 
-`NativeSession::serve_endpoint_proof` reserves the temporal attempt before
-receiving a challenge. It takes ownership of a `CurrentAdmission` and uses the
-connected peer context captured by the endpoint transport. Preparation
-consumes the attempt before native work. It derives the record digest, physical
+`NativeSession::serve_endpoint_proof` receives and validates the challenge
+first, then reserves the temporal attempt and consumes it before preparation
+and native work, so a connection that sends no valid challenge never holds the
+slot. It takes ownership of a `CurrentAdmission` and uses the connected peer
+context captured by the endpoint transport. It derives the record digest, physical
 store selection, session generation and kernel peer tuples from those retained
 objects. It requires the admission's physical selection to agree with the
 session witness, and draws a fresh nonzero connection nonce without a weaker
@@ -261,7 +266,8 @@ lease or strong session-lifetime reference.
 
 The new identity exchange uses a nonblocking CLOEXEC socket. Connection and all
 partial reads and writes share the earlier of the attempt deadline and a
-three-second exchange deadline. Interrupted operations do not renew it; an
+three-second native deadline that starts at the connection to the agent; the
+signature exchange that follows shares that same deadline. Interrupted operations do not renew it; an
 occupied Unix socket backlog refuses without reconnecting. Context, peer and
 deadline checks surround I/O and preparation. These are cooperative checks,
 not a hard scheduling guarantee.
@@ -275,8 +281,14 @@ socket. A failure consumes the attempt and shuts down the connection.
 
 `NativeSession::serve_endpoint_proof` runs the existing native signer under
 the owning session's gate. Its signing checkpoints revalidate the retained endpoint
-context, and collection uses the attempt's remaining deadline. Extracting
-the result requires a joined worker and a published request in the same
+context. Waiting for the native worker and collecting its result use the
+attempt's remaining deadline, while every native read and write uses the shared
+three-second native deadline that starts at the connection to the agent, as the
+[team signing protocol](LINUX-TEAM-SIGNING.md#one-request-per-connection) specifies.
+Today only the identity list honors it: the signer sets three seconds per read and
+per write, so a reply sent in pieces can hold the attempt until the attempt's own
+deadline. The shared deadline replaces that with the team signing implementation.
+Extracting the result requires a joined worker and a published request in the same
 ready epoch. Closing or changing the epoch refuses extraction through this
 path, including a result waiting to be taken. It checks the signature against
 the retained transcript and revalidates the session and connection. The
@@ -312,9 +324,10 @@ Before operational use, tests must cover the complete admitted producer/reader,
 typed native signer, actual connected peers, message credentials and gate
 ordering. Required negatives include field mutation, role reflection, wrong
 key/comment, replay, cross-connection/context substitution, forwarded sender,
-peer death, deadline/cancellation/lock, descriptor transfer and changes to any
-retained admission/store/provider object. Tests must distinguish a malformed
-frame, kernel refusal, signature refusal and uncertain cleanup.
+peer death, deadline/cancellation/lock, descriptor transfer, a native agent that
+sends its signature reply one byte at a time less than three seconds apart, and
+changes to any retained admission/store/provider object. Tests must distinguish a
+malformed frame, kernel refusal, signature refusal and uncertain cleanup.
 
 A codec fixture establishes canonical bytes and refusals. Synthetic peer
 tuples or records cannot mint connection authority or authenticate an endpoint.

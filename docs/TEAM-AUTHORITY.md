@@ -379,6 +379,11 @@ implements it on Linux with fixture trust only: it serves transport version 2
 over a format-6 store and nothing else, and the laboratory client stops on a
 fork. It is not a deployable service.
 
+The [team signing contract](TEAM-SIGNING.md) fixes which of these messages each
+platform's custody signs, with the device key or the organization root key, and the
+[Linux team signing protocol](LINUX-TEAM-SIGNING.md) carries them to the Linux
+custody. Both are proposals under review and are not implemented.
+
 ## Acceptance cases
 
 These are requirements for future integration tests, not executed security
