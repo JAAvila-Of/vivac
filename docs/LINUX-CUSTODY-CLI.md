@@ -51,7 +51,7 @@ up once:
   [session collection extension](LINUX-CUSTODY-PROVISIONING.md#session-collection-extension)
   in the same way as `endpoints-v1`.
 
-The kernel must provide cgroup v2 with `cgroup.kill`, which Ubuntu 24.04 does.
+The kernel must provide cgroup v2 with `cgroup.kill`, which Ubuntu 24.04 and 26.04 do.
 An unsupported service manager or cgroup layout refuses before any permit is
 consumed; there is no fallback to a session held by the terminal.
 
@@ -394,6 +394,15 @@ opening automatically based on receipt absence.
 - Open, verify, close and retire an organization root credential created with
   the [test-only command](LINUX-TEAM-SIGNING.md#organization-root-key-in-linux-custody),
   and run the [team signing matrix](LINUX-TEAM-SIGNING.md#acceptance).
+- Run the commands on both accredited releases, Ubuntu 24.04 and 26.04.
+  With a newer revision of the same upstream OpenSSH version, expect the
+  custody to open; with a lower revision or another upstream version, expect
+  `open-linux` and `create-linux` to refuse before the passphrase prompt and
+  to name the build found and the accredited ones. On 26.04 with linger, check
+  that the user's ambient `ssh-agent.socket` is neither used nor changed, that
+  `WAYLAND_DISPLAY` and `DISPLAY` raise no askpass, and that `SIGUSR1` to the
+  custody agent, which empties its keys without ending it, refuses the next
+  proof, closes the session and never leaves it Ready.
 - Retire a credential holding a permit and one left by a lost session with its
   endpoint socket and session record. Afterwards `open-linux` and
   `verify-linux-possession` refuse, `create-linux` succeeds, and other

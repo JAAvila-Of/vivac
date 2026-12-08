@@ -1,7 +1,7 @@
 # Linux device-key custody requirements and service-profile design
 
 The accredited Linux implementation is the
-[OpenSSH profile](LINUX-OPENSSH-PROFILE.md) on Ubuntu 24.04 amd64. It provides
+[OpenSSH profile](LINUX-OPENSSH-PROFILE.md) on Ubuntu 24.04 and 26.04 amd64. It provides
 attended creation in the provisioned account store and private reopening and
 endpoint verification. The [public custody CLI design](LINUX-CUSTODY-CLI.md)
 specifies attended reopening and fresh local possession checks. Enrollment

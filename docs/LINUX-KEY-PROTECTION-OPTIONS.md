@@ -33,7 +33,7 @@ supported product versions or proof of default installation.
 | Surveyed environment | OpenSSH client family | systemd user credential route | Consequence |
 |---|---|---|---|
 | Ubuntu 24.04 | Official client package is based on OpenSSH 9.6p1. | Official systemd family is 255.4: it has encrypt/decrypt but predates the user-scoped broker route. | Client-tool capabilities can be checked without requiring a systemd upgrade. |
-| Ubuntu 26.04 | Official client package is available; its installed capabilities still need checking. | Official systemd family is 259: supports the route if the broker and policy are usable. | Both candidates need runtime checks; OS version alone is insufficient. |
+| Ubuntu 26.04 | Official client package is based on OpenSSH 10.2p1; the [profile](LINUX-OPENSSH-PROFILE.md) accredits it. | Official systemd family is 259: supports the route if the broker and policy are usable. | Both candidates need runtime checks; OS version alone is insufficient. |
 | Debian 13 | Official client package is based on OpenSSH 10.0p1 and includes agent, add and keygen utilities. | Official systemd family is 257: supports the route subject to broker/policy. | OpenSSH does not require starting the privileged credential broker. |
 | Fedora 45 | Check the installed OpenSSH components; package names and policy are distribution-specific. | Official systemd family is 262: supports the route subject to broker/policy. | A managed systemd profile is possible, not an assumed personal store. |
 | Alpine or another non-systemd environment | Alpine publishes OpenSSH client/common/keygen packages separately. Check the complete required set. | The normal no-root broker route is not supplied merely by another init system. | A client-tool profile avoids making systemd a product prerequisite. |
@@ -149,5 +149,7 @@ that a native daemon is always necessary or that a library is automatically safe
 - [OpenSSH 9.6p1 private-file implementation](https://github.com/openssh/openssh-portable/blob/V_9_6_P1/sshkey.c)
 - [OpenSSH 9.6p1 ciphers](https://github.com/openssh/openssh-portable/blob/V_9_6_P1/cipher.c)
 - [OpenSSH Ed25519 signing implementation](https://github.com/openssh/openssh-portable/blob/V_9_6_P1/ssh-ed25519.c)
+- [OpenSSH 10.2p1 private-file implementation](https://github.com/openssh/openssh-portable/blob/V_10_2_P1/sshkey.c)
+- [OpenSSH 10.2p1 ciphers](https://github.com/openssh/openssh-portable/blob/V_10_2_P1/cipher.c)
 - [age file format](https://age-encryption.org/v1)
 - [Rust age implementation](https://docs.rs/age/0.12.1/age/)

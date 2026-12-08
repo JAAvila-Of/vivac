@@ -275,8 +275,8 @@ deadline ends three seconds after the connection to the agent. A peer that stall
 before its first packet is the three-second row above.
 
 Tests distinguish a malformed frame, a kernel refusal, a signature refusal and
-uncertain cleanup. This acceptance runs on the pilot's Ubuntu 26.04 after the custody
-is accredited there; results from 24.04 do not count for it.
+uncertain cleanup. This acceptance runs on the pilot's Ubuntu 26.04, where the custody is
+accredited; results from 24.04 do not count for it.
 
 ## Review
 
