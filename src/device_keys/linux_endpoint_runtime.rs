@@ -24,6 +24,52 @@ fn require(value: bool) -> io::Result<()> {
     }
 }
 
+/// The location or the peer is confirmed to be other than the one that was
+/// bound or checked: another directory, another object under the name, or no
+/// object under it any more. A failure to find out is not this.
+#[derive(Debug)]
+struct LocationReplaced;
+
+impl std::fmt::Display for LocationReplaced {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("the endpoint location or peer is not the one that was checked")
+    }
+}
+
+impl std::error::Error for LocationReplaced {}
+
+fn replaced() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, LocationReplaced)
+}
+
+/// Succeeds when what was read matches what was bound; a mismatch is a
+/// replaced location.
+fn ensure_same(same: bool) -> io::Result<()> {
+    if same {
+        Ok(())
+    } else {
+        Err(replaced())
+    }
+}
+
+/// A name that is no longer there is a replaced location; any other failure
+/// to look is passed on as it is.
+fn missing_is_replaced<T>(result: io::Result<T>) -> io::Result<T> {
+    result.map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            replaced()
+        } else {
+            error
+        }
+    })
+}
+
+pub(crate) fn location_replaced(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|inner| inner.is::<LocationReplaced>())
+}
+
 fn before(deadline: Instant) -> io::Result<()> {
     if Instant::now() < deadline {
         Ok(())
@@ -334,7 +380,7 @@ impl EndpointRuntime {
     fn socket_identity(&self, descriptor: &OwnedFd) -> io::Result<(u64, u64)> {
         let metadata = status(descriptor.as_raw_fd())?;
         let (uid, gid) = stable_ids()?;
-        require(
+        ensure_same(
             metadata.st_mode & libc::S_IFMT == libc::S_IFSOCK
                 && metadata.st_dev == self.identity.0
                 && metadata.st_uid == uid
@@ -346,9 +392,9 @@ impl EndpointRuntime {
 
     fn validate_socket(&self, expected: &EndpointSocket) -> io::Result<()> {
         self.validate()?;
-        require(expected.directory_identity == self.identity)?;
-        require(self.socket_identity(&expected.descriptor)? == expected.identity)?;
-        require(self.named_socket()?.identity == expected.identity)
+        ensure_same(expected.directory_identity == self.identity)?;
+        ensure_same(self.socket_identity(&expected.descriptor)? == expected.identity)?;
+        ensure_same(missing_is_replaced(self.named_socket())?.identity == expected.identity)
     }
 
     pub(super) fn bind_listener(&self, deadline: Instant) -> io::Result<EndpointListener> {
@@ -514,7 +560,7 @@ impl EndpointRuntime {
         listener: &EndpointListener,
         current_directory: &OwnedFd,
     ) -> io::Result<()> {
-        require(directory_identity(current_directory)? == self.identity)?;
+        ensure_same(directory_identity(current_directory)? == self.identity)?;
         self.validate_socket(&listener.leaf)
     }
 
@@ -528,18 +574,18 @@ impl EndpointRuntime {
         collection: &CStr,
     ) -> io::Result<()> {
         require(!collection.to_bytes().is_empty() && !collection.to_bytes().contains(&b'/'))?;
-        require(directory_identity(&self.directory)? == self.identity)?;
+        ensure_same(directory_identity(&self.directory)? == self.identity)?;
         let mut beside = b"../".to_vec();
         beside.extend_from_slice(collection.to_bytes());
         let beside = CString::new(beside).map_err(|_| invalid())?;
-        let named = entry_status(&self.directory, &beside)?;
-        require(
+        let named = missing_is_replaced(entry_status(&self.directory, &beside))?;
+        ensure_same(
             named.st_mode & libc::S_IFMT == libc::S_IFDIR
                 && (named.st_dev, named.st_ino) == self.identity,
         )?;
-        let entry = entry_status(&self.directory, &self.name)?;
+        let entry = missing_is_replaced(entry_status(&self.directory, &self.name))?;
         let (uid, gid) = stable_ids()?;
-        require(
+        ensure_same(
             entry.st_mode == libc::S_IFSOCK | 0o600
                 && entry.st_uid == uid
                 && entry.st_gid == gid

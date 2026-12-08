@@ -13,6 +13,16 @@ use std::time::Instant;
 
 const MAX_RESPONSES: usize = 4;
 
+/// Whether an error is one of the supervisor's own decisions to end the
+/// session, the only ones it declares to the keeper: the endpoint location or
+/// peer confirmed to be another one, and an agent that no longer holds the key. A failed proof, a
+/// provider that no longer validates, a dead agent and every other error are
+/// not: they end the session as a loss.
+pub(super) fn is_own_end(error: &io::Error) -> bool {
+    crate::linux_session::agent_identities_lost(error)
+        || crate::linux_endpoint_runtime::location_replaced(error)
+}
+
 pub(super) fn serve(
     controller: &OwnedFd,
     credential: &str,
@@ -56,6 +66,8 @@ pub(super) fn serve(
                     })
                 })?;
                 let serving = (|| {
+                    // Ready is reported only while the agent holds the key.
+                    session.confirm_key_held(&admission)?;
                     registration::send_session_child_step(
                         controller,
                         registration::EndpointSessionStep::Active,
@@ -119,13 +131,10 @@ pub(super) fn serve(
                                         short_deadline(),
                                     )?;
                                 }
-                                // An agent without its key ends the session: it
-                                // is lost, and must not go on reporting Ready.
-                                Err(error)
-                                    if crate::linux_session::agent_identities_lost(&error) =>
-                                {
-                                    return Err(error);
-                                }
+                                // An agent that no longer holds exactly the key
+                                // ends the session, and the session must not go
+                                // on reporting Ready.
+                                Err(error) if is_own_end(&error) => return Err(error),
                                 Err(_) => {}
                             }
                         }

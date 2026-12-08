@@ -5,11 +5,12 @@
 
 use super::closing::CloseReason;
 use super::{
-    next_connection, refuse_request, refused, short_request, stop_requested, watched, Children,
-    Keeper,
+    next_connection, ready_now, refuse_request, refused, short_request, stop_requested, watched,
+    Children, Keeper,
 };
 use crate::linux_ipc::registration::{receive_any_session_child_step, EndpointSessionStep};
 use crate::linux_session_control::{ClientFrame, ControlConnection, KeeperFrame};
+use crate::linux_spawn::SpawnOwner;
 use crate::linux_supervisor_start::short_deadline;
 use crate::linux_user_manager::SessionLimits;
 use std::io;
@@ -150,6 +151,76 @@ pub(super) fn serve(
     serve_until_close(keeper, children).unwrap_or((CloseReason::SessionEnded, None))
 }
 
+/// What the keeper found on the supervisor's channel, in the order the supervisor sent them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Frame {
+    /// The supervisor served a proof.
+    Served,
+    /// The supervisor declared that the end is its own.
+    Ending,
+    /// Any other step, a frame that does not validate, or a channel that is
+    /// closed or failing: a supervisor that is gone without having said so.
+    Other,
+}
+
+/// What made the keeper look.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Observed {
+    /// The channel became readable or hung up.
+    Channel,
+    /// The agent exited.
+    AgentExit,
+}
+
+/// Decides, once, from what the keeper first observed and the frames waiting at
+/// that moment, whether the session ends and how. `None` means nothing ended:
+/// the channel held only served requests. A frame that arrives after this
+/// decision is never part of `frames`, so it cannot change it.
+pub(super) fn end_reason(observed: Observed, frames: &[Frame]) -> Option<CloseReason> {
+    let declared = frames.iter().find_map(|frame| match frame {
+        Frame::Served => None,
+        Frame::Ending => Some(CloseReason::SupervisorEnded),
+        Frame::Other => Some(CloseReason::SessionEnded),
+    });
+    match observed {
+        Observed::Channel => declared,
+        Observed::AgentExit => Some(declared.unwrap_or(CloseReason::SessionEnded)),
+    }
+}
+
+/// Takes every step the supervisor has sent, without waiting for more, up to
+/// the first that ends the question. `Served` moves the idle limit as it goes.
+/// Only the supervisor the keeper spawned can be heard here: the channel
+/// belongs to the two of them, and each read checks the sender against the
+/// retained process reference.
+fn read_channel(
+    channel: &OwnedFd,
+    owner: &SpawnOwner,
+    token: u64,
+    clock: &mut SessionClock,
+    timer: &ExpiryTimer,
+) -> io::Result<Vec<Frame>> {
+    let mut frames = Vec::new();
+    while ready_now(channel.as_raw_fd())? != 0 {
+        match receive_any_session_child_step(channel, owner, token, short_deadline()) {
+            Ok(EndpointSessionStep::Served) => {
+                clock.served(boot_time()?);
+                timer.arm(clock.deadline())?;
+                frames.push(Frame::Served);
+            }
+            Ok(EndpointSessionStep::Ending) => {
+                frames.push(Frame::Ending);
+                break;
+            }
+            _ => {
+                frames.push(Frame::Other);
+                break;
+            }
+        }
+    }
+    Ok(frames)
+}
+
 fn serve_until_close(
     keeper: &Keeper,
     children: &Children,
@@ -201,17 +272,19 @@ fn serve_until_close(
             timer.arm(clock.deadline())?;
         }
         if descriptors[2].revents != 0 {
-            match receive_any_session_child_step(channel, owner, supervisor.token, short_deadline())
-            {
-                Ok(EndpointSessionStep::Served) => {
-                    clock.served(boot_time()?);
-                    timer.arm(clock.deadline())?;
-                }
-                _ => return Ok((CloseReason::SessionEnded, None)),
+            let frames = read_channel(channel, owner, supervisor.token, &mut clock, &timer)?;
+            if let Some(reason) = end_reason(Observed::Channel, &frames) {
+                return Ok((reason, None));
             }
         }
         if descriptors[3].revents != 0 {
-            return Ok((CloseReason::SessionEnded, None));
+            // The agent is gone. The supervisor says so first when the end is
+            // its own, and it sends that before it stops the agent, so the
+            // declaration is already waiting when the exit is seen. This is the
+            // one look: whatever arrives later changes nothing.
+            let frames = read_channel(channel, owner, supervisor.token, &mut clock, &timer)?;
+            let reason = end_reason(Observed::AgentExit, &frames);
+            return Ok((reason.unwrap_or(CloseReason::SessionEnded), None));
         }
         if descriptors[4].revents != 0 {
             while let Some(connection) = next_connection(listener) {
@@ -242,6 +315,70 @@ mod tests {
         idle: Duration::from_secs(100),
         maximum: Duration::from_secs(1000),
     };
+
+    use Frame::{Ending, Other, Served};
+    use Observed::{AgentExit, Channel};
+
+    #[test]
+    fn a_declaration_before_the_agent_exit_is_a_clean_end() {
+        assert_eq!(
+            end_reason(AgentExit, &[Ending]),
+            Some(CloseReason::SupervisorEnded)
+        );
+        assert_eq!(
+            end_reason(Channel, &[Ending]),
+            Some(CloseReason::SupervisorEnded)
+        );
+    }
+
+    #[test]
+    fn an_agent_exit_with_nothing_waiting_is_a_loss() {
+        assert_eq!(end_reason(AgentExit, &[]), Some(CloseReason::SessionEnded));
+        assert_eq!(
+            end_reason(AgentExit, &[Served, Served]),
+            Some(CloseReason::SessionEnded)
+        );
+    }
+
+    #[test]
+    fn served_proofs_before_the_declaration_do_not_hide_it() {
+        assert_eq!(
+            end_reason(AgentExit, &[Served, Served, Ending]),
+            Some(CloseReason::SupervisorEnded)
+        );
+        assert_eq!(
+            end_reason(Channel, &[Served, Ending]),
+            Some(CloseReason::SupervisorEnded)
+        );
+        // Served alone, seen on the channel, ends nothing.
+        assert_eq!(end_reason(Channel, &[Served]), None);
+        assert_eq!(end_reason(Channel, &[]), None);
+    }
+
+    #[test]
+    fn a_closed_channel_with_the_declaration_first_is_a_clean_end() {
+        assert_eq!(
+            end_reason(Channel, &[Ending, Other]),
+            Some(CloseReason::SupervisorEnded)
+        );
+    }
+
+    #[test]
+    fn a_garbage_frame_or_a_supervisor_gone_without_a_declaration_is_a_loss() {
+        assert_eq!(
+            end_reason(Channel, &[Other]),
+            Some(CloseReason::SessionEnded)
+        );
+        assert_eq!(
+            end_reason(Channel, &[Served, Other]),
+            Some(CloseReason::SessionEnded)
+        );
+        // A garbage frame before the declaration is a loss: the first frame decides.
+        assert_eq!(
+            end_reason(AgentExit, &[Other, Ending]),
+            Some(CloseReason::SessionEnded)
+        );
+    }
 
     #[test]
     fn idle_deadline_moves_with_each_served_request() {

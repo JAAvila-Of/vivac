@@ -295,7 +295,25 @@ fn session_child(
                 send_session_child_step(controller, Proved, short_deadline())?;
                 match await_session_keeper_action(controller)? {
                     Close => Ok(()),
-                    Activate => discoverable::serve(controller, credential, &session, &provider),
+                    Activate => {
+                        let served =
+                            discoverable::serve(controller, credential, &session, &provider);
+                        let exited = session.agent_has_exited();
+                        if declares_end(
+                            served.as_ref().is_err_and(discoverable::is_own_end),
+                            &exited,
+                        ) {
+                            // The end is the supervisor's own: the location
+                            // changed or the agent no longer holds the key.
+                            // Say so before the agent is stopped, so the
+                            // keeper does not read its exit as a loss. Any
+                            // other error sends nothing, and neither does an
+                            // agent that has already exited by itself or
+                            // whose reference cannot be read.
+                            let _ = send_session_child_step(controller, Ending, short_deadline());
+                        }
+                        served
+                    }
                     _ => Err(refused()),
                 }
             })();
@@ -315,6 +333,14 @@ fn session_child(
                 .receive_confirmation(short_deadline())
         }
     }
+}
+
+/// Whether the supervisor declares its end to the keeper: the error is one of
+/// its own two decisions and the agent is known to be still running. An agent
+/// that has exited, or that cannot be asked, sends nothing, and the session is
+/// then lost.
+fn declares_end(own_end: bool, agent_exited: &io::Result<bool>) -> bool {
+    own_end && matches!(agent_exited, Ok(false))
 }
 
 fn endpoint_child(
@@ -458,4 +484,23 @@ pub(crate) fn dispatch() -> Option<i32> {
             1
         }
     })
+}
+
+#[cfg(test)]
+mod declaration_tests {
+    use super::*;
+
+    #[test]
+    fn only_an_own_end_with_a_running_agent_is_declared() {
+        assert!(declares_end(true, &Ok(false)));
+        // The agent had already exited by itself: nothing to declare.
+        assert!(!declares_end(true, &Ok(true)));
+        // The reference could not be read, for example from the wrong thread:
+        // the conservative answer is silence, which makes the session lost.
+        let unreadable: io::Result<bool> = Err(io::Error::from_raw_os_error(libc::EPERM));
+        assert!(!declares_end(true, &unreadable));
+        // Every other error is not the supervisor's own end.
+        assert!(!declares_end(false, &Ok(false)));
+        assert!(!declares_end(false, &Ok(true)));
+    }
 }

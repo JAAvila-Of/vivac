@@ -637,6 +637,14 @@ impl NativeSession {
         self.gate.clone()
     }
 
+    /// Whether the agent has already exited, as the retained process
+    /// reference reports it. A reference that cannot be read is an error, not
+    /// an answer.
+    pub fn agent_has_exited(&mut self) -> io::Result<bool> {
+        let resources = self.resources.as_mut().ok_or_else(refused)?;
+        Ok(resources.owner.try_wait(resources.agent.token)?.is_some())
+    }
+
     pub fn endpoint_witness(&self) -> io::Result<EndpointSessionWitness> {
         let resources = self.resources.as_ref().ok_or_else(refused)?;
         resources.lease.validate().map_err(|_| refused())?;

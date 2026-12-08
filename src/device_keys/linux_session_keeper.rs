@@ -318,6 +318,178 @@ fn stale_endpoint(
     }
 }
 
+/// How the endpoint name stands after the keeper tried to clear it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Endpoint {
+    /// Nothing is left: it was absent or has been removed.
+    Gone,
+    /// Something else holds the name, a listener or an object that is not this
+    /// account's socket. It stays, and it is not this session's.
+    Foreign,
+    /// A stale socket of this session that could not be removed, or one whose
+    /// state could not be read. A later opening would refuse on it.
+    Blocked,
+}
+
+/// What holds an endpoint name, from the entry's identity and, for this
+/// account's own socket only, a connection attempt to it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum EndpointHold {
+    /// Nothing is there.
+    Absent,
+    /// A socket of this account that nobody listens on: a leftover.
+    Stale,
+    /// Something that is not this account's socket, or a socket that is
+    /// answered. `live` says whether a process answers on it.
+    Occupied { live: bool },
+    /// This account's own socket, which could be shown neither stale nor
+    /// answered: the connection failed in some other way.
+    Unknown,
+    /// The entry could not be read.
+    Unreadable,
+}
+
+/// Decides what holds the name. The connection is made only for a socket of
+/// this account with one link, as the entry itself reports it without
+/// following anything: a symbolic link, another kind of object or another
+/// owner's socket is never connected to, since the connection would reach
+/// what the link points at or someone else's service.
+fn endpoint_hold(
+    identity: &EntryIdentity,
+    ids: (u32, u32),
+    connect: impl FnOnce() -> io::Result<()>,
+) -> EndpointHold {
+    let own_socket = identity.mode & libc::S_IFMT == libc::S_IFSOCK
+        && (identity.uid, identity.gid) == ids
+        && identity.links == 1;
+    if !own_socket {
+        return EndpointHold::Occupied { live: false };
+    }
+    match connect() {
+        Ok(()) => EndpointHold::Occupied { live: true },
+        Err(error) if error.raw_os_error() == Some(libc::ECONNREFUSED) => EndpointHold::Stale,
+        // The entry went away between the look and the connection.
+        Err(error) if error.raw_os_error() == Some(libc::ENOENT) => EndpointHold::Absent,
+        Err(_) => EndpointHold::Unknown,
+    }
+}
+
+/// One nonblocking connection attempt to a socket path with one socket type.
+/// A listener whose backlog is full answers `EAGAIN`, which is a listener, so
+/// the attempt can never wait on the peer.
+fn connect_attempt(path: &Path, kind: libc::c_int) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let bytes = path.as_os_str().as_bytes();
+    // SAFETY: an all-zero sockaddr_un is a valid value to fill in.
+    let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    if bytes.len() >= address.sun_path.len() {
+        return Err(io::Error::from_raw_os_error(libc::ENAMETOOLONG));
+    }
+    address.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    for (slot, byte) in address.sun_path.iter_mut().zip(bytes) {
+        *slot = *byte as libc::c_char;
+    }
+    // SAFETY: socket takes scalar arguments and returns a new descriptor.
+    let raw = unsafe {
+        libc::socket(
+            libc::AF_UNIX,
+            kind | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
+            0,
+        )
+    };
+    if raw < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the successful call returned this descriptor, owned from here.
+    let socket = unsafe { OwnedFd::from_raw_fd(raw) };
+    // SAFETY: connect reads the initialized address for its stated length.
+    let connected = unsafe {
+        libc::connect(
+            socket.as_raw_fd(),
+            (&raw const address).cast(),
+            std::mem::size_of::<libc::sockaddr_un>() as libc::socklen_t,
+        )
+    };
+    if connected == 0 {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    match error.raw_os_error() {
+        Some(libc::EAGAIN | libc::EINPROGRESS) => Ok(()),
+        _ => Err(error),
+    }
+}
+
+/// Whether something answers on a socket path, without waiting for it. The
+/// custody's own endpoint is a packet socket and a fixture may be a
+/// stream socket; the kernel names the wrong type before it looks for a
+/// listener, so the other type is tried when the first is the wrong one.
+fn connect_state(path: &Path) -> io::Result<()> {
+    match connect_attempt(path, libc::SOCK_SEQPACKET) {
+        // Refused is the answer of a socket of the right type nobody listens
+        // on. Any other failure may be the wrong type, so the other is tried.
+        Err(error) if error.raw_os_error() != Some(libc::ECONNREFUSED) => {
+            connect_attempt(path, libc::SOCK_STREAM)
+        }
+        other => other,
+    }
+}
+
+/// Reads what holds the endpoint name, touching nothing.
+pub(crate) fn inspect_endpoint(
+    directory: &OwnedFd,
+    name: &CStr,
+) -> (EndpointHold, Option<EntryIdentity>) {
+    let Ok(identity) = entry_identity(directory, name) else {
+        return (EndpointHold::Unreadable, None);
+    };
+    let Some(identity) = identity else {
+        return (EndpointHold::Absent, None);
+    };
+    // A plain connection, which does not wait: it says whether something
+    // answers on the name, which the endpoint runtime's own connect would not,
+    // since it also refuses a peer that is not a custody endpoint.
+    let path = format!(
+        "/proc/self/fd/{}/{}",
+        directory.as_raw_fd(),
+        name.to_string_lossy()
+    );
+    let hold = endpoint_hold(&identity, process_ids(), || connect_state(Path::new(&path)));
+    if hold == EndpointHold::Absent {
+        return (EndpointHold::Absent, None);
+    }
+    (hold, Some(identity))
+}
+
+/// Whether the permit may be published with the endpoint in this state: a
+/// stale socket that is still there would refuse the next opening.
+pub(super) fn endpoint_allows_permit(endpoint: Endpoint) -> bool {
+    endpoint != Endpoint::Blocked
+}
+
+/// Clears the endpoint name of a session whose supervisor did not, and says
+/// what is left.
+fn clear_endpoint(directory: &OwnedFd, name: &CStr) -> Endpoint {
+    match inspect_endpoint(directory, name) {
+        (EndpointHold::Absent, _) => Endpoint::Gone,
+        (EndpointHold::Occupied { .. }, _) => Endpoint::Foreign,
+        (EndpointHold::Stale, Some(identity)) => {
+            if remove_retained_entry(directory, name, &identity)
+                .and_then(|()| sync_directory(directory))
+                .is_ok()
+            {
+                Endpoint::Gone
+            } else {
+                Endpoint::Blocked
+            }
+        }
+        // This account's own socket that could not be checked cannot be shown
+        // to be a leftover, so it is not removed and no permit invites an
+        // opening that it may refuse.
+        _ => Endpoint::Blocked,
+    }
+}
+
 /// Removes the old generation's endpoint socket, if any, after checking that
 /// it is stale and still the object that was checked.
 fn remove_stale_endpoint(directory: &OwnedFd, name: &CStr) -> io::Result<()> {
@@ -390,7 +562,14 @@ fn start(arguments: impl Iterator<Item = OsString>) -> io::Result<Keeper> {
             })?;
             records.replace(old, &record)
         }
-        None => records.publish(&record),
+        None => {
+            // A leftover socket of an earlier session is cleared here too, so
+            // the supervisor can bind. Something else on the name refuses.
+            admission.with_endpoint_location(|name, directory| {
+                remove_stale_endpoint(&directory, name)
+            })?;
+            records.publish(&record)
+        }
     };
     let stored = published.map_err(|error| match error {
         PublishError::Unpublished(error) | PublishError::PublishedDurabilityUnknown(error) => error,
@@ -538,6 +717,7 @@ fn refuse_request(connection: &ControlConnection, deadline: Instant) {
 mod tests {
     use super::*;
     use crate::linux_retained_removal::EntryIdentity;
+    use std::ffi::CString;
     use std::os::unix::net::UnixDatagram;
     use std::path::PathBuf;
 
@@ -707,5 +887,167 @@ mod tests {
             ..socket
         };
         assert!(stale_endpoint(&file, ids, refused()).is_err());
+    }
+
+    fn raw_listener(path: &Path, kind: libc::c_int, backlog: libc::c_int) -> OwnedFd {
+        use std::os::unix::ffi::OsStrExt;
+        // SAFETY: an all-zero sockaddr_un is a valid value to fill in.
+        let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+        address.sun_family = libc::AF_UNIX as libc::sa_family_t;
+        for (slot, byte) in address.sun_path.iter_mut().zip(path.as_os_str().as_bytes()) {
+            *slot = *byte as libc::c_char;
+        }
+        // SAFETY: socket, bind and listen take scalars and an initialized address.
+        unsafe {
+            let raw = libc::socket(libc::AF_UNIX, kind | libc::SOCK_CLOEXEC, 0);
+            assert!(raw >= 0);
+            let owned = OwnedFd::from_raw_fd(raw);
+            assert_eq!(
+                libc::bind(
+                    raw,
+                    (&raw const address).cast(),
+                    std::mem::size_of::<libc::sockaddr_un>() as libc::socklen_t
+                ),
+                0
+            );
+            assert_eq!(libc::listen(raw, backlog), 0);
+            owned
+        }
+    }
+
+    #[test]
+    fn a_connection_probe_tells_a_listener_from_a_stale_socket_and_never_waits() {
+        let directory = std::env::temp_dir().join(format!("vivac-probe-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let refused =
+            |result: io::Result<()>| result.unwrap_err().raw_os_error() == Some(libc::ECONNREFUSED);
+        for (name, kind) in [
+            ("stream", libc::SOCK_STREAM),
+            ("packet", libc::SOCK_SEQPACKET),
+        ] {
+            let path = directory.join(name);
+            let listener = raw_listener(&path, kind, 4);
+            // The listener of either type answers, whichever type is tried first.
+            connect_state(&path).unwrap();
+            drop(listener);
+            // The file stays and nobody answers: a leftover, of either type.
+            assert!(refused(connect_state(&path)), "{name}");
+        }
+        // A listener with no room in its backlog answers at once instead of
+        // making the caller wait: nothing is ever accepted from it.
+        let path = directory.join("full");
+        let _listener = raw_listener(&path, libc::SOCK_STREAM, 0);
+        let _first = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        let started = Instant::now();
+        connect_state(&path).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(1));
+        // The same for the packet type the custody itself uses.
+        let path = directory.join("full-packet");
+        let _listener = raw_listener(&path, libc::SOCK_SEQPACKET, 0);
+        connect_state(&path).unwrap();
+        let started = Instant::now();
+        connect_state(&path).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(1));
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    fn own_socket() -> EntryIdentity {
+        EntryIdentity {
+            device: 1,
+            inode: 2,
+            mode: libc::S_IFSOCK | 0o600,
+            uid: 1000,
+            gid: 1000,
+            links: 1,
+        }
+    }
+
+    #[test]
+    fn a_connection_that_answers_is_a_listener_and_other_failures_are_not_guessed_at() {
+        let ids = (1000, 1000);
+        let socket = own_socket();
+        let failing = |code| move || Err(io::Error::from_raw_os_error(code));
+        let occupied = |live| EndpointHold::Occupied { live };
+        assert_eq!(endpoint_hold(&socket, ids, || Ok(())), occupied(true));
+        // Nobody listens: this account's own leftover.
+        assert_eq!(
+            endpoint_hold(&socket, ids, failing(libc::ECONNREFUSED)),
+            EndpointHold::Stale
+        );
+        // It went away between the look and the connection: it is absent, not foreign.
+        assert_eq!(
+            endpoint_hold(&socket, ids, failing(libc::ENOENT)),
+            EndpointHold::Absent
+        );
+        // This account's own socket that could not be checked is neither, and
+        // is never called foreign.
+        for code in [libc::EACCES, libc::EINVAL, libc::EPERM] {
+            assert_eq!(
+                endpoint_hold(&socket, ids, failing(code)),
+                EndpointHold::Unknown
+            );
+        }
+    }
+
+    #[test]
+    fn only_this_own_socket_is_ever_connected_to() {
+        let ids = (1000, 1000);
+        let linked = EntryIdentity {
+            links: 2,
+            ..own_socket()
+        };
+        let others = EntryIdentity {
+            uid: 1001,
+            ..own_socket()
+        };
+        let link = EntryIdentity {
+            mode: libc::S_IFLNK | 0o777,
+            ..own_socket()
+        };
+        let file = EntryIdentity {
+            mode: libc::S_IFREG | 0o600,
+            ..own_socket()
+        };
+        for identity in [linked, others, link, file] {
+            let hold = endpoint_hold(&identity, ids, || {
+                panic!("a connection was made to something that is not this account's socket")
+            });
+            assert_eq!(hold, EndpointHold::Occupied { live: false });
+        }
+    }
+
+    #[test]
+    fn a_symbolic_link_at_the_endpoint_name_never_reaches_the_listener_it_points_to() {
+        use std::os::unix::net::UnixListener;
+        let directory = std::env::temp_dir().join(format!("vivac-link-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let target = directory.join("ambient");
+        let listener = UnixListener::bind(&target).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        std::os::unix::fs::symlink(&target, directory.join("endpoint")).unwrap();
+        let descriptor: OwnedFd = std::fs::File::open(&directory).unwrap().into();
+        let name = CString::new("endpoint").unwrap();
+        let (hold, _) = inspect_endpoint(&descriptor, &name);
+        assert_eq!(hold, EndpointHold::Occupied { live: false });
+        // Nothing connected to the socket the link points at, so a service that
+        // starts on connection would not have been started.
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        // The same name holding a socket of this account is looked at and answered.
+        std::fs::remove_file(directory.join("endpoint")).unwrap();
+        let real = UnixListener::bind(directory.join("endpoint")).unwrap();
+        let (hold, _) = inspect_endpoint(&descriptor, &name);
+        assert_eq!(hold, EndpointHold::Occupied { live: true });
+        drop(real);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_stale_endpoint_that_stays_blocks_the_permit_and_a_foreign_one_does_not() {
+        assert!(endpoint_allows_permit(Endpoint::Gone));
+        assert!(endpoint_allows_permit(Endpoint::Foreign));
+        assert!(!endpoint_allows_permit(Endpoint::Blocked));
     }
 }

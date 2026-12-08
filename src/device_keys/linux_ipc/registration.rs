@@ -71,10 +71,13 @@ pub enum EndpointSessionStep {
     Served,
     /// Opens the session again without a permit, on the keeper's evidence.
     Reopen,
+    /// The supervisor ends the session on its own account and says so before
+    /// it stops the agent. Without it, the end of the agent is a loss.
+    Ending,
 }
 
 impl EndpointSessionStep {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::Prepared,
         Self::Start,
         Self::Register,
@@ -87,6 +90,7 @@ impl EndpointSessionStep {
         Self::Active,
         Self::Served,
         Self::Reopen,
+        Self::Ending,
     ];
 
     fn sent_by_keeper(self) -> bool {
@@ -116,6 +120,7 @@ fn endpoint_session_frame(step: EndpointSessionStep, keeper: bool) -> io::Result
         EndpointSessionStep::Active => 10,
         EndpointSessionStep::Served => 11,
         EndpointSessionStep::Reopen => 12,
+        EndpointSessionStep::Ending => 13,
     };
     Ok(wire)
 }
@@ -2490,6 +2495,7 @@ mod tests {
             EndpointSessionStep::Active,
             EndpointSessionStep::Served,
             EndpointSessionStep::Reopen,
+            EndpointSessionStep::Ending,
         ];
         for step in steps {
             let keeper = matches!(
@@ -2520,10 +2526,44 @@ mod tests {
     }
 
     #[test]
+    fn the_ending_declaration_comes_only_from_the_child_and_has_one_exact_frame() {
+        let wire = endpoint_session_frame(EndpointSessionStep::Ending, false).unwrap();
+        assert_eq!(&wire, b"VVKEPSS\0\x01\x02\x0d\0\0\0\0\0");
+        // The keeper cannot send it, and the keeper's own frames are not it.
+        assert!(endpoint_session_frame(EndpointSessionStep::Ending, true).is_err());
+        assert_eq!(
+            decode_session_child_step(&wire).unwrap(),
+            EndpointSessionStep::Ending
+        );
+        let mut keeper_side = wire;
+        keeper_side[9] = 1;
+        assert!(decode_session_child_step(&keeper_side).is_err());
+        assert!(decode_session_keeper_action(&wire).is_err());
+        assert!(decode_session_keeper_opening(&wire).is_err());
+        for length in [0, 1, 15] {
+            assert!(decode_session_child_step(&wire[..length]).is_err());
+        }
+        let mut longer = wire.to_vec();
+        longer.push(0);
+        assert!(decode_session_child_step(&longer).is_err());
+        for index in 0..wire.len() {
+            let mut changed = wire;
+            changed[index] ^= 0x80;
+            assert!(decode_session_child_step(&changed).is_err());
+        }
+        for index in 11..wire.len() {
+            let mut changed = wire;
+            changed[index] = 1;
+            assert!(decode_session_child_step(&changed).is_err());
+        }
+    }
+
+    #[test]
     fn endpoint_session_frames_bind_direction_for_served_and_reopen() {
         for (step, keeper, id) in [
             (EndpointSessionStep::Served, false, 11),
             (EndpointSessionStep::Reopen, true, 12),
+            (EndpointSessionStep::Ending, false, 13),
         ] {
             let wire = endpoint_session_frame(step, keeper).unwrap();
             assert_eq!(&wire[..9], b"VVKEPSS\0\x01");
