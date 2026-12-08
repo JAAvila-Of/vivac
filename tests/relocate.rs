@@ -752,7 +752,10 @@ fn the_success_text_says_the_new_folder_answers_as_a_lane_of_its_own() {
         &out,
         "it the hooks, the server and the skill, run the one for your harness:"
     ));
-    assert!(says(&out, "vivac setup claude-code vivac setup codex"));
+    assert!(says(
+        &out,
+        "vivac setup claude-code vivac setup codex vivac setup antigravity vivac setup opencode"
+    ));
 
     std::fs::remove_dir_all(&dest).ok();
 }
@@ -831,8 +834,12 @@ fn an_agents_hooks_file_without_our_group_names_no_harness_alone() {
 
     let (out, code) = c.run(&["relocate", dest.to_str().unwrap()]);
     assert_eq!(code, 0, "{out}");
-    assert!(says(&out, "vivac setup claude-code vivac setup codex"));
-    assert!(!says(&out, "vivac setup antigravity"));
+    // Nothing detected, so every harness is offered as a choice, not
+    // Antigravity on its own.
+    assert!(says(
+        &out,
+        "run the one for your harness: vivac setup claude-code vivac setup codex vivac setup antigravity vivac setup opencode"
+    ));
 
     std::fs::remove_dir_all(&dest).ok();
 }

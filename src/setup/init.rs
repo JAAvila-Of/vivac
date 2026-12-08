@@ -207,15 +207,28 @@ fn written_text(plan: &tree::TreePlan) -> String {
 }
 
 /// The `Next:` block a fresh plant or join always ends with: which harness
-/// to set up next is the one thing this run cannot decide, and every setup
-/// still shows its own migrate nudge once it runs, so `init` never has to
-/// (`f790`).
+/// to set up next is the one thing this run cannot decide, so every harness
+/// setup writes for is named, and every setup still shows its own migrate
+/// nudge once it runs, so `init` never has to (`f790`).
 fn next_agent_block() -> String {
+    let commands: Vec<String> = super::HARNESSES
+        .iter()
+        .map(|harness| {
+            format!(
+                "  {}",
+                crate::style::bold(Stream::Out, &format!("vivac setup {harness}"))
+            )
+        })
+        .collect();
     format!(
-        "{} set up the agent you use\n\n  {}\n  {}",
+        "{} set up the agent you use
+
+{}",
         crate::style::bold(Stream::Out, "Next:"),
-        crate::style::bold(Stream::Out, "vivac setup claude-code"),
-        crate::style::bold(Stream::Out, "vivac setup codex")
+        commands.join(
+            "
+"
+        )
     )
 }
 
