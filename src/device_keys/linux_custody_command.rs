@@ -136,6 +136,10 @@ pub(crate) fn dispatch() -> Option<i32> {
                 .write_all(b"Session limits can only be shortened, to no less than 60 seconds.\n");
             return Some(2);
         };
+        if let Err(error) = crate::ubuntu_provider::UbuntuProvider::preflight() {
+            let _ = writeln!(io::stderr().lock(), "{error}.");
+            return Some(report(&credential, "refused", 1, json, None));
+        }
         opening_result(&credential, limits)
     } else if linux_supervisor_start::verify_discovered_endpoint(&credential).is_ok() {
         ("possession_verified", 0, None)

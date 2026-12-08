@@ -39,6 +39,8 @@ pub(super) fn run(args: &Args) -> Result<i32, Failure> {
             "Unexpected Linux device-key creation arguments.",
         ));
     }
+    crate::ubuntu_provider::UbuntuProvider::preflight()
+        .map_err(|error| Failure::Model(format!("Linux device key creation refused. {error}.")))?;
     let device = identifier()?;
     let credential = identifier()?;
     let result = linux_creation_producer::create_attended(&device, &credential).map_err(

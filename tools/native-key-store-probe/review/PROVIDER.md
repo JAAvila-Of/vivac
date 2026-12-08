@@ -1,7 +1,7 @@
 # Ubuntu OpenSSH provider experiment
 
 This disposable experiment checks the local provider boundary for the Ubuntu
-24.04 pilot. It does not enable Linux custody, admit other distributions or
+24.04 and 26.04 pilot. It does not enable Linux custody, admit other distributions or
 replace the [lifetime experiments](LIFECYCLE.md). It establishes observations
 about an exact installed build, not a minimum supported version inferred from
 an OpenSSH banner.
@@ -29,7 +29,15 @@ The fixture checks the OS identity, installed package identity and file ownershi
 in the local package database. Ubuntu supplies the selected OpenSSH tools in
 [`openssh-client`](https://packages.ubuntu.com/noble/openssh-client). Local
 [`dpkg-query`](https://manpages.ubuntu.com/manpages/noble/man1/dpkg-query.1.html)
-metadata identifies a package and installed version. Matching the package's
+metadata identifies a package and installed version. Ownership comes from the
+package's own file list, `openssh-client.list`, which must name each of the four
+OpenSSH executables exactly once, and from the list of diversions, read when the
+system has one, which must not cover any of them. Both files are opened,
+retained and bounded like the other evidence and read once, at admission. The
+selector does not search the database for the owner of a path, as `dpkg-query -S`
+does: that reads the file list of every installed package and its time grows
+with the system. On a runner with thousands of packages it ran past its
+three-second limit and refused a machine that was in order. Matching the package's
 stored MD5 file checksums is an additional integrity check against that local
 database. It is not a cryptographic provenance proof or a security verification.
 
@@ -48,18 +56,51 @@ fixed system paths before starting its agent and loader. The observer protocol
 accepts no agent or loader executable descriptor. The Python observer retains
 an independent selection to inspect the native processes.
 
-This selector accepts only Ubuntu 24.04 on amd64 with the locally observed
-`openssh-client` build `1:9.6p1-3ubuntu13.20`. A different installed build requires
-new capability evidence and an explicit profile change. It retains the five
+This selector accepts only the profiles of the
+[OpenSSH profile](../../../docs/LINUX-OPENSSH-PROFILE.md#native-protection-and-trust)
+on amd64: Ubuntu 24.04 with `openssh-client` `1:9.6p1-3ubuntu13.N` for `N >= 20`,
+and Ubuntu 26.04 with `1:10.2p1-2ubuntu3.N` for `N >= 8`. A different upstream
+version, release, revision family or architecture requires new capability
+evidence and an explicit profile change, and is refused with a message naming
+the build found and the accredited ones. It retains the five
 executable objects and OS/package metadata, checks their identity and SHA-256
 contents, and compares the four OpenSSH binaries with the local dpkg checksums.
 The MD5 dependency serves only that legacy database comparison.
+
+Every retained file has a size bound. Executables may be 16 MiB and metadata
+files 1 MiB. The package status file has its own bound of 64 MiB because it
+lists every installed package: about 1 KiB each on a minimal root image and 3 KiB
+or more with full descriptions. A desktop or build host is estimated at 3 to
+10 MB, not measured here, so the bound is six to twenty times that, and a large
+server with tens of thousands of packages still fits. It stays fixed against a
+file made to exhaust memory. The file is
+never read whole. It is streamed through the retained descriptor with at most
+one 64 KiB line and one 256 KiB stanza kept, and only the `openssh-client`
+stanza is taken; it must appear exactly once, and its version, architecture and
+installed state must agree with the package query. The retention, ownership,
+digest and revalidation checks at admission are the same as for every other
+file. The root
+images of the two test guests hold 154 packages and a status file of about
+150 KB (Ubuntu 26.04: 150285 bytes; Ubuntu 24.04: 155273 bytes).
 
 Package queries execute the retained `dpkg-query` object through `SpawnOwner`,
 with fixed arguments, a rebuilt environment, bounded output and an observed
 normal exit. The owner retains the other provider objects while the query is
 alive. Its write descriptors are released after confirmed shutdown before the
 reader requires final EOF.
+
+Admission reads and checks the package metadata files, the OS release, the
+status file, the file list and the checksum list, and the list of diverted paths
+when the system has one, together with the executables. The diverted-path list
+may be present and empty, as dpkg leaves it once the last diversion is removed;
+that is a system without diversions. It is retained and checked for ownership
+and mode like the others, and only its size may be zero.
+Every later step revalidates only the retained executables, by identity and
+digest. The metadata says what the executables were when they were admitted and
+has no other use afterwards, so an unrelated change to the package database,
+which any package installation rewrites, does not end a session, while an
+upgrade of the client package itself replaces the executables and does. The
+metadata files stay retained and are not read again.
 
 The producer retains and revalidates its selection through attended preparation,
 native work, closure, publication and its retained publication result. An
