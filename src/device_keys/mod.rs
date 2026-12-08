@@ -15,6 +15,10 @@ mod macos;
 #[cfg(any(target_os = "macos", test))]
 mod macos_password;
 mod proof;
+#[cfg(any(windows, target_os = "macos", test))]
+mod root_credential;
+#[cfg(test)]
+mod team_vectors;
 #[cfg(windows)]
 mod windows;
 
@@ -61,6 +65,79 @@ pub(crate) struct PublicDeviceKey {
 
 fn refused(message: &str) -> Failure {
     Failure::usage(format!("Device key refused: {message}"))
+}
+
+/// The refusal of a root key: the same shape, its own noun.
+#[cfg(any(windows, target_os = "macos", test))]
+fn refused_root(message: &str) -> Failure {
+    Failure::usage(format!("Root key refused: {message}"))
+}
+
+/// Re-labels a refusal raised by the code the two kinds share, so a root
+/// operation never reports itself as a device key.
+#[cfg(any(windows, target_os = "macos"))]
+fn rooted(failure: Failure) -> Failure {
+    match failure {
+        Failure::Usage(message) => {
+            Failure::Usage(message.replacen("Device key refused:", "Root key refused:", 1))
+        }
+        other => other,
+    }
+}
+
+/// The team signing surface of the platform custody: typed messages in, a
+/// signature out. No command calls it yet; `vivac team` will.
+#[cfg(any(windows, target_os = "macos"))]
+#[allow(dead_code)]
+pub(crate) mod team {
+    use super::root_credential::PublicRootKey;
+    use crate::failure::Failure;
+    use std::path::Path;
+    use vivac_team_core::signing::{DeviceTeamMessage, OrganizationAcceptance};
+
+    #[cfg(target_os = "macos")]
+    use super::macos as backend;
+    #[cfg(windows)]
+    use super::windows as backend;
+
+    /// Creates a root package. The directory must be new.
+    pub(crate) fn create_root(path: &Path) -> Result<PublicRootKey, Failure> {
+        backend::create_root(path)
+    }
+
+    pub(crate) fn show_root(path: &Path) -> Result<PublicRootKey, Failure> {
+        backend::show_root(path)
+    }
+
+    /// Locks the root keychain explicitly.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn lock_root(path: &Path) -> Result<(), Failure> {
+        backend::lock_root(path)
+    }
+
+    /// Unlocks the root keychain, asking for its password on the terminal.
+    /// Signing never prompts, so this comes first.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn unlock_root(path: &Path) -> Result<(), Failure> {
+        backend::unlock_root(path)
+    }
+
+    /// Signs with the device key. The message is bound to the identifiers the
+    /// custody authenticates, never to ones the caller names.
+    pub(crate) fn sign_device_message(
+        path: &Path,
+        message: DeviceTeamMessage,
+    ) -> Result<[u8; 64], Failure> {
+        backend::sign_team(path, message)
+    }
+
+    /// Signs the acceptance message with the root key.
+    pub(crate) fn sign_organization_acceptance(
+        path: &Path,
+        message: &OrganizationAcceptance,
+    ) -> Result<[u8; 64], Failure> {
+        backend::sign_organization_acceptance(path, message)
+    }
 }
 
 pub(crate) fn run(args: &Args) -> Result<i32, Failure> {

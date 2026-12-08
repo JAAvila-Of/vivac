@@ -10,6 +10,7 @@ on:
       - src/artifacts/files.rs
       - src/args.rs
       - src/main.rs
+      - crates/team-core/**
       - tools/test-macos-device-keys.py
       - Cargo.toml
       - Cargo.lock
@@ -42,6 +43,9 @@ jobs:
       - run: cargo clippy --locked --release -- -D warnings
       - run: cargo build --locked --release
       - run: python3 tools/test-macos-device-keys.py --allow-hosted-keychain-test target/release/vivac
+      # The team keys' native tests: a real device and root keychain, the
+      # lock markers the framework writes, and the cross refusals.
+      - run: python3 tools/test-macos-device-keys.py --allow-hosted-keychain-test --cargo-native-tests
 
   msrv:
     runs-on: macos-latest

@@ -86,6 +86,11 @@ md-5 = { version = "=0.11.0", default-features = false }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
 
+# The signing entry points of the platform custodies take the team codec's own
+# types, so a caller cannot hand them bytes the codec never decoded.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+vivac-team-core = { path = "crates/team-core", version = "=0.23.1" }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = { version = "=3.7.0", default-features = false }
 security-framework-sys = { version = "=2.17.0", default-features = false }
