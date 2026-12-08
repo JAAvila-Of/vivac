@@ -23,7 +23,7 @@ pub const REQUEST_BOUND_REVOCATION: u8 = 5;
 const SUBMIT_OVERHEAD: usize = 67;
 const NOTICE_BYTES: usize = 40;
 const IDENTIFIERS_BYTES: usize = 104;
-const SESSION_DOMAIN: &[u8; 22] = b"vivac.team.session.v1\0";
+pub(crate) const SESSION_DOMAIN: &[u8; 22] = b"vivac.team.session.v1\0";
 const CROCKFORD: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

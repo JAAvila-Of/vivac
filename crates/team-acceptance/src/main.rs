@@ -3,6 +3,8 @@
 //! published fixtures, and every line it writes is one JSON object.
 
 mod args;
+#[cfg(test)]
+mod domains;
 mod fixture;
 mod ledger;
 mod link;

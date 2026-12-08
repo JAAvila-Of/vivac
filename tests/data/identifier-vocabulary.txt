@@ -1019,6 +1019,7 @@ divergence
 divides
 dl
 do
+doc
 docs
 docstring
 doctor

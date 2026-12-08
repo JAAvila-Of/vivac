@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod signed;
+pub mod signing;
 #[cfg(test)]
 mod tests;
 pub mod transport;

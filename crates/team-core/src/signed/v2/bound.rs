@@ -18,8 +18,8 @@ use crate::{
 mod tests;
 
 const DIGEST_BYTES: usize = 32;
-const CHANGE_DOMAIN: &[u8] = b"vivac.team.change.v3\0";
-const REVOCATION_DOMAIN: &[u8] = b"vivac.team.credential-revocation.v2\0";
+pub(crate) const CHANGE_DOMAIN: &[u8] = b"vivac.team.change.v3\0";
+pub(crate) const REVOCATION_DOMAIN: &[u8] = b"vivac.team.credential-revocation.v2\0";
 
 /// The longest change request of version three.
 pub const MAX_CHANGE_BYTES: usize = CHANGE_V2_BYTES + DIGEST_BYTES;

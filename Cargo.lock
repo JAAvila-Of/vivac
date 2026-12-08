@@ -2243,6 +2243,7 @@ dependencies = [
  "unicode-normalization",
  "unicode-segmentation",
  "unicode-width",
+ "vivac-team-core",
  "windows-sys 0.61.2",
  "zeroize",
 ]
