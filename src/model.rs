@@ -160,7 +160,16 @@ pub struct Node {
     /// from every lane count; nothing but a `node.created` naming this node
     /// as its parent, and a note on it, moves the number. `f944`, `d945`.
     pub notes_since_child: u64,
+    /// The instant of the last event that names this node in its body --
+    /// its own birth and a node born under it included. Whether a
+    /// front is dormant is read off it, and it is never written to the log:
+    /// it is derived.
+    pub touched: Span,
 }
+
+/// Days a front can go untouched before it stops counting as open work.
+#[allow(dead_code)]
+pub(crate) const DORMANT_DAYS: u64 = 30;
 
 impl Node {
     /// The fields below all read a span against the `Tree` that owns the
@@ -234,6 +243,22 @@ impl Node {
     }
     pub fn opened<'t>(&self, tree: &'t Tree) -> &'t str {
         tree.text(self.opened)
+    }
+    #[allow(dead_code)]
+    pub fn touched<'t>(&self, tree: &'t Tree) -> &'t str {
+        tree.text(self.touched)
+    }
+    /// An open front nobody has touched for [`DORMANT_DAYS`] days. Goals,
+    /// anything that blocks its parent and anything that is not active
+    /// (parked work is `Suspended`) never sleep.
+    #[allow(dead_code)]
+    pub fn is_dormant(&self, tree: &Tree, now: &str) -> bool {
+        self.is_front()
+            && self.kind != Kind::Goal
+            && !self.blocks
+            && self.state == State::Active
+            && crate::clock::days_between(self.touched(tree), now)
+                .is_some_and(|d| d >= DORMANT_DAYS as i64)
     }
     pub fn closed<'t>(&self, tree: &'t Tree) -> Option<&'t str> {
         self.closed.map(|s| tree.text(s))
@@ -518,6 +543,8 @@ pub struct Tree {
     /// Every node's text, appended once and never rewritten: a `Span` handed
     /// out to a `Node` stays valid for as long as the tree does.
     text: String,
+    /// The latest instant interned for `Node::touched`.
+    last_moment: Span,
     /// The arena `Node::refs` and `Node::governs` point into: each entry is
     /// itself a `Span` into `text`, so a node's own span here names a
     /// contiguous run of them -- a span of spans.
@@ -777,6 +804,26 @@ impl Tree {
                 s.written.insert(num, seq);
             }
         }
+        let named = match body {
+            Body::StateChanged { node, .. }
+            | Body::NodeNoted { node, .. }
+            | Body::BlockChanged { node, .. }
+            | Body::Pushed { node }
+            | Body::Popped { node }
+            | Body::FlagRaised { node, .. }
+            | Body::FlagCleared { node, .. }
+            | Body::ArmAdded { node, .. }
+            | Body::ArmRemoved { node, .. }
+            | Body::AgainstAdded { node, .. }
+            | Body::Promoted { node } => self.ulid_index.get(node).copied(),
+            _ => None,
+        };
+        if let Some(num) = named {
+            let moment = self.moment(ts);
+            if let Some(n) = self.nodes.get_mut(&num) {
+                n.touched = moment;
+            }
+        }
         match body {
             Body::NodeCreated {
                 node,
@@ -878,8 +925,10 @@ impl Tree {
                         parked_until: None,
                         review_on: None,
                         notes_since_child: 0,
+                        touched: opened_span,
                     },
                 );
+                self.last_moment = opened_span;
                 self.ulid_index.insert(node.clone(), *num);
                 self.artifact_projection.resolve_producer(node);
                 self.next_num = self.next_num.max(*num + 1);
@@ -887,6 +936,7 @@ impl Tree {
                 // no longer notes with nothing filed under them.
                 if let Some(p) = parent_num.and_then(|p| self.nodes.get_mut(&p)) {
                     p.notes_since_child = 0;
+                    p.touched = opened_span;
                 }
                 match parent_num {
                     Some(p) => self.children.entry(p).or_default().push(*num),
@@ -1261,6 +1311,15 @@ impl Tree {
     /// Appends `s` to the text arena and hands back the span that names it.
     /// Append-only: nothing already interned ever moves, so a span handed
     /// out earlier keeps pointing at the same bytes.
+    /// The span of an event's instant, shared with the one before it when
+    /// both fall in the same second, so a burst of events costs one string.
+    fn moment(&mut self, ts: &str) -> Span {
+        if span_text(&self.text, self.last_moment) != ts {
+            self.last_moment = self.intern(ts);
+        }
+        self.last_moment
+    }
+
     fn intern(&mut self, s: &str) -> Span {
         let start = self.text.len() as u32;
         self.text.push_str(s);
@@ -1730,6 +1789,7 @@ impl Tree {
         }
         let mut tree = Tree {
             text: p.text,
+            last_moment: Span::default(),
             spans: p.spans,
             nodes,
             children,
@@ -3648,5 +3708,138 @@ mod tests {
         assert_eq!(tree.lanes["delivery-lane"].seg_events, 1);
         assert_eq!(tree.lanes["delivery-lane"].since_spoken, 1);
         assert!(tree.lanes["delivery-lane"].written.is_empty());
+    }
+
+    /// The same event, stamped at another instant.
+    fn at(mut e: Event, ts: &str) -> Event {
+        e.ts = ts.to_string();
+        e
+    }
+
+    fn body_event(seq: u64, ts: &str, payload: Body) -> Event {
+        Event {
+            seq,
+            id: format!("e{seq}"),
+            ts: ts.to_string(),
+            actor: "a".to_string(),
+            lane: "main".to_string(),
+            payload,
+        }
+    }
+
+    /// The last event that names a node in its body is when the node was
+    /// touched: a note, a flag, a change of blocking and a push all count,
+    /// an event about another node does not.
+    #[test]
+    fn touched_follows_the_last_event_naming_the_node() {
+        let mut events = vec![
+            at(node(1, 1, Kind::Goal, None), "2026-09-01T12:00:00Z"),
+            at(node(2, 2, Kind::Task, None), "2026-09-01T12:00:00Z"),
+        ];
+        let steps = [
+            (
+                "2026-09-02T12:00:00Z",
+                Body::NodeNoted {
+                    node: "n1".to_string(),
+                    note: "a".to_string(),
+                },
+            ),
+            (
+                "2026-09-03T12:00:00Z",
+                Body::FlagRaised {
+                    node: "n1".to_string(),
+                    flag: Flag::Review,
+                    reason: "r".to_string(),
+                    on: None,
+                },
+            ),
+            (
+                "2026-09-04T12:00:00Z",
+                Body::BlockChanged {
+                    node: "n1".to_string(),
+                    blocks: true,
+                },
+            ),
+            (
+                "2026-09-05T12:00:00Z",
+                Body::Pushed {
+                    node: "n1".to_string(),
+                },
+            ),
+        ];
+        for (i, (ts, body)) in steps.into_iter().enumerate() {
+            events.push(body_event(3 + i as u64, ts, body));
+            let tree = fold(&events, 0);
+            assert_eq!(tree.node_by_num(1).unwrap().touched(&tree), ts);
+            assert_eq!(
+                tree.node_by_num(2).unwrap().touched(&tree),
+                "2026-09-01T12:00:00Z",
+                "an event naming another node leaves this one alone"
+            );
+        }
+    }
+
+    /// A node filed under another touches the parent at the same instant.
+    #[test]
+    fn a_child_touches_its_parent() {
+        let events = vec![
+            at(node(1, 1, Kind::Goal, None), "2026-09-01T12:00:00Z"),
+            at(node(2, 2, Kind::Task, Some("n1")), "2026-09-20T12:00:00Z"),
+        ];
+        let tree = fold(&events, 0);
+        assert_eq!(
+            tree.node_by_num(1).unwrap().touched(&tree),
+            "2026-09-20T12:00:00Z"
+        );
+        assert_eq!(
+            tree.node_by_num(2).unwrap().touched(&tree),
+            "2026-09-20T12:00:00Z"
+        );
+    }
+
+    /// Thirty days, counted in calendar days from the last touch: twenty-nine
+    /// is not dormant, thirty is.
+    #[test]
+    fn dormant_after_thirty_days_and_not_before() {
+        let events = vec![at(node(1, 1, Kind::Task, None), "2026-09-01T12:00:00Z")];
+        let tree = fold(&events, 0);
+        let n = tree.node_by_num(1).unwrap();
+        assert!(!n.is_dormant(&tree, "2026-09-30"));
+        assert!(n.is_dormant(&tree, "2026-10-01"));
+        assert!(n.is_dormant(&tree, "2027-01-01"));
+    }
+
+    /// Goals, a node that blocks its parent, and anything not active --
+    /// parked or closed -- never sleep, and a decision is not a front.
+    #[test]
+    fn goals_blocking_and_parked_never_sleep() {
+        let old = "2026-09-01T12:00:00Z";
+        let events = vec![
+            at(node(1, 1, Kind::Goal, None), old),
+            at(node_that_blocks(2, 2, Kind::Task, Some("n1")), old),
+            at(node(3, 3, Kind::Task, Some("n1")), old),
+            body_event(
+                4,
+                old,
+                Body::StateChanged {
+                    node: "n3".to_string(),
+                    state: State::Suspended,
+                    outcome: "later".to_string(),
+                    forced: false,
+                    until: None,
+                },
+            ),
+            at(node(5, 4, Kind::Decision, Some("n1")), old),
+            at(node(6, 5, Kind::Task, Some("n1")), old),
+            at(closed(7, 5), old),
+        ];
+        let tree = fold(&events, 0);
+        for num in 1..=5 {
+            let n = tree.node_by_num(num).unwrap();
+            assert!(!n.is_dormant(&tree, "2027-01-01"), "node {num}");
+        }
+        let old_finding = vec![at(node(1, 1, Kind::Finding, None), old)];
+        let tree = fold(&old_finding, 0);
+        assert!(tree.node_by_num(1).unwrap().is_dormant(&tree, "2027-01-01"));
     }
 }

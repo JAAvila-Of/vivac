@@ -124,7 +124,11 @@ const MAGIC: u64 = u64::from_le_bytes(*b"vivacIDX");
 // written from (`d4159`): a presence byte and a string, then the withheld
 // flag. A version-22 anchor ends where those begin, so it is refused rather
 // than read as work done at the checkout.
-const FORMAT_VERSION: u32 = 23;
+// Version 24 widens each node record with `touched`, the instant of the last
+// event that names the node: one more span, written last. A version-23 node
+// record ends where it begins, so it is refused rather than read as a node
+// nobody has touched since it was born.
+const FORMAT_VERSION: u32 = 24;
 const ULID_LEN: usize = 26;
 const SPAN_LEN: usize = 8;
 const FLAG_RECORD_LEN: usize = 1 + SPAN_LEN;
@@ -165,7 +169,8 @@ const NODE_RECORD_LEN: usize = ULID_LEN
     + SPAN_LEN // parked_until span
     + 1 // review_on presence
     + SPAN_LEN // review_on span
-    + 8; // notes_since_child
+    + 8 // notes_since_child
+    + SPAN_LEN; // touched
 
 /// `LOADING.md` §4, "the threshold, with its number": a stale index is left alone
 /// below this many pending events, because applying them in memory is cheap
@@ -1084,6 +1089,7 @@ struct NodeRaw {
     parked_until: Option<Span>,
     review_on: Option<Span>,
     notes_since_child: u64,
+    touched: Span,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1193,6 +1199,7 @@ fn write_node_record(
         }
     }
     write_u64(buf, n.notes_since_child);
+    write_span(buf, n.touched);
     debug_assert_eq!(buf.len() - start, NODE_RECORD_LEN);
 }
 
@@ -1232,6 +1239,7 @@ fn read_node_record(c: &mut Cursor) -> Option<NodeRaw> {
     let review_on_span = c.span()?;
     let review_on = review_on_present.then_some(review_on_span);
     let notes_since_child = c.u64()?;
+    let touched = c.span()?;
     Some(NodeRaw {
         id,
         num,
@@ -1261,6 +1269,7 @@ fn read_node_record(c: &mut Cursor) -> Option<NodeRaw> {
         parked_until,
         review_on,
         notes_since_child,
+        touched,
     })
 }
 
@@ -1314,6 +1323,7 @@ fn assemble_nodes(
             parked_until: r.parked_until,
             review_on: r.review_on,
             notes_since_child: r.notes_since_child,
+            touched: r.touched,
         });
     }
     Some(out)
@@ -2324,7 +2334,7 @@ mod tests {
                  title={:?} why={:?} note={:?} outcome={:?} opened={:?} closed={:?} \
                  refs={:?} governs={:?} flags={:?} arms={:?} against={:?} \
                  against_recorded={} parked_until={:?} review_on={:?} \
-                 notes_since_child={}\n",
+                 notes_since_child={} touched={:?}\n",
                 n.num,
                 n.id,
                 n.kind,
@@ -2352,6 +2362,7 @@ mod tests {
                 n.parked_until(tree),
                 n.review_on(tree),
                 n.notes_since_child,
+                n.touched(tree),
             ));
         }
         for v in &tree.vivacs {
@@ -4164,5 +4175,102 @@ mod tests {
         let got = load(&store, false).unwrap();
         assert_eq!(got.artifact_history, vec![(event.lane, event.payload)]);
         fs::remove_dir_all(&store.root).unwrap();
+    }
+
+    /// `touched` is new to the node record, the last field of it. Events
+    /// naming a node, and a child born under it, move it; the index has to
+    /// give back the instant a fresh fold reads, from a snapshot and from
+    /// one written by an earlier version, which is rebuilt rather than read.
+    #[test]
+    fn the_last_touch_survives_the_round_trip() {
+        let a_node = fixed_id(1);
+        let b_node = fixed_id(2);
+        let stamped = |mut e: Event, ts: &str| {
+            e.ts = ts.to_string();
+            e
+        };
+        let events = vec![
+            stamped(
+                created(1, &a_node, 1, Kind::Goal, None, "A", vec![], vec![]),
+                "2026-09-01T12:00:00Z",
+            ),
+            stamped(
+                created(2, &b_node, 2, Kind::Goal, None, "B", vec![], vec![]),
+                "2026-09-02T12:00:00Z",
+            ),
+            Event {
+                seq: 3,
+                id: fixed_id(3),
+                ts: "2026-09-10T12:00:00Z".to_string(),
+                actor: "a_test".to_string(),
+                lane: "main".to_string(),
+                payload: Body::NodeNoted {
+                    node: a_node.clone(),
+                    note: "how it went".to_string(),
+                },
+            },
+            stamped(
+                created(
+                    4,
+                    &fixed_id(4),
+                    3,
+                    Kind::Task,
+                    Some(&b_node),
+                    "C",
+                    vec![],
+                    vec![],
+                ),
+                "2026-09-20T12:00:00Z",
+            ),
+        ];
+        let fresh = fold(&events, 0);
+        assert_eq!(
+            fresh.node(&a_node).unwrap().touched(&fresh),
+            "2026-09-10T12:00:00Z"
+        );
+        assert_eq!(
+            fresh.node(&b_node).unwrap().touched(&fresh),
+            "2026-09-20T12:00:00Z"
+        );
+
+        let store = tmp_store("touched");
+        write_raw_locked(&store, &events);
+        let loaded = load(&store, true).expect("load should succeed");
+        assert_eq!(snapshot(&fresh), snapshot(&loaded));
+        let loaded_again = load(&store, false).expect("load should succeed");
+        assert_eq!(snapshot(&fresh), snapshot(&loaded_again));
+        assert_eq!(
+            loaded_again.node(&a_node).unwrap().touched(&loaded_again),
+            "2026-09-10T12:00:00Z"
+        );
+        fs::remove_dir_all(&store.root).ok();
+    }
+
+    #[test]
+    fn a_version_23_index_is_rebuilt_with_the_last_touch() {
+        let a_node = fixed_id(1);
+        let events = vec![created(
+            1,
+            &a_node,
+            1,
+            Kind::Task,
+            None,
+            "A",
+            vec![],
+            vec![],
+        )];
+        let store = tmp_store("version-23-touched");
+        write_raw_locked(&store, &events);
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&MAGIC.to_le_bytes());
+        bytes.extend_from_slice(&23u32.to_le_bytes());
+        bytes.extend_from_slice(&[0u8; 200]);
+        fs::write(store.index_path(), &bytes).unwrap();
+        let got = load(&store, false).unwrap();
+        assert_eq!(
+            got.node(&a_node).unwrap().touched(&got),
+            "2026-09-05T10:00:00Z"
+        );
+        fs::remove_dir_all(&store.root).ok();
     }
 }

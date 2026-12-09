@@ -1302,6 +1302,7 @@ dominates
 done
 door
 doors
+dormant
 dot
 dots
 double

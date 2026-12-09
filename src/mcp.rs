@@ -1540,7 +1540,7 @@ mod resident_write_tests {
             "node num={} id={} kind={:?} state={:?} parent={:?} blocks={} \
              forced_close={} title={:?} why={:?} note={:?} outcome={:?} \
              opened={:?} closed={:?} refs={:?} governs={:?} flags={:?} \
-             review_on={:?} notes_since_child={}\n",
+             review_on={:?} notes_since_child={} touched={:?}\n",
             n.num,
             n.id,
             n.kind,
@@ -1559,6 +1559,7 @@ mod resident_write_tests {
             n.flags,
             n.review_on(tree),
             n.notes_since_child,
+            n.touched(tree),
         )
     }
 
