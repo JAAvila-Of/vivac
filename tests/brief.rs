@@ -144,6 +144,9 @@ fn the_spine_is_never_truncated() {
 #[test]
 fn truncation_order() {
     let c = populated("trunc");
+    // This test is about what counts as project-wide under the old rule, a
+    // norm hanging from a root task, so the tree starts in legacy scope.
+    c.ok(&["scope", "legacy"]);
     let whole = c.ok(&["brief", "--budget", "5000", "--now", "2026-09-15T10:00:00Z"]);
     assert!(section(&whole, "LAST VIVAC"), "{whole}");
     assert!(section(&whole, "DO NOT TOUCH NOW"), "{whole}");
@@ -1969,6 +1972,9 @@ fn under<'a>(brief: &'a str, title: &str) -> Vec<&'a str> {
 #[test]
 fn project_invariants_stay_and_lineage_invariants_are_trimmed_first() {
     let c = project_and_lineage_invariants("inv-split", true);
+    // This test is about what counts as project-wide under the old rule, a
+    // norm hanging from a root task, so the tree starts in legacy scope.
+    c.ok(&["scope", "legacy"]);
     let whole = c.ok(&["brief"]);
     let project = under(&whole, "INVARIANTS");
     assert_eq!(project.len(), 1, "{whole}");
@@ -1989,6 +1995,9 @@ fn project_invariants_stay_and_lineage_invariants_are_trimmed_first() {
 #[test]
 fn lineage_section_is_absent_when_every_invariant_is_project_wide() {
     let c = project_and_lineage_invariants("inv-none", false);
+    // This test is about what counts as project-wide under the old rule, a
+    // norm hanging from a root task, so the tree starts in legacy scope.
+    c.ok(&["scope", "legacy"]);
     let b = c.ok(&["brief"]);
     assert!(section(&b, "INVARIANTS"), "{b}");
     assert!(!section(&b, "INVARIANTS OF THIS WORK"), "{b}");

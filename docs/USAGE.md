@@ -96,8 +96,10 @@ node as something its parent cannot close over, and `--off` takes it back.
 
 A norm somebody sets for the work from then on, *all code in English* or
 *never touch the generated folder*, is not a decision: it has to hold in every
-session, not only where it was said. It is a constraint, and at the root every
-brief hands it to the agent:
+session that does that work, not only where it was said. It is a constraint.
+Filed under the work it was set for, it reaches the sessions doing that work
+([Which norms reach a session](#which-norms-reach-a-session)); one that holds
+for the whole project goes at the root, and every brief hands it to the agent:
 
 ```sh
 vivac add "All code is in English, except comments and docs" --type constraint --root --why "set by the maintainer"
@@ -197,6 +199,61 @@ of their sentences are rules, because telling a rule from the prose around it
 takes judgment. Bringing them in is the agent's job, with a person deciding —
 see [Migrating](MIGRATING.md). A tree with no pillar and no rule says so when
 it is asked for its rules.
+
+### Which norms reach a session
+
+Every norm in the brief costs the agent attention before it knows what the
+work is, and a norm set for one piece of work tells a session doing another
+nothing. So a tree planted with this version scopes its norms by the work
+they hang from:
+
+- A norm with no parent belongs to the project, and every brief carries it.
+- A norm under a task reaches the brief while that task is on the focus line,
+  the focus or one of its ancestors, and has not been closed. Parked work is
+  not closed: it comes back, and its norms with it.
+- A norm of other work stays out, and the brief counts it:
+  `+ 3 norms of other work   vivac rules`.
+
+Pillars reach every brief, whatever the scope. A norm of one piece of work
+adds to them and never relaxes one.
+
+Moving into a branch hands over its norms: `push` and `focus` list those of
+each node that has just joined the focus line, as `norms of this work` in text
+and `norms` in JSON. They do it in either scope.
+
+Closing work ends its norms. `pop` and `done` list the open norms hanging
+directly from the node they close, which stop reaching sessions there and
+then, with the command that writes one again at the root when it turns out to
+hold for the whole project:
+
+```sh
+vivac add "Never touch the generated folder" --type constraint --root --supersedes c41
+```
+
+`vivac rules` groups the norms as project norms, norms of open work and norms
+of closed work, and `--json` gives each invariant its `scope`: `project`,
+`work` or `closed_work`.
+
+A tree planted before this version keeps the `legacy` scope and reads as it
+always did: a norm under a root task counts as the project's own, and one
+anywhere on the focus line reaches the brief. Its norms were filed for that
+reading, so nothing moves them on its own. A person who has read them with
+`vivac rules` can switch:
+
+```sh
+vivac scope          which one this tree uses
+vivac scope work     scope norms by work; asks you, at a terminal
+vivac scope legacy   go back
+```
+
+`scope work` asks at a terminal, like `share on`, because it changes which
+norms reach every session; an agent cannot do it. Going back to `legacy` only
+widens what reaches them, and asks nothing.
+
+The scope is an event in the log, and a vivac that does not know it refuses
+the whole tree, saying a newer vivac wrote it, rather than read it without its
+scope. A tree planted with this version, or switched either way, needs this
+version or a later one on every machine that opens it.
 
 ---
 
@@ -342,7 +399,7 @@ written: `open` and the brief leave it out and count it, `open --dormant`
 lists them, `open --all` shows them marked, and `find` and `why` bring them
 back as always. Any of those events wakes it. Goals, blocking fronts and
 parked work never go dormant, and neither does a norm: a constraint under a
-quiet task still reaches the brief. `stats` counts the dormant ones apart.
+quiet task still reaches every brief its work reaches. `stats` counts the dormant ones apart.
 
 `find --everywhere` asks every project on the machine, grouped by the project
 each answer comes from, and `why <id> --project <name>` opens one of those

@@ -128,7 +128,7 @@ const MAGIC: u64 = u64::from_le_bytes(*b"vivacIDX");
 // event that names the node: one more span, written last. A version-23 node
 // record ends where it begins, so it is refused rather than read as a node
 // nobody has touched since it was born.
-const FORMAT_VERSION: u32 = 24;
+const FORMAT_VERSION: u32 = 25;
 const ULID_LEN: usize = 26;
 const SPAN_LEN: usize = 8;
 const FLAG_RECORD_LEN: usize = 1 + SPAN_LEN;
@@ -593,6 +593,8 @@ struct Header {
     /// Whether some lane other than the founding one has ever claimed
     /// `main` (`Tree::main_claimed`, `d597`).
     main_claimed: bool,
+    /// Whether the tree's `scope.changed` says `work` (`Tree::scope`).
+    work_scope: bool,
     broken_lines: u64,
     node_count: u64,
     spans_count: u64,
@@ -649,6 +651,7 @@ impl Header {
             next_num: c.u64()?,
             next_vivac_num: c.u64()?,
             main_claimed: c.bool_()?,
+            work_scope: c.bool_()?,
             broken_lines: c.u64()?,
             node_count: c.u64()?,
             spans_count: c.u64()?,
@@ -785,6 +788,7 @@ fn write_header(buf: &mut Vec<u8>, h: &Header) {
     write_u64(buf, h.next_num);
     write_u64(buf, h.next_vivac_num);
     write_bool(buf, h.main_claimed);
+    write_bool(buf, h.work_scope);
     write_u64(buf, h.broken_lines);
     write_u64(buf, h.node_count);
     write_u64(buf, h.spans_count);
@@ -833,6 +837,7 @@ fn header_len() -> usize {
         next_num: 0,
         next_vivac_num: 0,
         main_claimed: false,
+        work_scope: false,
         broken_lines: 0,
         node_count: 0,
         spans_count: 0,
@@ -1907,6 +1912,11 @@ fn build_tree(bytes: &[u8], header: &Header) -> Option<Tree> {
         next_num: header.next_num,
         broken_lines: header.broken_lines as usize,
         main_claimed: header.main_claimed,
+        scope: if header.work_scope {
+            crate::event::Scope::Work
+        } else {
+            crate::event::Scope::Legacy
+        },
     }))
 }
 
@@ -2020,6 +2030,7 @@ fn encode(
         next_num: tree.next_num,
         next_vivac_num: tree.next_vivac_num,
         main_claimed: tree.main_claimed,
+        work_scope: tree.scope() == crate::event::Scope::Work,
         broken_lines: tree.broken_lines as u64,
         node_count: nodes.len() as u64,
         spans_count: tree.raw_spans().len() as u64,

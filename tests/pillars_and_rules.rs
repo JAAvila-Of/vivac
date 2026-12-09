@@ -373,6 +373,8 @@ fn an_empty_arm_is_refused_and_writes_nothing() {
 #[test]
 fn rules_orders_pillars_by_number_and_groups_correctly() {
     let c = governed("order");
+    // `rules` shows one INVARIANTS group in legacy scope.
+    c.ok(&["scope", "legacy"]);
     let out = c.ok(&["rules"]);
 
     assert!(out.contains("PILLARS"), "{out}");
@@ -460,6 +462,8 @@ fn rules_hints_at_the_second_map_when_nothing_governs() {
 #[test]
 fn rules_hints_at_the_second_map_when_only_invariants_exist() {
     let c = Sandbox::new_seeded("hint-invariants-only");
+    // `rules` shows one INVARIANTS group in legacy scope.
+    c.ok(&["scope", "legacy"]);
     c.ok(&[
         "add",
         "Never pass raw prose through a shell",
@@ -663,8 +667,10 @@ fn an_armed_rule_gains_its_own_key_but_a_pillar_gains_none() {
     let log = c.log();
     let mut lines = log.lines();
     // `f721`: `new_seeded` now plants with a founding `lane.declared`
-    // event as line 1, so the pillar and the rule are lines 2 and 3.
+    // event as line 1 and a `scope.changed` as line 2, so the pillar and
+    // the rule are lines 3 and 4.
     lines.next().expect("the founding lane's own line");
+    lines.next().expect("the tree's scope line");
     let pillar_line = lines.next().expect("the pillar's own line");
     let rule_line = lines.next().expect("the rule's own line");
     assert!(!pillar_line.contains("\"power\""), "{pillar_line}");

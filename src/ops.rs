@@ -20,6 +20,7 @@ use crate::outcome::{self, Outcome};
 use crate::params;
 use crate::store::Store;
 use crate::{id, redact};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// Whose thread the context answers from, decided by the caller because
@@ -1480,6 +1481,7 @@ pub(crate) fn agent_revision(
 /// abandoned or parked (`open_parent`), so this never revives in silence
 /// what somebody closed or put off.
 pub fn push(ctx: &mut Ctx, p: params::Push) -> Result<Outcome, Failure> {
+    let spine_before = ctx.tree.spine_nums();
     if p.root && p.parent.is_some() {
         return Err(root_and_parent_error());
     }
@@ -1613,7 +1615,64 @@ pub fn push(ctx: &mut Ctx, p: params::Push) -> Result<Outcome, Failure> {
         back_to,
         under: target.map(|t| t.alias()),
         superseded: superseded.map(|v| outcome::SupersededNode { alias: v.alias() }),
+        norms: norms_of_new_spine(&ctx.tree, &spine_before),
     })
+}
+
+/// The norms that stop reaching sessions because `num` was just closed, in a
+/// tree that scopes its norms by work: the open ones hanging directly from
+/// it. A norm under a subtask that is still open lives on, and so does one
+/// whose parent was closed before this call. Nothing for a close that wrote
+/// nothing, and nothing in a `legacy` tree, where a closed parent changes
+/// no norm's reach.
+fn expiring_norms(tree: &Tree, num: u64, closed: &outcome::Closed) -> Vec<outcome::NormRow> {
+    if tree.scope() != crate::event::Scope::Work
+        || closed.already.is_some()
+        || closed.still_standing.is_some()
+    {
+        return Vec::new();
+    }
+    let mut found: Vec<&Node> = tree
+        .children(num)
+        .into_iter()
+        .filter(|n| n.kind == Kind::Constraint && n.state.is_open())
+        .filter(|n| tree.norm_place(n) == crate::model::NormPlace::ClosedWork)
+        .collect();
+    found.sort_by_key(|n| n.num);
+    found
+        .into_iter()
+        .map(|n| outcome::NormRow {
+            alias: n.alias(),
+            title: n.title(tree).to_string(),
+        })
+        .collect()
+}
+
+/// The open norms hanging directly from a node that joined the focus line
+/// with this move and was not on it before, leaving out the ones whose work
+/// is closed. The difference between the two lines, so it needs no memory of
+/// the session: the CLI and the MCP server never learn its id.
+fn norms_of_new_spine(tree: &Tree, before: &HashSet<u64>) -> Vec<outcome::NormRow> {
+    let mut joined: Vec<u64> = tree
+        .spine_nums()
+        .into_iter()
+        .filter(|num| !before.contains(num))
+        .collect();
+    joined.sort_unstable();
+    let mut found: Vec<&Node> = joined
+        .iter()
+        .flat_map(|&num| tree.children(num))
+        .filter(|n| n.kind == Kind::Constraint && n.state.is_open())
+        .filter(|n| tree.norm_place(n) == crate::model::NormPlace::OpenWork)
+        .collect();
+    found.sort_by_key(|n| n.num);
+    found
+        .into_iter()
+        .map(|n| outcome::NormRow {
+            alias: n.alias(),
+            title: n.title(tree).to_string(),
+        })
+        .collect()
 }
 
 /// `pop` — close the focus and come back to the parent with context.
@@ -1706,10 +1765,12 @@ pub fn pop(ctx: &mut Ctx, p: params::Pop) -> Result<Outcome, Failure> {
     // Read after both emits: the close and then the stop. A `--next` makes
     // the stop a spoken one, which starts the count over.
     let asks_for_next = asks_for_next(&ctx.tree, &closed);
+    let expiring_norms = expiring_norms(&ctx.tree, focus.num, &closed);
     Ok(Outcome::Popped {
         closed,
         parent,
         left_open: left,
+        expiring_norms,
         asks_for_next,
     })
 }
@@ -1967,9 +2028,11 @@ pub fn done(ctx: &mut Ctx, p: params::Done) -> Result<Outcome, Failure> {
     let left = left_open(&ctx.tree, Some(n.num), &n.refs(&ctx.tree), &p.outcome);
     let closed = close_node(ctx, &n, &p.outcome, p.force, true)?;
     let asks_for_next = asks_for_next(&ctx.tree, &closed);
+    let expiring_norms = expiring_norms(&ctx.tree, n.num, &closed);
     Ok(Outcome::Done {
         closed,
         left_open: left,
+        expiring_norms,
         asks_for_next,
     })
 }
@@ -2287,6 +2350,7 @@ pub fn abandon(ctx: &mut Ctx, p: params::Abandon) -> Result<Outcome, Failure> {
 /// is what working on it means.
 pub fn focus(ctx: &mut Ctx, p: params::Focus) -> Result<Outcome, Failure> {
     let n = ctx.resolve(&p.id)?.clone();
+    let spine_before = ctx.tree.spine_nums();
 
     if !n.state.is_open() && !p.reopen {
         // Parking says "maybe I will be back", so returning is the normal
@@ -2336,6 +2400,7 @@ pub fn focus(ctx: &mut Ctx, p: params::Focus) -> Result<Outcome, Failure> {
     Ok(Outcome::Focused {
         alias: n.alias(),
         revived,
+        norms: norms_of_new_spine(&ctx.tree, &spine_before),
     })
 }
 
@@ -3052,6 +3117,22 @@ fn session_digest(id: &str) -> String {
 /// `main` while the tree it just wrote to says otherwise, which is the one
 /// ordering nothing here is allowed to permit.
 pub fn declare_lane(ctx: &mut Ctx, name: String, repos: Vec<crate::event::Repo>) -> R {
+    declare_lane_bodies(ctx, name, repos, false)
+}
+
+/// `declare_lane` for the lane that starts a log `init` is creating: the
+/// same append also says the tree scopes its norms by work, so a new tree
+/// is never seen without it.
+pub fn declare_founding_lane(ctx: &mut Ctx, name: String, repos: Vec<crate::event::Repo>) -> R {
+    declare_lane_bodies(ctx, name, repos, true)
+}
+
+fn declare_lane_bodies(
+    ctx: &mut Ctx,
+    name: String,
+    repos: Vec<crate::event::Repo>,
+    founding: bool,
+) -> R {
     let lock = ctx
         .lock
         .as_ref()
@@ -3061,7 +3142,19 @@ pub fn declare_lane(ctx: &mut Ctx, name: String, repos: Vec<crate::event::Repo>)
         .lane
         .clone()
         .unwrap_or_else(|| crate::lane::MAIN.to_string());
-    ctx.emit(vec![Body::LaneDeclared { lane, name, repos }])
+    let mut bodies = vec![Body::LaneDeclared { lane, name, repos }];
+    if founding {
+        bodies.push(Body::ScopeChanged {
+            scope: crate::event::Scope::Work,
+        });
+    }
+    ctx.emit(bodies)
+}
+
+/// Records how the tree scopes its norms (`scope.changed`). The caller has
+/// already decided that the scope differs from the tree's current one.
+pub fn set_scope(ctx: &mut Ctx, scope: crate::event::Scope) -> R {
+    ctx.emit(vec![Body::ScopeChanged { scope }])
 }
 
 #[cfg(test)]

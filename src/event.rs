@@ -189,6 +189,26 @@ impl VivacKind {
     }
 }
 
+/// Whether a tree scopes its norms by the work they hang from (`Work`) or
+/// treats every norm that hangs from a root task as the project's own
+/// (`Legacy`). A tree with no `scope.changed` in its log is `Legacy`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Scope {
+    #[default]
+    Legacy,
+    Work,
+}
+
+impl Scope {
+    pub fn word(self) -> &'static str {
+        match self {
+            Scope::Legacy => "legacy",
+            Scope::Work => "work",
+        }
+    }
+}
+
 /// A rule's arm: the command or test that verifies it, and the folder it
 /// runs in, relative to the one that holds `.vivac`. `d441`: the folder is
 /// part of the arm's identity, not an afterthought -- the same command in
@@ -541,6 +561,10 @@ pub enum Body {
     /// run `setup`: that is what keeps 0.11 able to read them (§2.6).
     #[serde(rename = "where.changed")]
     WhereChanged { repos: Vec<WhereRepo> },
+    /// How this tree scopes its norms. The last one wins. A tree with none
+    /// is `Scope::Legacy`; `init` writes `Work` into a log it creates.
+    #[serde(rename = "scope.changed")]
+    ScopeChanged { scope: Scope },
     #[serde(rename = "artifact.captured")]
     ArtifactCaptured {
         artifact: String,
@@ -778,6 +802,7 @@ impl Body {
         "lane.declared",
         "lane.claimed",
         "where.changed",
+        "scope.changed",
         "artifact.captured",
         "artifact.bundle_captured",
         "artifact.captured_v2",
@@ -867,6 +892,7 @@ mod tests {
             Body::LaneDeclared { .. } => "lane.declared",
             Body::LaneClaimed { .. } => "lane.claimed",
             Body::WhereChanged { .. } => "where.changed",
+            Body::ScopeChanged { .. } => "scope.changed",
             Body::ArtifactCaptured { .. } => "artifact.captured",
             Body::ArtifactBundleCaptured { .. } => "artifact.bundle_captured",
             Body::ArtifactCapturedV2 { .. } => "artifact.captured_v2",
@@ -1113,6 +1139,7 @@ mod tests {
                     ..Default::default()
                 }],
             },
+            Body::ScopeChanged { scope: Scope::Work },
         ];
         let inspected: Vec<Body> = samples
             .iter()

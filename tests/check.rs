@@ -1159,7 +1159,7 @@ fn check_names_a_repeated_seq_and_says_where() {
     let (out, code) = c.run(&["check"]);
     assert_eq!(code, 1, "{out}");
     assert!(
-        out.contains("seq 1 appears twice, at line 1 and line 2"),
+        out.contains("seq 1 appears twice, at line 1 and line 3"),
         "{out}"
     );
 }
@@ -1171,10 +1171,10 @@ fn check_names_a_repeated_seq_and_says_where() {
 fn check_names_the_event_a_torn_tail_swallowed() {
     let c = Sandbox::new_seeded("check-torn-tail");
     // `f721`: `new_seeded` now plants with a founding lane already on line
-    // 1, so the line this test hand-crafts is `seq` 2, not 1, and the torn
-    // line behind it is line 3.
+    // 1 and its scope on line 2, so the line this test hand-crafts is `seq`
+    // 3, and the torn line behind it is line 4.
     c.append_raw_line(
-        r#"{"seq":2,"id":"01TORNTAILAAAAAAAAAAAAAAAA","ts":"2026-09-18T00:00:00Z","actor":"a_test0000000","lane":"main","payload":{"type":"node.created","node":"01TORNTAILBBBBBBBBBBBBBBBB","num":1,"kind":"goal","title":"The line that survived"}}"#,
+        r#"{"seq":3,"id":"01TORNTAILAAAAAAAAAAAAAAAA","ts":"2026-09-18T00:00:00Z","actor":"a_test0000000","lane":"main","payload":{"type":"node.created","node":"01TORNTAILBBBBBBBBBBBBBBBB","num":1,"kind":"goal","title":"The line that survived"}}"#,
     );
     {
         use std::io::Write;
@@ -1184,14 +1184,14 @@ fn check_names_the_event_a_torn_tail_swallowed() {
             .unwrap();
         // No trailing newline, and the object itself is cut off mid-field --
         // exactly what a crash mid-write leaves behind.
-        write!(f, "{{\"seq\":3,\"id\":\"chopped").unwrap();
+        write!(f, "{{\"seq\":4,\"id\":\"chopped").unwrap();
     }
 
     let (out, code) = c.run(&["check"]);
     assert_eq!(code, 1, "{out}");
     assert!(
         out.contains(
-            "line 3 does not end with a newline: whatever was appended after it was \
+            "line 4 does not end with a newline: whatever was appended after it was \
              swallowed and cannot be recovered from this log"
         ),
         "{out}"

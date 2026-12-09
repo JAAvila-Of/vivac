@@ -1561,6 +1561,7 @@ expects
 experiment
 experimental
 expiration
+expired
 expires
 explain
 explained
@@ -2807,6 +2808,7 @@ normalization
 normalized
 normalizes
 normative
+norms
 nosignal
 not
 note
@@ -3867,6 +3869,7 @@ scheme
 scm
 scope
 scoped
+scopes
 score
 scores
 scratch
@@ -4330,6 +4333,7 @@ substitutes
 substitution
 substrate
 substring
+subtask
 subtract
 subtracts
 subtree

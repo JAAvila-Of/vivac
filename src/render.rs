@@ -14,7 +14,7 @@ use crate::args::Args;
 use crate::brief::clip;
 use crate::event::{Body, Event, Flag, Kind, State, WhereRepo};
 use crate::failure::{Failure, R};
-use crate::model::{Aggregates, Node, Tree, Vivac, Where};
+use crate::model::{Aggregates, Node, NormPlace, Tree, Vivac, Where};
 use crate::output::outln;
 use crate::style::{self, Stream};
 use crate::width::{pad, width as columns};
@@ -1856,7 +1856,17 @@ pub fn rules_data(a: &Tree) -> serde_json::Value {
             v
         }).collect::<Vec<_>>(),
         "rules": view.orphan_rules.iter().map(|r| json_node(a, ag, r)).collect::<Vec<_>>(),
-        "invariants": view.invariants.iter().map(|n| json_node(a, ag, n)).collect::<Vec<_>>(),
+        "invariants": view.invariants.iter().map(|n| {
+            let mut v = json_node(a, ag, n);
+            if a.scope() == crate::event::Scope::Work {
+                v["scope"] = json!(match a.norm_place(n) {
+                    NormPlace::Project => "project",
+                    NormPlace::OpenWork => "work",
+                    NormPlace::ClosedWork => "closed_work",
+                });
+            }
+            v
+        }).collect::<Vec<_>>(),
     })
 }
 
@@ -2050,7 +2060,27 @@ pub fn rules(a: &Tree, args: &Args) -> R {
             print_arms(a, r, "        ", false, true);
         }
     }
-    if !view.invariants.is_empty() {
+    if a.scope() == crate::event::Scope::Work {
+        for (place, title) in [
+            (NormPlace::Project, "PROJECT NORMS"),
+            (NormPlace::OpenWork, "NORMS OF OPEN WORK"),
+            (NormPlace::ClosedWork, "NORMS OF CLOSED WORK"),
+        ] {
+            let group: Vec<&&Node> = view
+                .invariants
+                .iter()
+                .filter(|n| a.norm_place(n) == place)
+                .collect();
+            if group.is_empty() {
+                continue;
+            }
+            outln!();
+            outln!("  {}", style::bold(out, title));
+            for n in group {
+                outln!("  {}{}", rules_alias_field(out, n), n.title(a));
+            }
+        }
+    } else if !view.invariants.is_empty() {
         outln!();
         outln!("  {}", style::bold(out, "INVARIANTS"));
         for n in &view.invariants {

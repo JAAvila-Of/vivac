@@ -695,7 +695,7 @@ fn ensure_first_event(tree: &Path) -> Result<String, Failure> {
         crate::ops::Whose::Declared(crate::lane::MAIN.to_string(), tree.to_path_buf()),
     )?;
     ctx.lock_for_write()?;
-    crate::ops::declare_lane(&mut ctx, crate::lane::MAIN.to_string(), repos)?;
+    crate::ops::declare_founding_lane(&mut ctx, crate::lane::MAIN.to_string(), repos)?;
     crate::store::first_event_id(tree).ok_or_else(|| {
         Failure::Io(std::io::Error::other(
             "this folder's main lane was just declared to give the tree a first \
@@ -774,7 +774,13 @@ fn write_lane_inner(roots: &super::Roots, plan: &LanePlan) -> Result<(), Failure
         crate::ops::Whose::Declared(plan.lane_id.clone(), roots.here.clone()),
     )?;
     ctx.lock_for_write()?;
-    crate::ops::declare_lane(&mut ctx, plan.name.clone(), plan.repos.clone())?;
+    // A log with no first event yet is one this run is creating, and its
+    // founding declaration also says the tree scopes its norms by work.
+    if crate::store::first_event_id(&roots.tree).is_none() {
+        crate::ops::declare_founding_lane(&mut ctx, plan.name.clone(), plan.repos.clone())?;
+    } else {
+        crate::ops::declare_lane(&mut ctx, plan.name.clone(), plan.repos.clone())?;
+    }
     redeclare_stale_worktrees(&mut ctx, plan)
 }
 

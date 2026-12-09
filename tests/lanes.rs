@@ -1171,11 +1171,11 @@ fn a_worktree_found_through_a_second_spelling_still_inherits_the_root_commit() {
     let log = std::fs::read_to_string(real_root.join(".vivac").join("events")).unwrap();
     let joined = log
         .lines()
-        .nth(1)
-        .expect("the worktree's own join wrote a second line");
+        .nth(2)
+        .expect("the worktree's own join wrote a third line");
     assert!(
         joined.contains("\"type\":\"lane.declared\""),
-        "the second line is not the worktree's own join:\n{log}"
+        "the third line is not the worktree's own join:\n{log}"
     );
     assert!(
         says(joined, &format!(r#""root":"{root_commit}""#)),
@@ -1592,9 +1592,10 @@ fn init_fixes_a_folder_whose_main_was_claimed_instead_of_refusing() {
 fn import_continues_the_logs_seq_rather_than_assuming_it_is_empty() {
     let c = Sandbox::new_seeded("import-continues-seq");
     // `f721`: `new_seeded` already declares the founding lane for real as
-    // `seq` 1, so this hand-crafted line follows it as `seq` 2.
+    // `seq` 1 and its scope as `seq` 2, so this hand-crafted line follows
+    // them as `seq` 3.
     c.append_raw_line(
-        r#"{"seq":2,"id":"01SEEDSESSIONAAAAAAAAAAAA","ts":"2026-01-01T00:00:00Z","actor":"a_test0000000","lane":"main","payload":{"type":"session.started","source":"test"}}"#,
+        r#"{"seq":3,"id":"01SEEDSESSIONAAAAAAAAAAAA","ts":"2026-01-01T00:00:00Z","actor":"a_test0000000","lane":"main","payload":{"type":"session.started","source":"test"}}"#,
     );
     let tree_json = c.0.join("tree.json");
     std::fs::write(
@@ -1622,7 +1623,7 @@ fn import_continues_the_logs_seq_rather_than_assuming_it_is_empty() {
         seqs.len(),
         "the log carries a duplicate seq: {seqs:?}"
     );
-    assert_eq!(seqs, vec![1, 2, 3], "{log}");
+    assert_eq!(seqs, vec![1, 2, 3, 4], "{log}");
 
     let (check_out, check_code) = c.run(&["check"]);
     assert_eq!(check_code, 0, "{check_out}");

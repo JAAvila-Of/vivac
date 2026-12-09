@@ -944,6 +944,7 @@ fn is_capture(body: &Body) -> bool {
         | Body::LaneDeclared { .. }
         | Body::LaneClaimed { .. }
         | Body::WhereChanged { .. }
+        | Body::ScopeChanged { .. }
         | Body::AgentRecorded { .. }
         | Body::AgentBound { .. }
         | Body::AgentDetached { .. }
