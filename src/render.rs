@@ -2683,6 +2683,10 @@ fn stack_lanes(a: &Tree, root: &Path, args: &Args, ag: &Aggregates) -> R {
 
 pub fn stats(a: &Tree, args: &Args) -> R {
     let ag = &a.aggregates();
+    let now = crate::clock::now_rfc3339();
+    // Every dormant front, not only the leaves `open` lists: this is a count
+    // of nodes, and each one is inside the `open` figure beside it.
+    let dormant = a.nodes_iter().filter(|n| n.is_dormant(a, &now)).count();
     let mut by_state = std::collections::BTreeMap::new();
     let mut orphans = 0usize;
     let mut false_closes = Vec::new();
@@ -2701,6 +2705,7 @@ pub fn stats(a: &Tree, args: &Args) -> R {
         return print_json(json!({
             "nodes": a.total(),
             "by_state": by_state,
+            "dormant": dormant,
             "depth": depth_of,
             "roots": a.roots().len(),
             "stack": a.stack_depth(),
@@ -2715,8 +2720,17 @@ pub fn stats(a: &Tree, args: &Args) -> R {
         "  nodes          {}",
         style::bold(out, &a.total().to_string())
     );
+    let line = |name: &str, count: usize| {
+        outln!("  {name:<14} {}", style::bold(out, &count.to_string()));
+    };
     for (k, v) in &by_state {
-        outln!("  {k:<14} {}", style::bold(out, &v.to_string()));
+        line(k, *v);
+        if *k == "open" {
+            line("dormant", dormant);
+        }
+    }
+    if !by_state.contains_key("open") {
+        line("dormant", dormant);
     }
     outln!(
         "  depth          {}",
