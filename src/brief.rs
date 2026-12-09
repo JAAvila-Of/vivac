@@ -305,19 +305,31 @@ fn is_goal_shaped(n: &Node) -> bool {
     ) && (n.kind == Kind::Goal || n.parent.is_none())
 }
 
-/// What `BORN FROM HERE` lists: `focus`'s own open, front children, plus how
-/// many more open fronts hang further down without being listed one by one.
+/// How many of the focus's own open fronts `BORN FROM HERE` lists by name;
+/// the rest are counted.
+const BORN_SHOWN: usize = 10;
+
+/// What `BORN FROM HERE` lists: `focus`'s own open, front children -- the
+/// blocking ones first, then the newest -- capped at [`BORN_SHOWN`], plus how
+/// many more open fronts hang here or further down without being listed one
+/// by one.
 ///
 /// `f49`: a blocking question is left out here, because `BLOCKS` already
 /// lists it -- showing it twice says the same thing in two places for no
 /// reason. A blocking task still shows, asterisk and all: only a question is
 /// also a row of its own in `BLOCKS`.
 fn born_from_here(a: &Tree, focus: &Node) -> Vec<String> {
-    let mut children: Vec<String> = a
+    let mut fronts: Vec<&Node> = a
         .children(focus.num)
         .into_iter()
         .filter(|c| c.is_front())
         .filter(|c| !(c.kind == Kind::Question && c.blocks))
+        .collect();
+    fronts.sort_by_key(|c| (!c.blocks, std::cmp::Reverse(c.num)));
+    let here = fronts.len();
+    let mut children: Vec<String> = fronts
+        .into_iter()
+        .take(BORN_SHOWN)
         .map(|c| {
             format!(
                 "  {} {:<6} {}",
@@ -327,6 +339,12 @@ fn born_from_here(a: &Tree, focus: &Node) -> Vec<String> {
             )
         })
         .collect();
+    if here > BORN_SHOWN {
+        children.push(format!(
+            "    + {} more here   vivac open",
+            here - BORN_SHOWN
+        ));
+    }
     // Closing a parent cannot make its open children invisible. They are
     // counted and the place to look is named; listing them here would drag in
     // the whole tree, which is exactly the noise the focus exists to keep
@@ -1376,7 +1394,7 @@ pub fn to_text(
     //    and whatever hangs further down is counted without being listed.
     //    Empty, and so omitted, with no focus to hang anything off.
     let born = focus.map(|f| born_from_here(a, f)).unwrap_or_default();
-    s.push(Section::fixed(heading("BORN FROM HERE", born)));
+    s.push(Section::loose(heading("BORN FROM HERE", born)));
 
     //    And what the lane wrote since the focus last moved, away from it:
     //    with no focus, everything it wrote since the stack emptied.
