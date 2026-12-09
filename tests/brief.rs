@@ -1921,3 +1921,75 @@ fn born_from_here_is_trimmed_before_the_spine_and_says_so() {
     assert!(tight.contains("<== HERE"), "{tight}");
     assert!(tight.contains("Root") && tight.contains("Focus"), "{tight}");
 }
+
+/// A root, a task in focus under it, and two constraints: one hanging off
+/// the root and one hanging off the task, which only the path brings in.
+fn project_and_lineage_invariants(name: &str, with_lineage_one: bool) -> Sandbox {
+    let c = Sandbox::new_seeded(name);
+    c.ok(&["push", "Root", "--why", "seed"]);
+    c.ok(&["push", "Work", "--why", "the level under test"]);
+    c.ok(&[
+        "add",
+        "Never log a token",
+        "--parent",
+        "1",
+        "--type",
+        "constraint",
+        "--why",
+        "it leaks",
+    ]);
+    if with_lineage_one {
+        c.ok(&[
+            "add",
+            "Keep the adapter synchronous",
+            "--parent",
+            "2",
+            "--type",
+            "constraint",
+            "--why",
+            "the caller cannot await",
+        ]);
+    }
+    c
+}
+
+/// What stands under `title`, up to the next blank line.
+fn under<'a>(brief: &'a str, title: &str) -> Vec<&'a str> {
+    let at = brief.lines().position(|l| l.trim() == title);
+    match at {
+        None => vec![],
+        Some(at) => brief
+            .lines()
+            .skip(at + 1)
+            .take_while(|l| !l.is_empty())
+            .collect(),
+    }
+}
+
+#[test]
+fn project_invariants_stay_and_lineage_invariants_are_trimmed_first() {
+    let c = project_and_lineage_invariants("inv-split", true);
+    let whole = c.ok(&["brief"]);
+    let project = under(&whole, "INVARIANTS");
+    assert_eq!(project.len(), 1, "{whole}");
+    assert!(project[0].contains("Never log a token"), "{whole}");
+    let lineage = under(&whole, "INVARIANTS OF THIS WORK");
+    assert_eq!(lineage.len(), 1, "{whole}");
+    assert!(
+        lineage[0].contains("Keep the adapter synchronous"),
+        "{whole}"
+    );
+
+    let tight = c.ok(&["brief", "--budget", "40"]);
+    assert!(under(&tight, "INVARIANTS")[0].contains("Never log a token"));
+    assert!(!section(&tight, "INVARIANTS OF THIS WORK"), "{tight}");
+    assert!(!tight.contains("Keep the adapter synchronous"), "{tight}");
+}
+
+#[test]
+fn lineage_section_is_absent_when_every_invariant_is_project_wide() {
+    let c = project_and_lineage_invariants("inv-none", false);
+    let b = c.ok(&["brief"]);
+    assert!(section(&b, "INVARIANTS"), "{b}");
+    assert!(!section(&b, "INVARIANTS OF THIS WORK"), "{b}");
+}

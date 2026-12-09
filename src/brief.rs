@@ -265,7 +265,7 @@ pub(crate) fn earlier(from: &str, to: &str) -> Option<String> {
 /// `constraints()` above has drawn the line this way from the start; `t533`
 /// piece (b) widens `standing()`'s own clause to the same shape, and the
 /// no-focus path in `to_text` stands on nothing else.
-fn project_wide(a: &Tree, n: &Node) -> bool {
+pub(crate) fn project_wide(a: &Tree, n: &Node) -> bool {
     n.parent.is_none()
         || n.parent
             .and_then(|p| a.node_by_num(p))
@@ -1408,19 +1408,33 @@ pub fn to_text(
         elsewhere,
     )));
 
-    // 4. Invariants.
-    let invariants: Vec<String> = constraints(a, &lineage, &date)
-        .iter()
-        .map(|c| {
-            let risk = if c.live_flags(a, &date).next().is_none() {
-                ""
-            } else {
-                "   AT RISK"
-            };
-            format!("  {:<6} {}{risk}", c.alias(), c.title(a))
-        })
-        .collect();
-    s.push(Section::fixed(heading("INVARIANTS", invariants)));
+    // 4. Invariants, in two parts: the ones that hold for the whole project
+    //    stay whatever the budget says, and the ones that reach this point
+    //    only through its path go with the budget, right after them.
+    let (project_level, by_path): (Vec<&Node>, Vec<&Node>) = constraints(a, &lineage, &date)
+        .into_iter()
+        .partition(|c| project_wide(a, c));
+    let invariant_rows = |nodes: &[&Node]| -> Vec<String> {
+        nodes
+            .iter()
+            .map(|c| {
+                let risk = if c.live_flags(a, &date).next().is_none() {
+                    ""
+                } else {
+                    "   AT RISK"
+                };
+                format!("  {:<6} {}{risk}", c.alias(), c.title(a))
+            })
+            .collect()
+    };
+    s.push(Section::fixed(heading(
+        "INVARIANTS",
+        invariant_rows(&project_level),
+    )));
+    s.push(Section::loose(heading(
+        "INVARIANTS OF THIS WORK",
+        invariant_rows(&by_path),
+    )));
 
     // 5. Blocking questions: all of them, untruncated, ordered by alias
     // number ascending (`BRIEF-SPEC.md` §2, `f48`). Sorting the nodes
