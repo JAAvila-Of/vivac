@@ -981,6 +981,9 @@ fn check_is_styled_red_on_a_store_finding() {
 #[test]
 fn brief_is_styled_on_a_terminal_and_never_wrapped() {
     let c = Sandbox::new_seeded("styled-brief");
+    // The brief's INVARIANTS section is the one the legacy rule fills from a
+    // norm under a root task, so the tree starts in legacy scope.
+    c.ok(&["scope", "legacy"]);
     c.ok(&[
         "push",
         "Migrate authentication to OIDC",

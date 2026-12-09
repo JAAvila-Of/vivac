@@ -12,6 +12,7 @@ use crate::event::{Body, Event, Flag, Kind, State, VivacKind};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
+use std::collections::HashSet;
 
 /// A range of bytes inside `Tree`'s text arena.
 ///
@@ -1362,7 +1363,44 @@ impl Tree {
     }
 }
 
+/// Where a norm sits in a tree that scopes its norms by work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NormPlace {
+    /// No parent: it holds for the whole project.
+    Project,
+    /// Its parent is work that has not been closed. A parked parent is not
+    /// closed, since it comes back.
+    OpenWork,
+    /// Its direct parent is done, abandoned or superseded.
+    ClosedWork,
+}
+
 impl Tree {
+    /// Where `norm` sits, looking only at its direct parent: a norm under an
+    /// open subtask stays alive however far up an ancestor was closed.
+    pub(crate) fn norm_place(&self, norm: &Node) -> NormPlace {
+        let Some(parent) = norm.parent.and_then(|p| self.nodes.get(&p)) else {
+            return if norm.parent.is_none() {
+                NormPlace::Project
+            } else {
+                NormPlace::OpenWork
+            };
+        };
+        match parent.state {
+            State::Done | State::Abandoned | State::Superseded => NormPlace::ClosedWork,
+            State::Active | State::Suspended => NormPlace::OpenWork,
+        }
+    }
+
+    /// The numbers on the focus line: the focus and every ancestor of it.
+    /// Empty with nothing on the stack.
+    pub(crate) fn spine_nums(&self) -> HashSet<u64> {
+        match self.stack().last() {
+            Some(&num) => self.ancestors(num).iter().map(|n| n.num).collect(),
+            None => HashSet::new(),
+        }
+    }
+
     /// How this tree scopes its norms: the last `scope.changed`, or
     /// `Legacy` when the log never wrote one.
     pub fn scope(&self) -> crate::event::Scope {

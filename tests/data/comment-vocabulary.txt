@@ -1561,6 +1561,7 @@ expects
 experiment
 experimental
 expiration
+expired
 expires
 explain
 explained
@@ -4332,6 +4333,7 @@ substitutes
 substitution
 substrate
 substring
+subtask
 subtract
 subtracts
 subtree

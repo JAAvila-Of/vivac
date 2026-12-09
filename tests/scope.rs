@@ -99,3 +99,185 @@ fn scope_refuses_a_word_it_does_not_know() {
     assert_ne!(code, 0, "{out}");
     assert!(out.contains("usage: vivac scope [legacy|work]"), "{out}");
 }
+
+// What a brief carries in work scope. Each tree here is a root goal `g1`
+// with two task branches under it, `t2` and `t3`, and the scope is the
+// default one a new tree gets.
+
+/// The rows under `title`, up to the next blank line.
+fn under<'a>(brief: &'a str, title: &str) -> Vec<&'a str> {
+    match brief.lines().position(|l| l.trim() == title) {
+        None => vec![],
+        Some(at) => brief
+            .lines()
+            .skip(at + 1)
+            .take_while(|l| !l.is_empty())
+            .collect(),
+    }
+}
+
+/// `g1` with two branches, focus left on `t2`. Norms are added by the tests.
+fn two_branches(name: &str) -> Sandbox {
+    let s = Sandbox::new_seeded(name);
+    s.ok(&["push", "Root goal", "--why", "seed"]);
+    s.ok(&["push", "Branch A", "--why", "first branch"]);
+    s.ok(&["focus", "g1"]);
+    s.ok(&["push", "Branch B", "--why", "second branch"]);
+    s.ok(&["focus", "t2"]);
+    s
+}
+
+fn norm(s: &Sandbox, title: &str, parent: &str) {
+    s.ok(&[
+        "add",
+        title,
+        "--parent",
+        parent,
+        "--type",
+        "constraint",
+        "--why",
+        "test",
+    ]);
+}
+
+fn root_norm(s: &Sandbox, title: &str) {
+    s.ok(&[
+        "add",
+        title,
+        "--root",
+        "--type",
+        "constraint",
+        "--why",
+        "test",
+    ]);
+}
+
+#[test]
+fn work_scope_project_norms_are_only_parentless() {
+    let s = two_branches("scope-project-only");
+    root_norm(&s, "Holds for the whole project");
+    // Under a root task: project-wide in legacy, work-level here.
+    norm(&s, "Hangs from the root goal", "g1");
+    let b = s.ok(&["brief"]);
+    let project = under(&b, "INVARIANTS");
+    assert!(
+        project
+            .iter()
+            .any(|l| l.contains("Holds for the whole project")),
+        "{b}"
+    );
+    assert!(
+        !project
+            .iter()
+            .any(|l| l.contains("Hangs from the root goal")),
+        "{b}"
+    );
+    let work = under(&b, "INVARIANTS OF THIS WORK");
+    assert!(
+        work.iter().any(|l| l.contains("Hangs from the root goal")),
+        "{b}"
+    );
+}
+
+#[test]
+fn work_scope_brings_norms_whose_parent_is_on_the_spine() {
+    let s = two_branches("scope-spine");
+    norm(&s, "Norm of branch A", "t2");
+    let b = s.ok(&["brief"]);
+    assert!(
+        under(&b, "INVARIANTS OF THIS WORK")
+            .iter()
+            .any(|l| l.contains("Norm of branch A")),
+        "{b}"
+    );
+}
+
+#[test]
+fn work_scope_leaves_out_a_sibling_branch_norm() {
+    let s = two_branches("scope-sibling");
+    norm(&s, "Norm of branch B", "t3");
+    let b = s.ok(&["brief"]);
+    for title in ["INVARIANTS", "INVARIANTS OF THIS WORK"] {
+        assert!(
+            !under(&b, title)
+                .iter()
+                .any(|l| l.contains("Norm of branch B")),
+            "{b}"
+        );
+    }
+}
+
+#[test]
+fn work_scope_leaves_out_norms_of_closed_work() {
+    let s = two_branches("scope-closed");
+    norm(&s, "Norm of branch A", "t2");
+    s.ok(&["done", "t2", "finished"]);
+    s.ok(&["focus", "g1"]);
+    s.ok(&["focus", "t2", "--reopen"]);
+    // Reopened work brings its norms back.
+    assert!(s.ok(&["brief"]).contains("Norm of branch A"));
+    s.ok(&["done", "t2", "finished again"]);
+    let b = s.ok(&["brief"]);
+    assert!(!b.contains("Norm of branch A"), "{b}");
+}
+
+#[test]
+fn work_scope_keeps_norms_of_parked_work_on_the_spine() {
+    let s = two_branches("scope-parked");
+    norm(&s, "Norm of branch A", "t2");
+    // Parked while a child above it keeps it on the focus line.
+    s.ok(&["push", "Child of A", "--why", "still in A"]);
+    s.ok(&["park", "t2", "not now"]);
+    let b = s.ok(&["brief"]);
+    assert!(
+        under(&b, "INVARIANTS OF THIS WORK")
+            .iter()
+            .any(|l| l.contains("Norm of branch A")),
+        "{b}"
+    );
+}
+
+#[test]
+fn work_scope_counts_the_norms_left_out() {
+    let s = two_branches("scope-count");
+    root_norm(&s, "Holds for the whole project");
+    norm(&s, "First of branch B", "t3");
+    norm(&s, "Second of branch B", "t3");
+    let b = s.ok(&["brief"]);
+    let project = under(&b, "INVARIANTS");
+    assert_eq!(
+        project.last().map(|l| l.trim_end()),
+        Some("    + 2 norms of other work   vivac rules"),
+        "{b}"
+    );
+    // Closed work is not counted: it is not left out, it expired.
+    s.ok(&["done", "t3", "finished"]);
+    let after = s.ok(&["brief"]);
+    assert!(!after.contains("norms of other work"), "{after}");
+    assert!(!after.contains("norm of other work"), "{after}");
+}
+
+#[test]
+fn legacy_scope_brief_is_unchanged() {
+    let s = two_branches("scope-legacy-brief");
+    s.ok(&["scope", "legacy"]);
+    norm(&s, "Hangs from the root goal", "g1");
+    norm(&s, "Norm of branch B", "t3");
+    let b = s.ok(&["brief"]);
+    // Under a root task: project-wide, as before.
+    assert!(
+        under(&b, "INVARIANTS")
+            .iter()
+            .any(|l| l.contains("Hangs from the root goal")),
+        "{b}"
+    );
+    // A sibling branch shares the root goal, which the focus line always
+    // holds, so it still reaches the brief.
+    assert!(
+        under(&b, "INVARIANTS OF THIS WORK")
+            .iter()
+            .any(|l| l.contains("Norm of branch B")),
+        "{b}"
+    );
+    assert!(!b.contains("norms of other work"), "{b}");
+}

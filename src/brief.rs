@@ -16,9 +16,9 @@
 //!   question 1, and without it the brief has no reason to exist.
 
 use crate::args::Args;
-use crate::event::{Flag, Kind, State, VivacKind, WhereRepo};
+use crate::event::{Flag, Kind, Scope, State, VivacKind, WhereRepo};
 use crate::failure::R;
-use crate::model::{Node, Tree};
+use crate::model::{Node, NormPlace, Tree};
 use crate::style;
 use crate::width::{pad, take, width};
 use std::collections::HashSet;
@@ -149,6 +149,42 @@ pub(crate) fn constraints<'a>(a: &'a Tree, lineage: &[&Node], date: &str) -> Vec
     // review still asleep does not count (`d906`)-- and then by alias.
     v.sort_by_key(|n| (n.live_flags(a, date).next().is_none(), n.num));
     v
+}
+
+/// What reaches a brief in work scope (`Scope::Work`): the norms with no
+/// parent, the norms whose direct parent is on the focus line and has not
+/// been closed, and how many open norms of other work were left out.
+pub(crate) struct WorkNorms<'a> {
+    pub project: Vec<&'a Node>,
+    pub of_this_work: Vec<&'a Node>,
+    pub left_out: usize,
+}
+
+pub(crate) fn work_norms<'a>(a: &'a Tree, date: &str) -> WorkNorms<'a> {
+    let spine = a.spine_nums();
+    let mut found = WorkNorms {
+        project: Vec::new(),
+        of_this_work: Vec::new(),
+        left_out: 0,
+    };
+    for n in a
+        .nodes_iter()
+        .filter(|n| n.kind == Kind::Constraint && n.state.is_open())
+    {
+        match a.norm_place(n) {
+            NormPlace::Project => found.project.push(n),
+            NormPlace::ClosedWork => {}
+            NormPlace::OpenWork if n.parent.is_some_and(|p| spine.contains(&p)) => {
+                found.of_this_work.push(n)
+            }
+            NormPlace::OpenWork => found.left_out += 1,
+        }
+    }
+    // At risk first, then by alias, as `constraints` orders them.
+    for v in [&mut found.project, &mut found.of_this_work] {
+        v.sort_by_key(|n| (n.live_flags(a, date).next().is_none(), n.num));
+    }
+    found
 }
 
 /// `t533` piece (c) (`f134`, `f55`): a node whose state is not open carries
@@ -1442,9 +1478,18 @@ pub fn to_text(
     // 4. Invariants, in two parts: the ones that hold for the whole project
     //    stay whatever the budget says, and the ones that reach this point
     //    only through its path go with the budget, right after them.
-    let (project_level, by_path): (Vec<&Node>, Vec<&Node>) = constraints(a, &lineage, &date)
-        .into_iter()
-        .partition(|c| project_wide(a, c));
+    let (project_level, by_path, left_out): (Vec<&Node>, Vec<&Node>, usize) = match a.scope() {
+        Scope::Legacy => {
+            let (project, by_path) = constraints(a, &lineage, &date)
+                .into_iter()
+                .partition(|c| project_wide(a, c));
+            (project, by_path, 0)
+        }
+        Scope::Work => {
+            let w = work_norms(a, &date);
+            (w.project, w.of_this_work, w.left_out)
+        }
+    };
     let invariant_rows = |nodes: &[&Node]| -> Vec<String> {
         nodes
             .iter()
@@ -1458,10 +1503,14 @@ pub fn to_text(
             })
             .collect()
     };
-    s.push(Section::fixed(heading(
-        "INVARIANTS",
-        invariant_rows(&project_level),
-    )));
+    let mut project_rows = invariant_rows(&project_level);
+    if left_out > 0 {
+        project_rows.push(format!(
+            "    + {left_out} norm{} of other work   vivac rules",
+            if left_out == 1 { "" } else { "s" }
+        ));
+    }
+    s.push(Section::fixed(heading("INVARIANTS", project_rows)));
     s.push(Section::loose_with(
         heading("INVARIANTS OF THIS WORK", invariant_rows(&by_path)),
         "INVARIANTS OF THIS WORK",
