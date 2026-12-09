@@ -1993,3 +1993,94 @@ fn lineage_section_is_absent_when_every_invariant_is_project_wide() {
     assert!(section(&b, "INVARIANTS"), "{b}");
     assert!(!section(&b, "INVARIANTS OF THIS WORK"), "{b}");
 }
+
+/// A tree with something to trim in both loose sections this change moved,
+/// and nothing else loose but the last stop.
+fn trimmable_tree(name: &str) -> Sandbox {
+    let c = project_and_lineage_invariants(name, true);
+    c.ok(&["add", "Child", "--parent", "2", "--why", "later"]);
+    c
+}
+
+#[test]
+fn trimmed_sections_are_named_with_the_command_that_shows_them() {
+    let c = trimmable_tree("trim-named");
+    // Over budget: everything loose goes, and what went is listed.
+    let over = c.ok(&["brief", "--budget", "40"]);
+    assert!(over.contains("over budget"), "{over}");
+    let listed = |b: &str| -> Vec<String> {
+        let at = b
+            .lines()
+            .position(|l| l.contains("tokens trimmed to fit in"))
+            .unwrap_or_else(|| panic!("no list of what was trimmed:\n{b}"));
+        b.lines()
+            .skip(at + 1)
+            .take_while(|l| l.starts_with("   "))
+            .map(str::to_string)
+            .collect()
+    };
+    let rows = listed(&over);
+    let names: Vec<&str> = rows
+        .iter()
+        .map(|r| r.trim().split("  ").next().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "BORN FROM HERE",
+            "WRITTEN AWAY FROM HERE",
+            "INVARIANTS OF THIS WORK",
+            "LAST VIVAC"
+        ],
+        "in the order of the brief:\n{over}"
+    );
+    // The commands sit in one column.
+    let column = |r: &String| r.find("vivac ").unwrap();
+    assert!(
+        rows.iter().all(|r| column(r) == column(&rows[0])),
+        "{rows:?}"
+    );
+    assert!(rows[0].ends_with("vivac open"), "{rows:?}");
+    assert!(rows[1].ends_with("vivac changes"), "{rows:?}");
+    assert!(rows[2].ends_with("vivac rules"), "{rows:?}");
+    assert!(rows[3].ends_with("vivac vivacs"), "{rows:?}");
+
+    // It fits once everything loose is gone: same list, no over-budget
+    // warning.
+    let fixed_only = tokens_of_footer(&over);
+    let fits = c.ok(&["brief", "--budget", &fixed_only.to_string()]);
+    assert!(!fits.contains("over budget"), "{fits}");
+    assert_eq!(listed(&fits), rows, "{fits}");
+    assert!(!fits.contains("trimmed to fit in.\n"), "{fits}");
+
+    // Nothing trimmed, nothing listed.
+    let whole = c.ok(&["brief"]);
+    assert!(!whole.contains("trimmed"), "{whole}");
+}
+
+/// The hook's guidance blocks cost far more than the tree sections the
+/// budget is about, and they are appended after the budget has decided: a
+/// budget that fits the tree is not an over-budget one because of them.
+#[test]
+fn hook_guidance_does_not_count_against_the_budget() {
+    let c = trimmable_tree("hook-budget");
+    let whole = c.ok(&["brief"]);
+    let tree_tokens = tokens_of_footer(&whole);
+    let (hook, code) = c.run_stdin(
+        &[
+            "session",
+            "start",
+            "--hook",
+            "--budget",
+            &tree_tokens.to_string(),
+        ],
+        "{}",
+    );
+    assert_eq!(code, 0, "{hook}");
+    assert!(hook.contains("WRITE AT THESE SEAMS"), "{hook}");
+    assert!(!hook.contains("trimmed"), "{hook}");
+    assert!(!hook.contains("over budget"), "{hook}");
+    assert!(section(&hook, "BORN FROM HERE"), "{hook}");
+    assert!(section(&hook, "INVARIANTS OF THIS WORK"), "{hook}");
+    assert_eq!(tokens_of_footer(&hook), tree_tokens, "{hook}");
+}
