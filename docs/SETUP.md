@@ -373,8 +373,11 @@ about the active model's context window or account access.
 Run setup again to review an upgrade from the original plain-text opening hook;
 the changed handler must also be approved in Codex. Setup preserves foreign
 hooks and reports custom commands or execution settings for review. The brief's
-1,500-token budget remains soft: its fixed sections survive even when they
-exceed it. Configuration and successful emission do not prove reception.
+1,500-token budget counts the tree, not the guidance the hook appends after it,
+and it remains soft: the spine, the pillars and the project-wide invariants
+survive even when they exceed it. What it does trim, it names, each section
+with the command that shows it whole. Configuration and successful emission do
+not prove reception.
 Check received context before replacing instruction files. See
 [Checking instruction delivery](INSTRUCTION-DELIVERY.md).
 
@@ -586,7 +589,10 @@ lineage — rather than the whole node, because the answer to what is unfinished
 is a list of names and where they hang; `vivac_why` on an alias brings the
 rest. It used to return the node, which over ten thousand nodes meant
 1,993,053 bytes where 599,012 will do. **A payload nobody asked for costs the
-same context as a tool nobody calls.**
+same context as a tool nobody calls.** For the same reason it returns the ten
+fronts `vivac open` prints, with the total and a count by kind, and the whole
+list only when `all` asks for it: a tree with seven hundred open fronts handed
+every one of them to any agent that asked what was pending.
 
 `vivac_why` follows the same rule for everything but the node you asked about,
 which still comes back whole. The ancestors on its path carry their bodies
