@@ -3284,3 +3284,47 @@ fn outside_a_tree_the_server_starts_and_offers_no_tools() {
     let status = child.wait().unwrap();
     assert!(status.success());
 }
+
+/// `push` hands over the norms of the branch it moves into, and the JSON
+/// carries them as `norms`, which is left out when there are none.
+#[test]
+fn vivac_push_returns_norms_in_json() {
+    let c = Sandbox::new_seeded("push-norms-json");
+    c.ok(&["push", "Root goal", "--why", "seed"]);
+    c.ok(&["push", "Branch A", "--why", "first"]);
+    c.ok(&["focus", "g1"]);
+    c.ok(&["push", "Branch B", "--why", "second"]);
+    c.ok(&["focus", "t2"]);
+    c.ok(&[
+        "add",
+        "Norm of branch B",
+        "--parent",
+        "t3",
+        "--type",
+        "constraint",
+        "--why",
+        "test",
+    ]);
+    let mut s = hello(&c);
+    let plain = s.ask(
+        r#"{"jsonrpc":"2.0","id":50,"method":"tools/call","params":{"name":"vivac_push","arguments":{"title":"Same branch","why":"nothing new"}}}"#,
+    );
+    assert!(mcp_write_payload(&plain).get("norms").is_none(), "{plain}");
+    let into_b = s.ask(
+        r#"{"jsonrpc":"2.0","id":51,"method":"tools/call","params":{"name":"vivac_push","arguments":{"title":"Into B","why":"the other branch","parent":"t3"}}}"#,
+    );
+    assert_eq!(into_b["result"]["isError"], false, "{into_b}");
+    let payload = mcp_write_payload(&into_b);
+    assert_eq!(
+        payload["norms"],
+        serde_json::json!([{"alias": "c4", "title": "Norm of branch B"}]),
+        "{payload}"
+    );
+    assert!(
+        payload["text"]
+            .as_str()
+            .unwrap()
+            .contains("norms of this work:"),
+        "{payload}"
+    );
+}

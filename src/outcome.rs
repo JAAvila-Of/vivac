@@ -88,6 +88,15 @@ pub struct LeftOpen {
     pub title: String,
 }
 
+/// A norm of the work, as a row: what `push` and `focus` hand over when the
+/// work moves into a branch that has them, and what a close lists when its
+/// norms stop reaching sessions.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct NormRow {
+    pub alias: String,
+    pub title: String,
+}
+
 /// `push`'s advice to reconsider the root, past a stack four deep. `MODEL.md`
 /// §6.1: intervene, never block, so it is advice and never a refusal.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -270,6 +279,9 @@ pub enum Outcome {
         /// `d994`: the governing node this one replaced. Always present;
         /// `null` when it replaced none, as `Decided` has it.
         superseded: Option<SupersededNode>,
+        /// The norms of the branch this push moved into. Absent when none.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        norms: Vec<NormRow>,
     },
     Popped {
         closed: Closed,
@@ -341,6 +353,9 @@ pub enum Outcome {
     Focused {
         alias: String,
         revived: bool,
+        /// The norms of the branch this focus moved into. Absent when none.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        norms: Vec<NormRow>,
     },
     Flagged {
         alias: String,
@@ -515,6 +530,16 @@ fn left_open_lines(out: &mut Vec<String>, left: &[LeftOpen], form: Form) {
     });
 }
 
+fn norms_lines(out: &mut Vec<String>, norms: &[NormRow]) {
+    if norms.is_empty() {
+        return;
+    }
+    out.push("  norms of this work:".to_string());
+    for n in norms {
+        out.push(format!("    {:<6} {}", n.alias, n.title));
+    }
+}
+
 fn asks_for_next_lines(out: &mut Vec<String>, ask: &Option<AsksForNext>, form: Form) {
     let Some(ask) = ask else {
         return;
@@ -569,6 +594,7 @@ fn text_in(o: &Outcome, form: Form) -> String {
             back_to,
             under,
             superseded,
+            norms,
         } => {
             lines.push(format!("  {alias}  {title}"));
             if let Some(s) = superseded {
@@ -597,6 +623,7 @@ fn text_in(o: &Outcome, form: Form) -> String {
             if let Some(b) = back_to {
                 lines.push(format!("        back there with:  vivac focus {b}"));
             }
+            norms_lines(&mut lines, norms);
             if let Some(a) = advice {
                 lines.push(String::new());
                 let mark = a
@@ -771,10 +798,15 @@ fn text_in(o: &Outcome, form: Form) -> String {
             lines.push(format!("  {alias}  {title}  -> parked"));
             lines.push("        shows up in:  vivac parked".to_string());
         }
-        Outcome::Focused { alias, revived } => {
+        Outcome::Focused {
+            alias,
+            revived,
+            norms,
+        } => {
             if *revived {
                 lines.push(format!("  {alias} is open again"));
             }
+            norms_lines(&mut lines, norms);
         }
         Outcome::Flagged {
             alias,

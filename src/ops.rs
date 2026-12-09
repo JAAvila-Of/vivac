@@ -20,6 +20,7 @@ use crate::outcome::{self, Outcome};
 use crate::params;
 use crate::store::Store;
 use crate::{id, redact};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// Whose thread the context answers from, decided by the caller because
@@ -1480,6 +1481,7 @@ pub(crate) fn agent_revision(
 /// abandoned or parked (`open_parent`), so this never revives in silence
 /// what somebody closed or put off.
 pub fn push(ctx: &mut Ctx, p: params::Push) -> Result<Outcome, Failure> {
+    let spine_before = ctx.tree.spine_nums();
     if p.root && p.parent.is_some() {
         return Err(root_and_parent_error());
     }
@@ -1613,7 +1615,35 @@ pub fn push(ctx: &mut Ctx, p: params::Push) -> Result<Outcome, Failure> {
         back_to,
         under: target.map(|t| t.alias()),
         superseded: superseded.map(|v| outcome::SupersededNode { alias: v.alias() }),
+        norms: norms_of_new_spine(&ctx.tree, &spine_before),
     })
+}
+
+/// The open norms hanging directly from a node that joined the focus line
+/// with this move and was not on it before, leaving out the ones whose work
+/// is closed. The difference between the two lines, so it needs no memory of
+/// the session: the CLI and the MCP server never learn its id.
+fn norms_of_new_spine(tree: &Tree, before: &HashSet<u64>) -> Vec<outcome::NormRow> {
+    let mut joined: Vec<u64> = tree
+        .spine_nums()
+        .into_iter()
+        .filter(|num| !before.contains(num))
+        .collect();
+    joined.sort_unstable();
+    let mut found: Vec<&Node> = joined
+        .iter()
+        .flat_map(|&num| tree.children(num))
+        .filter(|n| n.kind == Kind::Constraint && n.state.is_open())
+        .filter(|n| tree.norm_place(n) == crate::model::NormPlace::OpenWork)
+        .collect();
+    found.sort_by_key(|n| n.num);
+    found
+        .into_iter()
+        .map(|n| outcome::NormRow {
+            alias: n.alias(),
+            title: n.title(tree).to_string(),
+        })
+        .collect()
 }
 
 /// `pop` — close the focus and come back to the parent with context.
@@ -2287,6 +2317,7 @@ pub fn abandon(ctx: &mut Ctx, p: params::Abandon) -> Result<Outcome, Failure> {
 /// is what working on it means.
 pub fn focus(ctx: &mut Ctx, p: params::Focus) -> Result<Outcome, Failure> {
     let n = ctx.resolve(&p.id)?.clone();
+    let spine_before = ctx.tree.spine_nums();
 
     if !n.state.is_open() && !p.reopen {
         // Parking says "maybe I will be back", so returning is the normal
@@ -2336,6 +2367,7 @@ pub fn focus(ctx: &mut Ctx, p: params::Focus) -> Result<Outcome, Failure> {
     Ok(Outcome::Focused {
         alias: n.alias(),
         revived,
+        norms: norms_of_new_spine(&ctx.tree, &spine_before),
     })
 }
 

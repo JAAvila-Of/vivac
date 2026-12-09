@@ -281,3 +281,54 @@ fn legacy_scope_brief_is_unchanged() {
     );
     assert!(!b.contains("norms of other work"), "{b}");
 }
+
+// M3: the norms of the branch the work moves into.
+
+#[test]
+fn push_brings_the_norms_of_its_new_branch() {
+    let s = two_branches("scope-push-brings");
+    norm(&s, "Norm of branch B", "t3");
+    let out = s.ok(&["push", "Detour", "--why", "inside B", "--parent", "t3"]);
+    assert!(out.contains("norms of this work:"), "{out}");
+    assert!(out.contains("Norm of branch B"), "{out}");
+}
+
+#[test]
+fn push_brings_norms_in_legacy_scope_too() {
+    let s = two_branches("scope-push-legacy");
+    s.ok(&["scope", "legacy"]);
+    norm(&s, "Norm of branch B", "t3");
+    let out = s.ok(&["push", "Detour", "--why", "inside B", "--parent", "t3"]);
+    assert!(out.contains("Norm of branch B"), "{out}");
+}
+
+#[test]
+fn push_within_the_same_branch_brings_nothing_new() {
+    let s = two_branches("scope-push-same");
+    norm(&s, "Norm of branch A", "t2");
+    let out = s.ok(&["push", "Child of A", "--why", "still in A"]);
+    assert!(!out.contains("norms of this work"), "{out}");
+    assert!(!out.contains("Norm of branch A"), "{out}");
+}
+
+#[test]
+fn focus_on_a_sibling_brings_its_norms() {
+    let s = two_branches("scope-focus-sibling");
+    norm(&s, "Norm of branch B", "t3");
+    let out = s.ok(&["focus", "t3"]);
+    assert!(out.contains("norms of this work:"), "{out}");
+    assert!(out.contains("Norm of branch B"), "{out}");
+}
+
+#[test]
+fn closed_work_norms_are_not_brought() {
+    let s = two_branches("scope-closed-not-brought");
+    s.ok(&[
+        "add", "Sub of B", "--parent", "t3", "--type", "task", "--why", "inside B",
+    ]);
+    norm(&s, "Norm of branch B", "t3");
+    s.ok(&["done", "t3", "finished", "--force"]);
+    let out = s.ok(&["focus", "t4"]);
+    assert!(!out.contains("Norm of branch B"), "{out}");
+    assert!(!out.contains("norms of this work"), "{out}");
+}
