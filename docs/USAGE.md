@@ -135,18 +135,22 @@ when the replacement is an ancestor in the path. It comes from the old
 node's superseded state and recorded replacement; an ordinary reference
 does not establish it.
 
-A finding that asks nothing of anyone, a lesson or a measurement, is a record:
-write it and close it straight away, with an outcome that starts with
-`Record:`. `find` and `why` still bring it back, and `open` keeps answering
-what is actually left to do. Left open, records pile up until `open` stops
-saying anything. A lesson learned the hard way is a record too, titled with
-its mechanism and its symptom, which are the words someone will search for.
-It becomes a rule only when it draws a line any piece of work can be checked
-against, and then the lessons that taught it hang under the rule.
+A finding that asks nothing of anyone, a lesson or a measurement, is a record,
+and that is how `add` files a finding: closed as it is written, with an
+outcome that starts with `Record:`. `find` and `why` still bring it back, and
+`open` keeps answering what is actually left to do. Left open, records piled
+up until `open` stopped saying anything; closing them was a second step that
+agents forgot. A finding that does ask for something takes `--pending`, or
+`--blocks`, and stays open; one opened with `push` stays open too, since
+pushing it is starting work on it. A lesson learned the hard way is a record
+as well, titled with its mechanism and its symptom, which are the words
+someone will search for. It becomes a rule only when it draws a line any piece
+of work can be checked against, and then the lessons that taught it hang under
+the rule.
 
 ```sh
 vivac add "Cold builds take 4 min on CI" --type finding --why "measured on main"
-vivac done 7 "Record: 4 min cold, 40 s warm, on the default runner"
+vivac add "The cache key ignores the lockfile" --type finding --pending --why "stale builds on main"
 ```
 
 A node is born under the focus, which is what makes the edge free. But the
@@ -331,6 +335,14 @@ that keeps what it knows to itself is counted, not read. And
 `open --all` drops the cap, for the times you do want the whole wall. `open
 --json` keeps the same cap: it returns `fronts`, `shown`, `total` and `by_kind`,
 and `--all` fills `fronts` with every one.
+
+A front nobody has touched for thirty days — no note, no child, no flag, no
+focus, no change of state — is **dormant**. It is not closed and nothing is
+written: `open` and the brief leave it out and count it, `open --dormant`
+lists them, `open --all` shows them marked, and `find` and `why` bring them
+back as always. Any of those events wakes it. Goals, blocking fronts and
+parked work never go dormant, and neither does a norm: a constraint under a
+quiet task still reaches the brief. `stats` counts the dormant ones apart.
 
 `find --everywhere` asks every project on the machine, grouped by the project
 each answer comes from, and `why <id> --project <name>` opens one of those
