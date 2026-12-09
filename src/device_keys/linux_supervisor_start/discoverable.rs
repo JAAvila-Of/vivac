@@ -2,6 +2,7 @@ use super::{active_io, refused, short_deadline};
 use crate::linux_current_admission::CurrentAdmission;
 use crate::linux_custody_root::optional_collection::ENDPOINTS;
 use crate::linux_endpoint_runtime::EndpointRuntime;
+use crate::linux_ipc::registration::FirstPacket;
 use crate::linux_ipc::{packet_pair, registration};
 use crate::linux_session::NativeSession;
 use crate::ubuntu_provider::UbuntuProvider;
@@ -12,6 +13,13 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Instant;
 
 const MAX_RESPONSES: usize = 4;
+
+/// Whether a served connection is kept for its verifier's final checks.
+#[derive(Debug, Eq, PartialEq)]
+enum Retain {
+    Yes,
+    No,
+}
 
 /// Whether an error is one of the supervisor's own decisions to end the
 /// session, the only ones it declares to the keeper: the endpoint location or
@@ -107,24 +115,47 @@ pub(super) fn serve(
                         if let Ok(mut connection) =
                             registration::EndpointProofConnection::new(socket, deadline)
                         {
+                            let before_send = || {
+                                provider.revalidate()?;
+                                check_location()?;
+                                if stopping.load(Ordering::Acquire) {
+                                    return Err(refused());
+                                }
+                                Ok(())
+                            };
                             // Connection failures stay local as long as the
                             // provider and the session remain valid below.
-                            let result = session.serve_endpoint_proof_checked(
-                                &mut connection,
-                                CurrentAdmission::open_fixed_namespace(credential)?,
-                                || {
-                                    provider.revalidate()?;
-                                    check_location()?;
-                                    if stopping.load(Ordering::Acquire) {
-                                        return Err(refused());
-                                    }
-                                    Ok(())
-                                },
-                            );
+                            let result = match connection.receive_first() {
+                                Ok((FirstPacket::Proof(challenge), peer)) => session
+                                    .answer_endpoint_challenge(
+                                        &mut connection,
+                                        CurrentAdmission::open_fixed_namespace(credential)?,
+                                        challenge,
+                                        peer,
+                                        before_send,
+                                    )
+                                    .map(|()| Retain::Yes),
+                                // A signing connection is closed once its one
+                                // signature is sent: its client verifies
+                                // against its own admission, not a live peer.
+                                Ok((FirstPacket::Signature(request), peer)) => session
+                                    .answer_team_request(
+                                        &mut connection,
+                                        CurrentAdmission::open_fixed_namespace(credential)?,
+                                        request,
+                                        peer,
+                                        before_send,
+                                    )
+                                    .map(|()| Retain::No),
+                                Err(error) => Err(error),
+                            };
                             match result {
-                                Ok(()) => {
-                                    responses.push(connection);
-                                    // The keeper's idle limit counts from the last served proof.
+                                Ok(retain) => {
+                                    if retain == Retain::Yes {
+                                        responses.push(connection);
+                                    }
+                                    // The keeper's idle limit counts from the
+                                    // last served proof or signature.
                                     registration::send_session_child_step(
                                         controller,
                                         registration::EndpointSessionStep::Served,

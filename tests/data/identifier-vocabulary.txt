@@ -1052,6 +1052,7 @@ drains
 draw
 drawn
 draws
+dripping
 drive
 driven
 driver
@@ -1462,6 +1463,7 @@ fractional
 fragment
 fragments
 frame
+framed
 frames
 framework
 framing
@@ -2030,6 +2032,7 @@ logs
 lone
 long
 longer
+longest
 looking
 looks
 lookup
@@ -3000,6 +3003,7 @@ renders
 rendezvous
 renew
 renewal
+renewed
 renewing
 reopen
 reopened
@@ -3359,6 +3363,7 @@ shmmap
 short
 shorten
 shortened
+shortest
 should
 show
 shown

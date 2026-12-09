@@ -18,7 +18,7 @@ mod proof;
 #[cfg(any(windows, target_os = "macos", test))]
 mod root_credential;
 #[cfg(test)]
-mod team_vectors;
+pub(crate) mod team_vectors;
 #[cfg(windows)]
 mod windows;
 

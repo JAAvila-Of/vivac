@@ -4,7 +4,7 @@ use super::super::linux_gate::{Error, RequestOutcome};
 use super::super::linux_ipc::{registration::EndpointProofConnection, ConnectedPeerContext};
 use super::{
     peer_credentials, peer_matches, require, take_string, EndpointProofAttempt, NativeSession,
-    SigningIdentity, LIMIT,
+    SigningIdentity, LIMIT, NATIVE_DEADLINE,
 };
 use ed25519_dalek::{Signature, VerifyingKey};
 use sha2::{Digest, Sha256};
@@ -16,7 +16,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-fn invalid() -> io::Error {
+pub(super) fn invalid() -> io::Error {
     io::Error::from(io::ErrorKind::InvalidData)
 }
 
@@ -44,7 +44,7 @@ pub fn agent_identities_lost(error: &io::Error) -> bool {
 
 /// What an identities answer (message 12) says the agent holds.
 #[derive(Debug, Eq, PartialEq)]
-enum Held {
+pub(super) enum Held {
     /// Exactly the custody key, with the custody comment.
     Exact,
     /// A well-formed list that is anything else: empty, another key, or more.
@@ -53,7 +53,7 @@ enum Held {
     Malformed,
 }
 
-fn agent_held(response: &[u8], public_key: &[u8; 32], comment: &[u8]) -> Held {
+pub(super) fn agent_held(response: &[u8], public_key: &[u8; 32], comment: &[u8]) -> Held {
     if response.len() < 5 || response.len() > LIMIT || response[0] != 12 {
         return Held::Malformed;
     }
@@ -77,11 +77,11 @@ fn agent_held(response: &[u8], public_key: &[u8; 32], comment: &[u8]) -> Held {
     }
 }
 
-fn stage_error(label: &'static str) -> impl FnOnce(io::Error) -> io::Error {
+pub(super) fn stage_error(label: &'static str) -> impl FnOnce(io::Error) -> io::Error {
     move |error| io::Error::new(error.kind(), label)
 }
 
-fn before(deadline: Instant) -> io::Result<()> {
+pub(super) fn before(deadline: Instant) -> io::Result<()> {
     if Instant::now() >= deadline {
         Err(io::Error::from(io::ErrorKind::TimedOut))
     } else {
@@ -154,7 +154,7 @@ fn validate_signed_proof(
     .map_err(|_| invalid())
 }
 
-fn identity_blob(blob: &[u8], public_key: &[u8; 32]) -> io::Result<()> {
+pub(super) fn identity_blob(blob: &[u8], public_key: &[u8; 32]) -> io::Result<()> {
     expected_key(public_key)?;
     let mut input = blob;
     require(take_string(&mut input)? == b"ssh-ed25519")?;
@@ -271,15 +271,15 @@ impl EndpointProofConnection {
     }
 }
 
-struct Context {
-    attempt: EndpointProofAttempt,
-    admission: CurrentAdmission,
-    peer: ConnectedPeerContext,
-    invalidated: bool,
+pub(super) struct Context {
+    pub(super) attempt: EndpointProofAttempt,
+    pub(super) admission: CurrentAdmission,
+    pub(super) peer: ConnectedPeerContext,
+    pub(super) invalidated: bool,
 }
 
 impl Context {
-    fn check_custody(&self) -> io::Result<()> {
+    pub(super) fn check_custody(&self) -> io::Result<()> {
         if self.invalidated {
             return Err(invalid());
         }
@@ -288,7 +288,7 @@ impl Context {
         self.attempt.check_live()
     }
 
-    fn eligible_peer(&mut self) -> Result<bool, Error> {
+    pub(super) fn eligible_peer(&mut self) -> Result<bool, Error> {
         self.check_custody().map_err(|_| Error::LeaseInvalidated)?;
         let eligible = self.peer.validate().is_ok();
         self.check_custody().map_err(|_| Error::LeaseInvalidated)?;
@@ -311,7 +311,7 @@ impl Context {
         self.attempt.check_live()
     }
 
-    fn check_session(&mut self, session: &NativeSession) -> io::Result<()> {
+    pub(super) fn check_session(&mut self, session: &NativeSession) -> io::Result<()> {
         if self.invalidated {
             return Err(invalid());
         }
@@ -331,6 +331,9 @@ pub struct EndpointNativeIdentity {
     context: Context,
     identity: SigningIdentity,
     transcript: TranscriptData,
+    /// Started at the connection to the agent for the identity list; the
+    /// signature shares it.
+    native_deadline: Instant,
     invalidated: bool,
 }
 
@@ -426,7 +429,7 @@ impl EndpointNativeIdentity {
         let resources = session.resources.as_ref().ok_or_else(invalid)?;
         let io_deadline = deadline.min(
             Instant::now()
-                .checked_add(Duration::from_secs(3))
+                .checked_add(NATIVE_DEADLINE)
                 .ok_or_else(invalid)?,
         );
         let mut check = || context.check_session(session);
@@ -454,6 +457,7 @@ impl EndpointNativeIdentity {
             context,
             identity,
             transcript,
+            native_deadline: io_deadline,
             invalidated: false,
         };
         session
@@ -472,7 +476,7 @@ impl NativeSession {
         let record = admission.endpoint_record()?;
         let resources = self.resources.as_ref().ok_or_else(invalid)?;
         let deadline = Instant::now()
-            .checked_add(Duration::from_secs(3))
+            .checked_add(NATIVE_DEADLINE)
             .ok_or_else(invalid)?;
         let mut check = || Ok(());
         let mut connection = connect(&resources.socket, deadline, &mut check)?;
@@ -510,10 +514,27 @@ impl NativeSession {
         admission: CurrentAdmission,
         before_send: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<()> {
+        let received = connection
+            .receive_challenge()
+            .map_err(stage_error("receive-challenge"));
+        match received {
+            Ok((challenge, peer)) => {
+                self.answer_endpoint_challenge(connection, admission, challenge, peer, before_send)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Answers a challenge already received as the connection's first packet.
+    pub(crate) fn answer_endpoint_challenge(
+        &self,
+        connection: &mut EndpointProofConnection,
+        admission: CurrentAdmission,
+        challenge: [u8; 48],
+        peer: ConnectedPeerContext,
+        before_send: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
         let result = (|| {
-            let (challenge, peer) = connection
-                .receive_challenge()
-                .map_err(stage_error("receive-challenge"))?;
             let mut attempt = self
                 .endpoint_attempt(connection.deadline())
                 .map_err(stage_error("reserve-attempt"))?;
@@ -551,12 +572,15 @@ impl NativeSession {
         let deadline = prepared.context.attempt.deadline()?;
         let gate = self.gate();
         let epoch = gate.snapshot().map_err(|_| invalid())?.epoch;
-        let signer = self.signer(SigningIdentity {
-            blob: prepared.identity.blob.clone(),
-            challenge: prepared.identity.challenge.clone(),
-            public_key: prepared.identity.public_key,
-            _comment: prepared.identity._comment.clone(),
-        })?;
+        let signer = self.signer(
+            SigningIdentity {
+                blob: prepared.identity.blob.clone(),
+                challenge: prepared.identity.challenge.clone(),
+                public_key: prepared.identity.public_key,
+                _comment: prepared.identity._comment.clone(),
+            },
+            prepared.native_deadline,
+        )?;
         let context = Arc::new(Mutex::new(prepared));
         let worker_context = context.clone();
         let id = gate
@@ -620,7 +644,7 @@ impl NativeSession {
     }
 }
 
-fn wait(
+pub(super) fn wait(
     socket: &UnixStream,
     events: i16,
     deadline: Instant,
@@ -661,7 +685,7 @@ fn wait(
     }
 }
 
-fn connect(
+pub(super) fn connect(
     path: &Path,
     deadline: Instant,
     check: &mut impl FnMut() -> io::Result<()>,
@@ -744,7 +768,7 @@ fn connect(
     Ok(socket)
 }
 
-fn transfer(
+pub(super) fn transfer(
     socket: &mut UnixStream,
     buffer: &mut [u8],
     writing: bool,
@@ -786,7 +810,7 @@ fn transfer(
     Ok(())
 }
 
-fn exchange(
+pub(super) fn exchange(
     socket: &mut UnixStream,
     deadline: Instant,
     check: &mut impl FnMut() -> io::Result<()>,
@@ -797,7 +821,11 @@ fn exchange(
     transfer(socket, &mut length, false, deadline, check)
         .map_err(stage_error("prepare-agent-header"))?;
     let size = u32::from_be_bytes(length) as usize;
-    require((1..=LIMIT).contains(&size))?;
+    // A malformed length is the reply's fault, not the transport's: callers
+    // tell the two apart by this kind.
+    if !(1..=LIMIT).contains(&size) {
+        return Err(invalid());
+    }
     let mut response = vec![0; size];
     transfer(socket, &mut response, false, deadline, check)
         .map_err(stage_error("prepare-agent-body"))?;

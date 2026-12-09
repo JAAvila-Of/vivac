@@ -639,7 +639,9 @@ pub fn run() -> io::Result<()> {
     };
     let mut session = NativeSession::new(owner, agent.token, loader, lease, retained, args.socket)?;
     let gate = session.gate();
-    let signer = session.signer(identity)?;
+    // The probe builds its signer before each case starts and signs within the
+    // case's own timeout.
+    let signer = session.signer(identity, Instant::now() + TIMEOUT)?;
     let loader_receipt = state.loader;
     if abandonment {
         return abandon_session(

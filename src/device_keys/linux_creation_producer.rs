@@ -638,9 +638,9 @@ impl AttendedCreation {
         let challenge = LocalCreationChallenge::issue(&record).map_err(refused)?;
         let context = self.context();
         validate_context(&context).map_err(refused)?;
-        let identity = session.creation_identity(&challenge).map_err(refused)?;
+        let (identity, native_deadline) = session.creation_identity(&challenge).map_err(refused)?;
         validate_context(&context).map_err(refused)?;
-        let signer = session.signer(identity).map_err(refused)?;
+        let signer = session.signer(identity, native_deadline).map_err(refused)?;
         let coordinator = thread::spawn(move || -> Result<_> {
             let observe = Arc::new(observe);
             let operation = (|| -> Result<Option<VerifiedCreationBinding>> {
