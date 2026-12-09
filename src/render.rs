@@ -1505,50 +1505,88 @@ pub fn tree(a: &Tree, args: &Args) -> R {
     Ok(())
 }
 
+/// The leaf fronts `open` speaks of, split by whether they have gone quiet.
+struct OpenFronts<'a> {
+    /// Fronts that are not dormant and have no child front that is not
+    /// dormant: a parent whose children all went quiet is the leaf.
+    active: Vec<&'a Node>,
+    /// Dormant fronts with no child front at all.
+    dormant: Vec<&'a Node>,
+}
+
 /// Every open leaf front, in the order `open` shows them: a blocker first;
 /// among the rest, whichever holds up more tree; at a tie, the newest. The
 /// text, `--json` and the MCP tool all read this one list, so the three
-/// cannot disagree on what comes first.
-fn open_leaves(a: &Tree) -> Vec<&Node> {
+/// cannot disagree on what comes first. `now` is the day quiet fronts are
+/// counted up to.
+fn open_leaves<'a>(a: &'a Tree, now: &str) -> OpenFronts<'a> {
     let ag = a.aggregates();
-    let mut leaves: Vec<&Node> = a
+    let asleep: std::collections::HashSet<u64> = a
         .nodes_iter()
-        .filter(|n| n.is_front() && !a.children(n.num).iter().any(|c| c.is_front()))
+        .filter(|n| n.is_dormant(a, now))
+        .map(|n| n.num)
+        .collect();
+    let active_front = |n: &Node| n.is_front() && !asleep.contains(&n.num);
+    let mut active: Vec<&Node> = a
+        .nodes_iter()
+        .filter(|n| active_front(n) && !a.children(n.num).iter().any(|c| active_front(c)))
+        .collect();
+    let mut dormant: Vec<&Node> = a
+        .nodes_iter()
+        .filter(|n| asleep.contains(&n.num) && !a.children(n.num).iter().any(|c| c.is_front()))
         .collect();
     // `sort_by_cached_key` and not `sort_by_key`: the second calls the key
     // function O(n log n) times, and this key goes to the aggregate map every
     // time it is called.
-    leaves.sort_by_cached_key(|n| {
-        (
-            !n.blocks,
-            std::cmp::Reverse(ag.counts(n.num).total),
-            std::cmp::Reverse(n.num),
-        )
-    });
-    leaves
+    for leaves in [&mut active, &mut dormant] {
+        leaves.sort_by_cached_key(|n| {
+            (
+                !n.blocks,
+                std::cmp::Reverse(ag.counts(n.num).total),
+                std::cmp::Reverse(n.num),
+            )
+        });
+    }
+    OpenFronts { active, dormant }
 }
 
 /// `open` as data: the same first ten fronts the text prints, or all of
 /// them, with how many there are in all and by kind. The counts cover every
 /// leaf, not only the ones shown, so a reader of the cut still learns how
-/// much the cut left out.
-pub fn open_view(a: &Tree, all: bool) -> serde_json::Value {
-    let leaves = open_leaves(a);
+/// much the cut left out. Dormant fronts are counted apart in `dormant`;
+/// `all` lists them after the active ones, each row marked, and only then do
+/// the other counts include them.
+pub fn open_view(a: &Tree, all: bool, now: &str) -> serde_json::Value {
+    let fronts = open_leaves(a, now);
+    let mut leaves: Vec<(&Node, bool)> = fronts.active.iter().map(|n| (*n, false)).collect();
+    if all {
+        leaves.extend(fronts.dormant.iter().map(|n| (*n, true)));
+    }
     let shown = if all {
         leaves.len()
     } else {
         leaves.len().min(MAX_FRONTS_SHOWN)
     };
     let mut by_kind = serde_json::Map::new();
-    for n in &leaves {
+    for (n, _) in &leaves {
         let kind = json!(n.kind).as_str().unwrap_or_default().to_string();
         let count = by_kind.get(&kind).and_then(|c| c.as_u64()).unwrap_or(0);
         by_kind.insert(kind, json!(count + 1));
     }
     json!({
-        "fronts": leaves[..shown].iter().map(|n| front_row(a, n)).collect::<Vec<_>>(),
+        "fronts": leaves[..shown]
+            .iter()
+            .map(|(n, asleep)| {
+                let mut row = front_row(a, n);
+                if *asleep {
+                    row["dormant"] = json!(true);
+                }
+                row
+            })
+            .collect::<Vec<_>>(),
         "shown": shown,
         "total": leaves.len(),
+        "dormant": fronts.dormant.len(),
         "by_kind": by_kind,
     })
 }
@@ -1564,47 +1602,89 @@ const MAX_FRONTS_SHOWN: usize = 10;
 /// is deduced from that sentence, not chosen and explained after: a
 /// blocker sorts first, because a blocker is exactly something waiting on
 /// you; among the rest, whichever holds up more tree; at a tie, the newest.
+///
+/// A front untouched for [`crate::model::DORMANT_DAYS`] days is dormant: it
+/// stays open, but it is counted and named apart instead of listed.
+/// `--dormant` lists those, and `--all` lists every front with the dormant
+/// ones marked.
 pub fn open(a: &Tree, args: &Args) -> R {
-    let leaves = open_leaves(a);
+    let now = match args.opt("now") {
+        Some(n) if !n.is_empty() => n.to_string(),
+        _ => crate::clock::now_rfc3339(),
+    };
+    let only_dormant = args.has("dormant");
+    if only_dormant && args.has("json") {
+        return Err(Failure::usage(
+            "--dormant lists in text; it cannot be combined with --json (use --json --all).",
+        ));
+    }
+    if args.has("json") {
+        return print_json(open_view(a, args.has("all"), &now));
+    }
+    let fronts = open_leaves(a, &now);
     let standing = a
         .nodes_iter()
         .filter(|n| n.kind == Kind::Decision && n.state.is_open())
         .count();
-    if args.has("json") {
-        return print_json(open_view(a, args.has("all")));
+    let show_all = args.has("all");
+    let mut leaves: Vec<(&Node, bool)> = Vec::new();
+    if only_dormant {
+        leaves.extend(fronts.dormant.iter().map(|n| (*n, true)));
+    } else {
+        leaves.extend(fronts.active.iter().map(|n| (*n, false)));
+        if show_all {
+            leaves.extend(fronts.dormant.iter().map(|n| (*n, true)));
+        }
     }
-    if leaves.is_empty() && standing == 0 {
+    if fronts.active.is_empty() && fronts.dormant.is_empty() && standing == 0 {
         outln!("  Nothing open.");
         return Ok(());
     }
     let out = Stream::Out;
     outln!();
-    outln!(
-        "  {}",
-        style::bold(
-            out,
-            &format!(
-                "{} open front{}",
-                leaves.len(),
-                if leaves.len() == 1 { "" } else { "s" },
-            )
+    let plural = |n: usize| if n == 1 { "" } else { "s" };
+    let header = if only_dormant {
+        format!(
+            "{} dormant front{}",
+            fronts.dormant.len(),
+            plural(fronts.dormant.len())
         )
-    );
+    } else if fronts.dormant.is_empty() {
+        format!(
+            "{} open front{}",
+            fronts.active.len(),
+            plural(fronts.active.len())
+        )
+    } else {
+        format!(
+            "{} open front{}, {} dormant",
+            fronts.active.len(),
+            plural(fronts.active.len()),
+            fronts.dormant.len()
+        )
+    };
+    outln!("  {}", style::bold(out, &header));
     outln!();
-    let show_all = args.has("all");
     let shown = if show_all {
         leaves.len()
     } else {
         leaves.len().min(MAX_FRONTS_SHOWN)
     };
     let cap = style::width(out).map(|w| w.saturating_sub(1));
-    for n in &leaves[..shown] {
+    for (n, asleep) in &leaves[..shown] {
         let alias = n.alias();
         let alias_field = format!(
             "{}{}",
             style::kind_id(out, n.kind, &alias),
             " ".repeat(6usize.saturating_sub(alias.chars().count()))
         );
+        // A word and not a colour: the mark has to survive a terminal that
+        // shows none.
+        let mark = if *asleep && !only_dormant {
+            style::dim(out, "  dormant")
+        } else {
+            String::new()
+        };
         print_title_row(
             &format!("  {alias_field} "),
             &" ".repeat(9),
@@ -1612,7 +1692,10 @@ pub fn open(a: &Tree, args: &Args) -> R {
             n.title(a),
             cap,
             |chunk| chunk.to_string(),
-            TitleSuffix { text: "", len: 0 },
+            TitleSuffix {
+                text: &mark,
+                len: if mark.is_empty() { 0 } else { 9 },
+            },
         );
         let lineage = a.ancestors(n.num);
         if lineage.len() > 1 {
@@ -1626,30 +1709,35 @@ pub fn open(a: &Tree, args: &Args) -> R {
     }
     let hidden = leaves.len() - shown;
     if hidden > 0 {
+        let more = if only_dormant {
+            "vivac open --dormant --all"
+        } else {
+            "vivac open --all"
+        };
         // The oldest of the ones left out, never of the whole set: a front
         // that made the cut is being worked, and its age is not the gap
         // `--all` closes.
-        let oldest = leaves[shown..].iter().map(|n| n.opened(a)).min();
+        let oldest = leaves[shown..].iter().map(|(n, _)| n.opened(a)).min();
         let age = oldest.and_then(|d| crate::clock::days_between(d, &crate::clock::now_rfc3339()));
         // The same three arms the project index uses for a project that has
         // not moved. A count of days is the wrong shape at zero and at one,
         // and "open for 0 days" is a sentence nobody says.
         match age {
             Some(d) if d <= 0 => {
-                outln!("  {hidden} more, the oldest opened today -- vivac open --all")
+                outln!("  {hidden} more, the oldest opened today -- {more}")
             }
             Some(1) => {
-                outln!("  {hidden} more, the oldest open since yesterday -- vivac open --all")
+                outln!("  {hidden} more, the oldest open since yesterday -- {more}")
             }
             Some(days) => {
-                outln!("  {hidden} more, the oldest open for {days} days -- vivac open --all")
+                outln!("  {hidden} more, the oldest open for {days} days -- {more}")
             }
-            None => outln!("  {hidden} more -- vivac open --all"),
+            None => outln!("  {hidden} more -- {more}"),
         }
     }
     // They are not fronts, but making them vanish without saying so would be
     // omitting in silence: they get counted and located.
-    if standing > 0 {
+    if standing > 0 && !only_dormant {
         let phrase = if standing == 1 {
             "1 standing decision, which is not work".to_string()
         } else {
@@ -1659,6 +1747,22 @@ pub fn open(a: &Tree, args: &Args) -> R {
         outln!(
             "  {}",
             style::dim(out, &format!("+ {phrase}   vivac brief"))
+        );
+    }
+    // Same reason: quiet fronts are still open, and leaving them out of the
+    // list is only honest when the list says so.
+    if !only_dormant && !show_all && !fronts.dormant.is_empty() {
+        outln!();
+        outln!(
+            "  {}",
+            style::dim(
+                out,
+                &format!(
+                    "{} dormant, untouched for {} days or more:  vivac open --dormant",
+                    fronts.dormant.len(),
+                    crate::model::DORMANT_DAYS
+                )
+            )
         );
     }
     outln!();
@@ -2579,6 +2683,10 @@ fn stack_lanes(a: &Tree, root: &Path, args: &Args, ag: &Aggregates) -> R {
 
 pub fn stats(a: &Tree, args: &Args) -> R {
     let ag = &a.aggregates();
+    let now = crate::clock::now_rfc3339();
+    // Every dormant front, not only the leaves `open` lists: this is a count
+    // of nodes, and each one is inside the `open` figure beside it.
+    let dormant = a.nodes_iter().filter(|n| n.is_dormant(a, &now)).count();
     let mut by_state = std::collections::BTreeMap::new();
     let mut orphans = 0usize;
     let mut false_closes = Vec::new();
@@ -2597,6 +2705,7 @@ pub fn stats(a: &Tree, args: &Args) -> R {
         return print_json(json!({
             "nodes": a.total(),
             "by_state": by_state,
+            "dormant": dormant,
             "depth": depth_of,
             "roots": a.roots().len(),
             "stack": a.stack_depth(),
@@ -2611,8 +2720,17 @@ pub fn stats(a: &Tree, args: &Args) -> R {
         "  nodes          {}",
         style::bold(out, &a.total().to_string())
     );
+    let line = |name: &str, count: usize| {
+        outln!("  {name:<14} {}", style::bold(out, &count.to_string()));
+    };
     for (k, v) in &by_state {
-        outln!("  {k:<14} {}", style::bold(out, &v.to_string()));
+        line(k, *v);
+        if *k == "open" {
+            line("dormant", dormant);
+        }
+    }
+    if !by_state.contains_key("open") {
+        line("dormant", dormant);
     }
     outln!(
         "  depth          {}",

@@ -329,11 +329,11 @@ const BORN_SHOWN: usize = 10;
 /// lists it -- showing it twice says the same thing in two places for no
 /// reason. A blocking task still shows, asterisk and all: only a question is
 /// also a row of its own in `BLOCKS`.
-fn born_from_here(a: &Tree, focus: &Node) -> Vec<String> {
+fn born_from_here(a: &Tree, focus: &Node, now: &str) -> Vec<String> {
     let mut fronts: Vec<&Node> = a
         .children(focus.num)
         .into_iter()
-        .filter(|c| c.is_front())
+        .filter(|c| c.is_front() && !c.is_dormant(a, now))
         .filter(|c| !(c.kind == Kind::Question && c.blocks))
         .collect();
     fronts.sort_by_key(|c| (!c.blocks, std::cmp::Reverse(c.num)));
@@ -359,21 +359,33 @@ fn born_from_here(a: &Tree, focus: &Node) -> Vec<String> {
     // Closing a parent cannot make its open children invisible. They are
     // counted and the place to look is named; listing them here would drag in
     // the whole tree, which is exactly the noise the focus exists to keep
-    // out.
+    // out. What has gone quiet is counted apart, by the same measure
+    // `open --dormant` lists: the dormant fronts with no front below them.
     let direct: std::collections::HashSet<&str> = a
         .children(focus.num)
         .iter()
         .map(|c| c.id.as_str())
         .collect();
-    let deep = a
-        .descendants(focus.num)
-        .into_iter()
-        .filter(|n| n.is_front() && !direct.contains(n.id.as_str()))
-        .filter(|n| !a.children(n.num).iter().any(|c| c.is_front()))
+    let below = a.descendants(focus.num);
+    let active_front = |n: &Node| n.is_front() && !n.is_dormant(a, now);
+    let deep = below
+        .iter()
+        .filter(|n| active_front(n) && !direct.contains(n.id.as_str()))
+        .filter(|n| !a.children(n.num).iter().any(|c| active_front(c)))
         .count();
     if deep > 0 {
         children.push(format!(
             "    + {deep} further down, outside this level   vivac open"
+        ));
+    }
+    let asleep = below
+        .iter()
+        .filter(|n| n.is_dormant(a, now))
+        .filter(|n| !a.children(n.num).iter().any(|c| c.is_front()))
+        .count();
+    if asleep > 0 {
+        children.push(format!(
+            "    + {asleep} dormant here or below   vivac open --dormant"
         ));
     }
     children
@@ -1199,7 +1211,7 @@ const CAPTURE_SEAMS: &[(&str, &str, &[&str], &str)] = &[
         "vivac_add  title, type: finding, why",
         &[
             "as you tell the person, one for each thing found",
-            "asks nothing? vivac_done it, outcome \"Record: ...\"",
+            "born as a closed record; pending: true opens it",
         ],
         "vivac_add",
     ),
@@ -1404,7 +1416,9 @@ pub fn to_text(
     //    --they are not pending work and they have their own section (8)--,
     //    and whatever hangs further down is counted without being listed.
     //    Empty, and so omitted, with no focus to hang anything off.
-    let born = focus.map(|f| born_from_here(a, f)).unwrap_or_default();
+    let born = focus
+        .map(|f| born_from_here(a, f, &today))
+        .unwrap_or_default();
     s.push(Section::loose_with(
         heading("BORN FROM HERE", born),
         "BORN FROM HERE",

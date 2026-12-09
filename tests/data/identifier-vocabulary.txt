@@ -1033,6 +1033,7 @@ done
 dont
 dontwait
 doors
+dormant
 dos
 dot
 dotdot
@@ -2179,6 +2180,7 @@ models
 modes
 modified
 module
+moment
 mon
 monotonic
 month
@@ -4095,6 +4097,7 @@ waited
 waitid
 waiting
 waits
+wakes
 wal
 walk
 walking

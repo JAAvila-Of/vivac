@@ -68,8 +68,8 @@ not copied entry by entry.
 | A rejection criterion governing decisions | `pillar`; label inferred pillars as inferred and obtain approval. |
 | Requirement checked by a command or human judgement | `rule` under its pillar, optionally with `--arm`; show rules lacking a pillar before leaving them there. |
 | A settled choice | `decision` with reason, rejected alternatives and applicable criteria. |
-| A discovered fact requiring work | Open `finding`. |
-| A lesson asking nothing | `finding`, immediately closed with `Record:` outcome. |
+| A discovered fact requiring work | `finding --pending`. |
+| A lesson asking nothing | `finding`; `add` closes it as a record. |
 | Proposed, draft or pending choice | `question`. |
 | Actual remaining work | Open `goal` or `task`. |
 | Superseded state, boilerplate, code or mere description | No node. |

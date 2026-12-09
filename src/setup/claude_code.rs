@@ -2086,7 +2086,7 @@ mod tests {
         // skill's text does, and moving it is meant to be deliberate: the
         // current change compacts instructions while retaining migration
         // approval, coverage and retirement gates.
-        assert_eq!(skill_fingerprint(), 0x0c02962ed300eb76);
+        assert_eq!(skill_fingerprint(), 0x9227c5c9f9823d3a);
     }
 
     #[test]

@@ -27,6 +27,8 @@ use std::collections::HashMap;
 /// value anywhere in the binary.
 pub(crate) const SWITCHES: &[&str] = &[
     "blocks",
+    "pending",
+    "dormant",
     "root",
     "hook",
     "json",

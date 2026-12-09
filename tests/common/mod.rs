@@ -249,6 +249,44 @@ impl Sandbox {
         std::fs::read_to_string(self.0.join(".vivac").join("events")).unwrap_or_default()
     }
 
+    /// Rewrites the `ts` of the events on the given lines of `events`
+    /// (1-based), or of every line when `lines` is `None`, so a node can look
+    /// untouched for weeks without waiting for them. The log is one JSON
+    /// object per line, and `ts` is the only key that starts with that name.
+    #[allow(dead_code)]
+    pub fn stamp_events(&self, lines: Option<&[usize]>, ts: &str) {
+        let path = self.0.join(".vivac").join("events");
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let out: Vec<String> = raw
+            .lines()
+            .enumerate()
+            .map(|(i, l)| {
+                if lines.is_some_and(|only| !only.contains(&(i + 1))) {
+                    return l.to_string();
+                }
+                let at = l.find("\"ts\":\"").unwrap() + 6;
+                let end = at + l[at..].find('"').unwrap();
+                format!("{}{ts}{}", &l[..at], &l[end..])
+            })
+            .collect();
+        std::fs::write(
+            &path,
+            out.join(
+                "
+",
+            ) + "
+",
+        )
+        .unwrap();
+    }
+
+    /// `stamp_events` for the event the last command appended.
+    #[allow(dead_code)]
+    pub fn stamp_last(&self, ts: &str) {
+        let last = self.log().lines().count();
+        self.stamp_events(Some(&[last]), ts);
+    }
+
     /// Appends a line straight to `events`, bypassing every command. `t411`
     /// §13's own tests need lines no CLI path would ever write: a line
     /// well-formed enough to name an event type or a node kind this version

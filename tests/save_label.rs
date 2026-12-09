@@ -6,7 +6,13 @@ mod common;
 use common::Sandbox;
 
 fn add(c: &Sandbox, title: &str, kind: &str) {
-    c.ok(&["add", title, "--why", "it is needed", "--type", kind]);
+    let mut args = vec!["add", title, "--why", "it is needed", "--type", kind];
+    // A finding is born closed unless it is kept open, and these tests are
+    // about what a stretch opened.
+    if kind == "finding" {
+        args.push("--pending");
+    }
+    c.ok(&args);
 }
 
 /// The label line `save` printed, without the `v<N>` column.

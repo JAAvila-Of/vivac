@@ -1302,6 +1302,7 @@ dominates
 done
 door
 doors
+dormant
 dot
 dots
 double
@@ -2280,6 +2281,7 @@ iteration
 its
 itself
 j
+january
 jar
 jars
 javascript
@@ -4959,6 +4961,7 @@ weaker
 wearing
 web
 week
+weeks
 weigh
 weight
 weights

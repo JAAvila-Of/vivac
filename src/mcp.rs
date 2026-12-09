@@ -473,7 +473,7 @@ const TOOLS: &[Tool] = &[
         name: "vivac_add",
         title: "File a node without moving the focus",
         read_only: false,
-        description: "File a typed node without changing focus: findings, pending work or a branch of existing work. Search first; never duplicate. Findings are recorded when reported, one per finding; close records immediately with vivac_done and a Record: outcome. Use push for work starting now, decide for choices, constraint for continuing norms (root if global), and rule for requirements checked by a command or human judgement.",
+        description: "File a typed node without changing focus: findings, pending work or a branch of existing work. Search first; never duplicate. Findings are recorded when reported, one per finding; a finding is born closed as a record; pending keeps it open. Use push for work starting now, decide for choices, constraint for continuing norms (root if global), and rule for requirements checked by a command or human judgement.",
         args: &[
             Arg {
                 name: "title",
@@ -504,6 +504,12 @@ const TOOLS: &[Tool] = &[
                 kind: ArgKind::Bool,
                 required: false,
                 description: "Parent cannot close until this node closes.",
+            },
+            Arg {
+                name: "pending",
+                kind: ArgKind::Bool,
+                required: false,
+                description: "Keep a finding open: it asks for something.",
             },
             Arg {
                 name: "ref",
@@ -1145,7 +1151,11 @@ fn call(project: &mut Project, params: &Value) -> Result<String, Failure> {
                 }
             }
         }
-        "vivac_open" => pretty(render::open_view(&project.current()?.tree, a.bool("all"))),
+        "vivac_open" => pretty(render::open_view(
+            &project.current()?.tree,
+            a.bool("all"),
+            &crate::clock::now_rfc3339(),
+        )),
         "vivac_rules" => pretty(render::rules_data(&project.current()?.tree)),
         "vivac_push" => {
             let title = a.str("title").ok_or_else(|| missing("title"))?.to_string();
@@ -1200,6 +1210,7 @@ fn call(project: &mut Project, params: &Value) -> Result<String, Failure> {
                 via_mcp: true,
                 supersedes: a.str("supersedes").map(str::to_string),
                 root: a.bool("root"),
+                pending: a.bool("pending"),
             };
             outcome_text(project.write(|ctx| ops::add(ctx, p))?)
         }
@@ -1533,7 +1544,7 @@ mod resident_write_tests {
             "node num={} id={} kind={:?} state={:?} parent={:?} blocks={} \
              forced_close={} title={:?} why={:?} note={:?} outcome={:?} \
              opened={:?} closed={:?} refs={:?} governs={:?} flags={:?} \
-             review_on={:?} notes_since_child={}\n",
+             review_on={:?} notes_since_child={} touched={:?}\n",
             n.num,
             n.id,
             n.kind,
@@ -1552,6 +1563,7 @@ mod resident_write_tests {
             n.flags,
             n.review_on(tree),
             n.notes_since_child,
+            n.touched(tree),
         )
     }
 
@@ -1873,6 +1885,7 @@ mod resident_write_tests {
             via_mcp: false,
             root: true,
             supersedes: None,
+            pending: false,
         }
     }
 
