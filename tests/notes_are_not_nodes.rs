@@ -413,7 +413,7 @@ fn a_norm_the_person_sets_is_taught_as_a_constraint() {
     let (plain, _) = c.run_stdin(&["session", "start", "--hook"], "{}");
     assert!(
         plain.contains(
-            "  a norm is set        vivac_add  title, type: constraint, why: their words\n                       root, if it holds for all work: every brief shows it\n                       a constraint even when they call it a rule\n"
+            "  a norm is set        vivac_add  title, type: constraint, why: their words\n                       under the work at hand; root if they say it is global\n                       a constraint even when they call it a rule\n"
         ),
         "{plain}"
     );
@@ -458,7 +458,7 @@ fn a_norm_the_person_sets_is_taught_as_a_constraint() {
             .unwrap_or_else(|| panic!("{name} has no type"))
             .to_string();
         assert!(
-            text.contains("User norms: constraint (root if global); rule: pillar criterion, read via vivac_rules; pillar: name and what it rejects."),
+            text.contains("User norms: constraint (root if told global); rule: pillar criterion, read via vivac_rules; pillar: name and what it rejects."),
             "{name}: {text}"
         );
     }

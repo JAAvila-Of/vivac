@@ -1237,7 +1237,7 @@ const CAPTURE_SEAMS: &[(&str, &str, &[&str], &str)] = &[
         "a norm is set",
         "vivac_add  title, type: constraint, why: their words",
         &[
-            "root, if it holds for all work: every brief shows it",
+            "under the work at hand; root if they say it is global",
             "a constraint even when they call it a rule",
         ],
         "vivac_add",

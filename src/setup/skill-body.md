@@ -64,7 +64,7 @@ not copied entry by entry.
 
 | Source meaning | Node |
 |---|---|
-| A continuing norm | `constraint`; put global constraints at root. |
+| Continuing norm | `constraint` in its work; root if told global. |
 | A rejection criterion governing decisions | `pillar`; label inferred pillars as inferred and obtain approval. |
 | Requirement checked by a command or human judgement | `rule` under its pillar, optionally with `--arm`; show rules lacking a pillar before leaving them there. |
 | A settled choice | `decision` with reason, rejected alternatives and applicable criteria. |

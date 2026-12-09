@@ -365,7 +365,7 @@ const TOOLS: &[Tool] = &[
                 name: "type",
                 kind: ArgKind::Str,
                 required: false,
-                description: "goal, task, decision, question, constraint, finding, assumption, pillar or rule. Default task under focus, goal at root. User norms: constraint (root if global); rule: pillar criterion, read via vivac_rules; pillar: name and what it rejects.",
+                description: "goal, task, decision, question, constraint, finding, assumption, pillar or rule. Default task under focus, goal at root. User norms: constraint (root if told global); rule: pillar criterion, read via vivac_rules; pillar: name and what it rejects.",
             },
             Arg {
                 name: "blocks",
@@ -377,7 +377,7 @@ const TOOLS: &[Tool] = &[
                 name: "ref",
                 kind: ArgKind::List,
                 required: false,
-                description: "Paths or identifiers this node is about.",
+                description: "Paths or IDs this node is about.",
             },
             Arg {
                 name: "governs",
@@ -473,7 +473,7 @@ const TOOLS: &[Tool] = &[
         name: "vivac_add",
         title: "File a node without moving the focus",
         read_only: false,
-        description: "File a typed node without changing focus: findings, pending work or a branch of existing work. Search first; never duplicate. Findings are recorded when reported, one per finding; a finding is born closed as a record; pending keeps it open. Use push for work starting now, decide for choices, constraint for continuing norms (root if global), and rule for requirements checked by a command or human judgement.",
+        description: "File a typed node without changing focus: findings, pending work or a branch of existing work. Search first; never duplicate. Findings are recorded when reported, one per finding; a finding is born closed as a record; pending keeps it open. Use push for work starting now, decide for choices, constraint for continuing norms (root if told global), and rule for requirements checked by command or human judgement.",
         args: &[
             Arg {
                 name: "title",
@@ -497,7 +497,7 @@ const TOOLS: &[Tool] = &[
                 name: "type",
                 kind: ArgKind::Str,
                 required: false,
-                description: "goal, task, decision, question, constraint, finding, assumption, pillar or rule. Default task under focus, goal at root. User norms: constraint (root if global); rule: pillar criterion, read via vivac_rules; pillar: name and what it rejects.",
+                description: "goal, task, decision, question, constraint, finding, assumption, pillar or rule. Default task under focus, goal at root. User norms: constraint (root if told global); rule: pillar criterion, read via vivac_rules; pillar: name and what it rejects.",
             },
             Arg {
                 name: "blocks",
@@ -515,7 +515,7 @@ const TOOLS: &[Tool] = &[
                 name: "ref",
                 kind: ArgKind::List,
                 required: false,
-                description: "Paths or identifiers this node is about.",
+                description: "Paths or IDs this node is about.",
             },
             Arg {
                 name: "governs",
