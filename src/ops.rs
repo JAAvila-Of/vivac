@@ -3052,6 +3052,22 @@ fn session_digest(id: &str) -> String {
 /// `main` while the tree it just wrote to says otherwise, which is the one
 /// ordering nothing here is allowed to permit.
 pub fn declare_lane(ctx: &mut Ctx, name: String, repos: Vec<crate::event::Repo>) -> R {
+    declare_lane_bodies(ctx, name, repos, false)
+}
+
+/// `declare_lane` for the lane that starts a log `init` is creating: the
+/// same append also says the tree scopes its norms by work, so a new tree
+/// is never seen without it.
+pub fn declare_founding_lane(ctx: &mut Ctx, name: String, repos: Vec<crate::event::Repo>) -> R {
+    declare_lane_bodies(ctx, name, repos, true)
+}
+
+fn declare_lane_bodies(
+    ctx: &mut Ctx,
+    name: String,
+    repos: Vec<crate::event::Repo>,
+    founding: bool,
+) -> R {
     let lock = ctx
         .lock
         .as_ref()
@@ -3061,7 +3077,19 @@ pub fn declare_lane(ctx: &mut Ctx, name: String, repos: Vec<crate::event::Repo>)
         .lane
         .clone()
         .unwrap_or_else(|| crate::lane::MAIN.to_string());
-    ctx.emit(vec![Body::LaneDeclared { lane, name, repos }])
+    let mut bodies = vec![Body::LaneDeclared { lane, name, repos }];
+    if founding {
+        bodies.push(Body::ScopeChanged {
+            scope: crate::event::Scope::Work,
+        });
+    }
+    ctx.emit(bodies)
+}
+
+/// Records how the tree scopes its norms (`scope.changed`). The caller has
+/// already decided that the scope differs from the tree's current one.
+pub fn set_scope(ctx: &mut Ctx, scope: crate::event::Scope) -> R {
+    ctx.emit(vec![Body::ScopeChanged { scope }])
 }
 
 #[cfg(test)]

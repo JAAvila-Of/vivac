@@ -2807,6 +2807,7 @@ normalization
 normalized
 normalizes
 normative
+norms
 nosignal
 not
 note
@@ -3867,6 +3868,7 @@ scheme
 scm
 scope
 scoped
+scopes
 score
 scores
 scratch

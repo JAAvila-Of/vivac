@@ -425,6 +425,8 @@ const USAGE: &str = r#"vivac - provenance of work
                                               belong to a tracked product
     vivac share [on|off]                      whether other projects can find
                                               what this one knows
+    vivac scope [legacy|work]                 whether a norm reaches a session
+                                              only where its work applies
     vivac setup claude-code [--dry-run] [--yes] [--undo]
                                               write what Claude Code needs here:
                                               hooks, the MCP server, a skill
@@ -553,6 +555,7 @@ const COMMANDS: &[&str] = &[
     "open",
     "find",
     "share",
+    "scope",
     "stack",
     "parked",
     "flagged",
@@ -628,6 +631,81 @@ fn share(root: &std::path::Path, a: &Args) -> Result<i32, Failure> {
             }
         }
     }
+    Ok(0)
+}
+
+/// `vivac scope [legacy|work]`. Reading it is free. Going back to `legacy`
+/// only makes more norms reach a session, so it needs no question. Going to
+/// `work` changes which norms reach every session, so it needs a person at
+/// a terminal who has looked at the tree's norms, and an agent cannot do
+/// it: it stays out of MCP.
+fn scope(root: &std::path::Path, located: &store::Located, a: &Args) -> Result<i32, Failure> {
+    let requested = match a.positional(0) {
+        None => None,
+        Some("legacy") => Some(event::Scope::Legacy),
+        Some("work") => Some(event::Scope::Work),
+        Some(_) => return Err(Failure::usage("usage: vivac scope [legacy|work]")),
+    };
+    if let [first, ..] = a.extra(1) {
+        return Err(Failure::usage(format!(
+            "scope does not take \"{first}\".
+
+  It takes one word of its own: legacy or work."
+        )));
+    }
+    let ctx = ops::Ctx::load(
+        store::Store::open(root.to_path_buf())?,
+        ops::Whose::Resolved(located),
+    )?;
+    let name = render::project_name(root);
+    let current = ctx.tree.scope();
+    let Some(requested) = requested else {
+        match current {
+            event::Scope::Legacy => {
+                outln!("  {name} scope: legacy.");
+                outln!("  A norm under a root task counts as the project's own, and one anywhere on the focus line reaches the brief.");
+                outln!("  To scope norms by work, from a terminal:  vivac scope work");
+            }
+            event::Scope::Work => {
+                outln!("  {name} scope: work.");
+                outln!("  Only a norm with no parent is the project's own; one under a task reaches the brief while that task is on the focus line and not closed.");
+                outln!("  To go back:  vivac scope legacy");
+            }
+        }
+        return Ok(0);
+    };
+    if requested == current {
+        outln!("  {name} is already in {} scope.", requested.word());
+        return Ok(0);
+    }
+    if requested == event::Scope::Work {
+        if !setup::stdin_is_terminal() {
+            return Err(Failure::Model(
+                "  Moving to work scope changes which norms reach a session, and there is no terminal here.
+                   A person does it after reading the tree's norms: type  vivac rules  and then  vivac scope work  in a terminal."
+                    .to_string(),
+            ));
+        }
+        let prompt = format!(
+            "Norms will reach a session only where their work applies. Scope {name} by work? [y/N] "
+        );
+        if !setup::ask(&prompt) {
+            outln!("  Nothing changed.");
+            return Ok(0);
+        }
+    }
+    drop(ctx);
+    let mut ctx = ops::Ctx::load_for_write(
+        store::Store::open(root.to_path_buf())?,
+        ops::Whose::Resolved(located),
+    )?;
+    ctx.lock_for_write()?;
+    if ctx.tree.scope() == requested {
+        outln!("  {name} is already in {} scope.", requested.word());
+        return Ok(0);
+    }
+    ops::set_scope(&mut ctx, requested)?;
+    outln!("  {name} is now in {} scope.", requested.word());
     Ok(0)
 }
 
@@ -1008,6 +1086,7 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
         // `share` (`d916`) takes one word and no flag: `--yes` is exactly
         // what must stay unknown, since reopening asks a person.
         "share" => &[],
+        "scope" => &[],
         "park" => &["until"],
         "promote" | "note" | "import" | "restore" => &[],
         _ => &[],
@@ -1347,6 +1426,9 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
     // agent cannot reopen what a person closed.
     if cmd == "share" {
         return share(&root, a);
+    }
+    if cmd == "scope" {
+        return scope(&root, &located, a);
     }
     // `relocate` moves data outright rather than updating or undoing a
     // step, the shapes the rest of this dispatch is built around, so it

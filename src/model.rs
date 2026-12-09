@@ -601,6 +601,8 @@ pub struct Tree {
     /// to know before the write that would otherwise reclaim a name that
     /// already belongs elsewhere.
     pub main_claimed: bool,
+    /// The last `scope.changed`, or `Legacy` when the log has none.
+    scope: crate::event::Scope,
     /// `(lane, repository path, branch) -> (seq, node)`: the last focus this
     /// lane had while that repository sat on that branch. BRANCH MOVED's own
     /// candidate, before it ever looks at another lane (`t594` §2.7, §5.2).
@@ -736,6 +738,7 @@ impl Tree {
             Body::LaneDeclared { .. }
                 | Body::LaneClaimed { .. }
                 | Body::WhereChanged { .. }
+                | Body::ScopeChanged { .. }
                 | Body::AgentRecorded { .. }
                 | Body::AgentBound { .. }
                 | Body::AgentDetached { .. }
@@ -1156,6 +1159,9 @@ impl Tree {
             Body::LaneClaimed { .. } => {
                 self.main_claimed = true;
             }
+            Body::ScopeChanged { scope } => {
+                self.scope = *scope;
+            }
             Body::WhereChanged { repos } => {
                 // Touches the lane the same way `LaneDeclared` does, purely
                 // so it exists: the counters this creates it with are left
@@ -1357,6 +1363,12 @@ impl Tree {
 }
 
 impl Tree {
+    /// How this tree scopes its norms: the last `scope.changed`, or
+    /// `Legacy` when the log never wrote one.
+    pub fn scope(&self) -> crate::event::Scope {
+        self.scope
+    }
+
     /// Resolves a span handed out by a `Node` to the text it names.
     pub fn text(&self, span: Span) -> &str {
         &self.text[span.start as usize..(span.start + span.len) as usize]
@@ -1753,6 +1765,7 @@ pub(crate) struct RawParts {
     pub next_num: u64,
     pub broken_lines: usize,
     pub main_claimed: bool,
+    pub scope: crate::event::Scope,
 }
 
 impl Tree {
@@ -1808,6 +1821,7 @@ impl Tree {
             has_governance,
             lanes: p.lanes,
             main_claimed: p.main_claimed,
+            scope: p.scope,
             // Not persisted: this is where the tree is looked at from, not
             // a fact about the tree itself. Whoever loads it calls
             // `for_lane` (`t594`).
@@ -2604,6 +2618,28 @@ mod tests {
         t.for_lane("main");
         assert!(t.state().seq_change <= t.state().seq_vivac);
         assert_eq!(t.state().seg_events, 0, "declaring a lane counted as work");
+    }
+
+    #[test]
+    fn a_tree_without_the_event_is_legacy() {
+        use crate::event::Scope;
+        assert_eq!(fold(&a_varied_event_set(), 0).scope(), Scope::Legacy);
+        let mut events = a_varied_event_set();
+        let next = events.len() as u64 + 1;
+        events.push(lane_event(
+            next,
+            "main",
+            Body::ScopeChanged { scope: Scope::Work },
+        ));
+        assert_eq!(fold(&events, 0).scope(), Scope::Work);
+        events.push(lane_event(
+            next + 1,
+            "main",
+            Body::ScopeChanged {
+                scope: Scope::Legacy,
+            },
+        ));
+        assert_eq!(fold(&events, 0).scope(), Scope::Legacy, "the last one wins");
     }
 
     #[test]
