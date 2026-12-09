@@ -328,8 +328,13 @@ const TOOLS: &[Tool] = &[
         name: "vivac_open",
         title: "List the open fronts",
         read_only: true,
-        description: "Unfinished leaf fronts, blockers first, then tree impact and recency; returns identity, kind, state, title and lineage. Use why for detail, brief for session orientation and find for text lookup.",
-        args: &[],
+        description: "First ten unfinished leaf fronts (all: every one) with total and count by kind; blockers first, then tree impact and recency. Use why for detail, brief for orientation and find for text lookup.",
+        args: &[Arg {
+            name: "all",
+            kind: ArgKind::Bool,
+            required: false,
+            description: "Every front instead of the first ten; costs context.",
+        }],
     },
     Tool {
         name: "vivac_rules",
@@ -1140,7 +1145,7 @@ fn call(project: &mut Project, params: &Value) -> Result<String, Failure> {
                 }
             }
         }
-        "vivac_open" => pretty(render::open_data(&project.current()?.tree)),
+        "vivac_open" => pretty(render::open_view(&project.current()?.tree, a.bool("all"))),
         "vivac_rules" => pretty(render::rules_data(&project.current()?.tree)),
         "vivac_push" => {
             let title = a.str("title").ok_or_else(|| missing("title"))?.to_string();

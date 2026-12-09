@@ -39,6 +39,10 @@ const RULE: &str = "------------------------------------------------------------
 struct Section {
     lines: Vec<String>,
     truncable: bool,
+    /// What the budget says when it trims this section, and the command that
+    /// shows it whole. Empty for a fixed section, which is never trimmed.
+    name: &'static str,
+    command: &'static str,
 }
 
 impl Section {
@@ -46,12 +50,19 @@ impl Section {
         Section {
             lines,
             truncable: false,
+            name: "",
+            command: "",
         }
     }
-    fn loose(lines: Vec<String>) -> Section {
+    /// A section the budget may drop. It carries its own name and the command
+    /// that shows it entire, because a trim that does not say where to read
+    /// what it took is a silent omission.
+    fn loose_with(lines: Vec<String>, name: &'static str, command: &'static str) -> Section {
         Section {
             lines,
             truncable: true,
+            name,
+            command,
         }
     }
 }
@@ -265,7 +276,7 @@ pub(crate) fn earlier(from: &str, to: &str) -> Option<String> {
 /// `constraints()` above has drawn the line this way from the start; `t533`
 /// piece (b) widens `standing()`'s own clause to the same shape, and the
 /// no-focus path in `to_text` stands on nothing else.
-fn project_wide(a: &Tree, n: &Node) -> bool {
+pub(crate) fn project_wide(a: &Tree, n: &Node) -> bool {
     n.parent.is_none()
         || n.parent
             .and_then(|p| a.node_by_num(p))
@@ -305,19 +316,31 @@ fn is_goal_shaped(n: &Node) -> bool {
     ) && (n.kind == Kind::Goal || n.parent.is_none())
 }
 
-/// What `BORN FROM HERE` lists: `focus`'s own open, front children, plus how
-/// many more open fronts hang further down without being listed one by one.
+/// How many of the focus's own open fronts `BORN FROM HERE` lists by name;
+/// the rest are counted.
+const BORN_SHOWN: usize = 10;
+
+/// What `BORN FROM HERE` lists: `focus`'s own open, front children -- the
+/// blocking ones first, then the newest -- capped at [`BORN_SHOWN`], plus how
+/// many more open fronts hang here or further down without being listed one
+/// by one.
 ///
 /// `f49`: a blocking question is left out here, because `BLOCKS` already
 /// lists it -- showing it twice says the same thing in two places for no
 /// reason. A blocking task still shows, asterisk and all: only a question is
 /// also a row of its own in `BLOCKS`.
 fn born_from_here(a: &Tree, focus: &Node) -> Vec<String> {
-    let mut children: Vec<String> = a
+    let mut fronts: Vec<&Node> = a
         .children(focus.num)
         .into_iter()
         .filter(|c| c.is_front())
         .filter(|c| !(c.kind == Kind::Question && c.blocks))
+        .collect();
+    fronts.sort_by_key(|c| (!c.blocks, std::cmp::Reverse(c.num)));
+    let here = fronts.len();
+    let mut children: Vec<String> = fronts
+        .into_iter()
+        .take(BORN_SHOWN)
         .map(|c| {
             format!(
                 "  {} {:<6} {}",
@@ -327,6 +350,12 @@ fn born_from_here(a: &Tree, focus: &Node) -> Vec<String> {
             )
         })
         .collect();
+    if here > BORN_SHOWN {
+        children.push(format!(
+            "    + {} more here   vivac open",
+            here - BORN_SHOWN
+        ));
+    }
     // Closing a parent cannot make its open children invisible. They are
     // counted and the place to look is named; listing them here would drag in
     // the whole tree, which is exactly the noise the focus exists to keep
@@ -1376,33 +1405,54 @@ pub fn to_text(
     //    and whatever hangs further down is counted without being listed.
     //    Empty, and so omitted, with no focus to hang anything off.
     let born = focus.map(|f| born_from_here(a, f)).unwrap_or_default();
-    s.push(Section::fixed(heading("BORN FROM HERE", born)));
+    s.push(Section::loose_with(
+        heading("BORN FROM HERE", born),
+        "BORN FROM HERE",
+        "vivac open",
+    ));
 
     //    And what the lane wrote since the focus last moved, away from it:
     //    with no focus, everything it wrote since the stack emptied.
     let elsewhere = written_elsewhere(a, focus);
-    s.push(Section::loose(heading(
-        if focus.is_some() {
-            "WRITTEN AWAY FROM HERE"
-        } else {
-            "WRITTEN WITH NO FOCUS"
-        },
-        elsewhere,
-    )));
+    let elsewhere_title = if focus.is_some() {
+        "WRITTEN AWAY FROM HERE"
+    } else {
+        "WRITTEN WITH NO FOCUS"
+    };
+    s.push(Section::loose_with(
+        heading(elsewhere_title, elsewhere),
+        elsewhere_title,
+        "vivac changes",
+    ));
 
-    // 4. Invariants.
-    let invariants: Vec<String> = constraints(a, &lineage, &date)
-        .iter()
-        .map(|c| {
-            let risk = if c.live_flags(a, &date).next().is_none() {
-                ""
-            } else {
-                "   AT RISK"
-            };
-            format!("  {:<6} {}{risk}", c.alias(), c.title(a))
-        })
-        .collect();
-    s.push(Section::fixed(heading("INVARIANTS", invariants)));
+    // 4. Invariants, in two parts: the ones that hold for the whole project
+    //    stay whatever the budget says, and the ones that reach this point
+    //    only through its path go with the budget, right after them.
+    let (project_level, by_path): (Vec<&Node>, Vec<&Node>) = constraints(a, &lineage, &date)
+        .into_iter()
+        .partition(|c| project_wide(a, c));
+    let invariant_rows = |nodes: &[&Node]| -> Vec<String> {
+        nodes
+            .iter()
+            .map(|c| {
+                let risk = if c.live_flags(a, &date).next().is_none() {
+                    ""
+                } else {
+                    "   AT RISK"
+                };
+                format!("  {:<6} {}{risk}", c.alias(), c.title(a))
+            })
+            .collect()
+    };
+    s.push(Section::fixed(heading(
+        "INVARIANTS",
+        invariant_rows(&project_level),
+    )));
+    s.push(Section::loose_with(
+        heading("INVARIANTS OF THIS WORK", invariant_rows(&by_path)),
+        "INVARIANTS OF THIS WORK",
+        "vivac rules",
+    ));
 
     // 5. Blocking questions: all of them, untruncated, ordered by alias
     // number ascending (`BRIEF-SPEC.md` §2, `f48`). Sorting the nodes
@@ -1452,10 +1502,11 @@ pub fn to_text(
                 })
         })
         .collect();
-    s.push(Section::loose(heading(
+    s.push(Section::loose_with(
+        heading("FLAGGED", trim_list(flag_groups, 3, "flagged")),
         "FLAGGED",
-        trim_list(flag_groups, 3, "flagged"),
-    )));
+        "vivac flagged",
+    ));
 
     // 6b. Reviews whose day has come, across the whole tree and not only the
     // path (`d906`): a date is a promise to look again, kept wherever the
@@ -1508,7 +1559,11 @@ pub fn to_text(
                 .to_string(),
         );
     }
-    s.push(Section::loose(heading("DUE FOR REVIEW", due_review_body)));
+    s.push(Section::loose_with(
+        heading("DUE FOR REVIEW", due_review_body),
+        "DUE FOR REVIEW",
+        "vivac flagged",
+    ));
 
     // 7. Out of scope: every parked node of the project, regardless of the
     // focus (`d536`) -- so this section and `parked`'s own count agree
@@ -1565,13 +1620,18 @@ pub fn to_text(
         back_body
             .push("  Set aside again:  vivac park <id> \"<reason>\" --until <date>".to_string());
     }
-    s.push(Section::loose(heading("BACK FROM PARKED", back_body)));
+    s.push(Section::loose_with(
+        heading("BACK FROM PARKED", back_body),
+        "BACK FROM PARKED",
+        "vivac parked",
+    ));
 
     let out_of_scope: Vec<Vec<String>> = not_due.iter().map(|n| park_row(n, true)).collect();
-    s.push(Section::loose(heading(
+    s.push(Section::loose_with(
+        heading("DO NOT TOUCH NOW", trim_list(out_of_scope, 6, "parked")),
         "DO NOT TOUCH NOW",
-        trim_list(out_of_scope, 6, "parked"),
-    )));
+        "vivac parked",
+    ));
 
     // 8. Standing decisions: project-level, on the path, or with a `governs`
     // overlapping the focus's own. Superseded ones never appear. With no
@@ -1598,10 +1658,11 @@ pub fn to_text(
         .iter()
         .map(|n| vec![format!("  {:<6} {}", n.alias(), clip(n.title(a), 52))])
         .collect();
-    s.push(Section::loose(heading(
+    s.push(Section::loose_with(
+        heading("STANDING DECISIONS", trim_list(decision_groups, 3, "tree")),
         "STANDING DECISIONS",
-        trim_list(decision_groups, 3, "tree"),
-    )));
+        "vivac tree",
+    ));
 
     // 9. Last vivac. What changed since it used to be answered here too, but
     // that cost two git processes -- 43 ms and 46 ms in a one-file
@@ -1673,10 +1734,18 @@ pub fn to_text(
             l
         }
     };
-    s.push(Section::loose(heading("LAST VIVAC", vv)));
+    s.push(Section::loose_with(
+        heading("LAST VIVAC", vv),
+        "LAST VIVAC",
+        "vivac vivacs",
+    ));
 
     // 9b. Where the lane left work outside this folder (`d4159`).
-    s.push(Section::loose(sites_block(a, lane_dir)));
+    s.push(Section::loose_with(
+        sites_block(a, lane_dir),
+        "SITES",
+        "vivac stack --lanes",
+    ));
 
     // 10. Freshness.
     let stale_ones: Vec<String> = lineage
@@ -1684,7 +1753,11 @@ pub fn to_text(
         .filter(|n| n.flags.contains_key(&crate::event::Flag::Stale))
         .map(|n| format!("  {:<6} {}", n.alias(), n.title(a)))
         .collect();
-    s.push(Section::loose(heading("UNTOUCHED FOR A WHILE", stale_ones)));
+    s.push(Section::loose_with(
+        heading("UNTOUCHED FOR A WHILE", stale_ones),
+        "UNTOUCHED FOR A WHILE",
+        "vivac flagged",
+    ));
 
     // 11. OTHER LANES (`t594` §5.3): the last section of the brief, so the
     // budget trims it first (`emit`'s own search runs from the bottom).
@@ -1697,12 +1770,20 @@ pub fn to_text(
         let full = heading(OTHER_LANES_TITLE, other_lanes_rows(a, &other));
         let full_tokens: usize = full.iter().map(|l| tokens(l) + 1).sum();
         if tokens_of(&s) + full_tokens <= budget {
-            s.push(Section::loose(full));
+            s.push(Section::loose_with(
+                full,
+                "OTHER LANES",
+                "vivac stack --lanes",
+            ));
         } else {
             let short = other_lanes_fallback(other.len());
             let short_tokens: usize = short.iter().map(|l| tokens(l) + 1).sum();
             if tokens_of(&s) + short_tokens <= budget {
-                s.push(Section::loose(short));
+                s.push(Section::loose_with(
+                    short,
+                    "OTHER LANES",
+                    "vivac stack --lanes",
+                ));
             }
         }
     }
@@ -1711,9 +1792,14 @@ pub fn to_text(
     // ahead of the closing rule and the tokens/depth footer `emit` appends
     // -- and fixed, never trimmed, because the budget dropping the one
     // block that tells an agent when to write would be worse than the
-    // brief running long.
+    // brief running long. They are also kept out of the budget's own count:
+    // the budget is about the tree, these blocks cost far more than a tree
+    // section does, and counting them would have the budget trim the tree
+    // in nearly every hook brief for what is not tree. `emit` appends them
+    // after it has decided what to trim.
+    let mut guidance: Vec<Section> = Vec::new();
     if for_hook {
-        s.push(Section::fixed(heading(
+        guidance.push(Section::fixed(heading(
             "ARTIFACT DELIVERIES",
             [
                 "Use vivac-artifacts for visual/interactive previews unless asked",
@@ -1731,32 +1817,46 @@ pub fn to_text(
             .map(|line| format!("  {line}"))
             .collect(),
         )));
-        s.push(Section::fixed(heading(
+        guidance.push(Section::fixed(heading(
             "AGENT CUSTODY",
             AGENT_CUSTODY.iter().map(|line| line.to_string()).collect(),
         )));
-        s.push(Section::fixed(capture_seams_block(focus.is_some())));
+        guidance.push(Section::fixed(capture_seams_block(focus.is_some())));
     }
 
-    emit(s, budget, a)
+    emit(s, guidance, budget, a)
 }
 
 /// Assembles under budget. It is a **soft ceiling**: truncatable sections are
 /// dropped from the bottom up until it fits; if it still does not fit, it is
 /// emitted anyway with a warning. Going over budget is a sign the tree needs
 /// pruning, not that the brief should lie by silent omission.
-fn emit(mut s: Vec<Section>, budget: usize, a: &Tree) -> Result<String, crate::failure::Failure> {
+///
+/// `guidance` is appended after the trimming and is not part of the count:
+/// neither the budget nor the footer's token figure see it.
+fn emit(
+    mut s: Vec<Section>,
+    guidance: Vec<Section>,
+    budget: usize,
+    a: &Tree,
+) -> Result<String, crate::failure::Failure> {
     let requested = tokens_of(&s);
+    let mut cleared: Vec<usize> = Vec::new();
     while tokens_of(&s) > budget {
         match s.iter().rposition(|x| x.truncable && !x.lines.is_empty()) {
-            Some(i) => s[i].lines.clear(),
+            Some(i) => {
+                s[i].lines.clear();
+                cleared.push(i);
+            }
             None => break,
         }
     }
     let spent = tokens_of(&s);
+    // In the order of the brief, which is not the order they were dropped in.
+    cleared.sort_unstable();
 
     let mut o = String::new();
-    for l in s.iter().flat_map(|x| x.lines.iter()) {
+    for l in s.iter().chain(guidance.iter()).flat_map(|x| x.lines.iter()) {
         o.push_str(l);
         o.push('\n');
     }
@@ -1779,13 +1879,23 @@ fn emit(mut s: Vec<Section>, budget: usize, a: &Tree) -> Result<String, crate::f
    What can be pruned:  vivac triage
 "
         ));
-    } else if requested > budget {
+    }
+    if !cleared.is_empty() {
+        // One row per section, the commands in a column of their own.
+        let column = cleared.iter().map(|&i| s[i].name.len()).max().unwrap_or(0) + 3;
         o.push_str(&format!(
             "
- ! {} tokens trimmed to fit in {budget}.
+ ! {} tokens trimmed to fit in {budget}:
 ",
             requested - spent
         ));
+        for &i in &cleared {
+            o.push_str(&format!(
+                "   {:<column$}{}
+",
+                s[i].name, s[i].command
+            ));
+        }
     }
     Ok(o)
 }

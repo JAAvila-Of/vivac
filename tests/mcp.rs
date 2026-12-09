@@ -735,7 +735,41 @@ fn open_lists_the_fronts() {
         r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"vivac_open","arguments":{}}}"#,
     );
     let v: Value = serde_json::from_str(&text_of(&r)).unwrap();
-    assert!(!v.as_array().unwrap().is_empty(), "{v}");
+    assert!(!v["fronts"].as_array().unwrap().is_empty(), "{v}");
+}
+
+/// Without arguments the tool returns the first ten and the counts, as
+/// `open --json` does; `all` returns every front.
+#[test]
+fn open_returns_the_cut_and_all_returns_every_front() {
+    let c = seeded("open-cut");
+    for i in 1..=11 {
+        c.ok(&[
+            "add",
+            &format!("Front {i}"),
+            "--parent",
+            "1",
+            "--why",
+            "one of many",
+        ]);
+    }
+    let mut s = hello(&c);
+    let cut: Value = serde_json::from_str(&text_of(&s.ask(
+        r#"{"jsonrpc":"2.0","id":51,"method":"tools/call","params":{"name":"vivac_open","arguments":{}}}"#,
+    )))
+    .unwrap();
+    assert_eq!(cut["fronts"].as_array().unwrap().len(), 10, "{cut}");
+    assert_eq!(cut["shown"], 10, "{cut}");
+    assert_eq!(cut["total"], 12, "{cut}");
+    let all: Value = serde_json::from_str(&text_of(&s.ask(
+        r#"{"jsonrpc":"2.0","id":52,"method":"tools/call","params":{"name":"vivac_open","arguments":{"all":true}}}"#,
+    )))
+    .unwrap();
+    assert_eq!(all["fronts"].as_array().unwrap().len(), 12, "{all}");
+    assert_eq!(all["shown"], 12, "{all}");
+    assert_eq!(all["total"], 12, "{all}");
+    let cli: Value = serde_json::from_str(&c.ok(&["open", "--json", "--all"])).unwrap();
+    assert_eq!(all, cli, "the tool and `open --json --all` disagree");
 }
 
 #[test]
@@ -886,7 +920,7 @@ fn a_write_from_another_process_between_two_mcp_writes_is_picked_up() {
         "the server's resident tree disagrees with a fresh fold of the same log"
     );
 
-    let titles: Vec<&str> = mcp_open
+    let titles: Vec<&str> = mcp_open["fronts"]
         .as_array()
         .unwrap()
         .iter()
@@ -904,7 +938,7 @@ fn a_write_from_another_process_between_two_mcp_writes_is_picked_up() {
     // the resident tree treated it as attaching somewhere else instead of
     // picking it up where it was actually written.
     let find_by_title = |title: &str| {
-        mcp_open
+        mcp_open["fronts"]
             .as_array()
             .unwrap()
             .iter()
@@ -972,7 +1006,7 @@ fn a_foreign_project_read_leaves_the_resident_tree_untouched() {
         "a foreign read disturbed the resident tree's fold"
     );
 
-    let titles: Vec<&str> = mcp_open
+    let titles: Vec<&str> = mcp_open["fronts"]
         .as_array()
         .unwrap()
         .iter()
@@ -1108,7 +1142,7 @@ fn a_tool_that_says_it_only_reads_leaves_the_log_as_it_was() {
         r#"{"jsonrpc":"2.0","id":41,"method":"tools/call","params":{"name":"vivac_open","arguments":{}}}"#,
     );
     let fronts: Value = serde_json::from_str(&text_of(&open)).unwrap();
-    let alias = fronts[0]["alias"].as_str().unwrap().to_string();
+    let alias = fronts["fronts"][0]["alias"].as_str().unwrap().to_string();
     let r = s.ask(r#"{"jsonrpc":"2.0","id":42,"method":"tools/list"}"#);
     let before = c.log();
     let mut called = 0;

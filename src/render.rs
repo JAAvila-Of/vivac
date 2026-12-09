@@ -757,6 +757,7 @@ fn trim_notes(v: &mut serde_json::Value) {
 /// Measured over the same 10,000-node tree, both numbers from the same
 /// harness: the MCP payload was 1,993,053 bytes and is now 599,012, 30% of
 /// what it cost before.
+#[cfg(test)]
 pub fn open_data(a: &Tree) -> serde_json::Value {
     let ag = a.aggregates();
     let mut leaves: Vec<&Node> = a
@@ -775,16 +776,19 @@ pub fn open_data(a: &Tree) -> serde_json::Value {
             std::cmp::Reverse(n.num),
         )
     });
-    json!(leaves
-        .iter()
-        .map(|n| json!({
-            "alias": n.alias(),
-            "kind": n.kind,
-            "state": n.state,
-            "title": n.title(a),
-            "lineage": lineage_of(a, n),
-        }))
-        .collect::<Vec<_>>())
+    json!(leaves.iter().map(|n| front_row(a, n)).collect::<Vec<_>>())
+}
+
+/// One front in `open`'s data: five fields, and `why` on the alias brings
+/// the rest.
+fn front_row(a: &Tree, n: &Node) -> serde_json::Value {
+    json!({
+        "alias": n.alias(),
+        "kind": n.kind,
+        "state": n.state,
+        "title": n.title(a),
+        "lineage": lineage_of(a, n),
+    })
 }
 
 /// What a person reads for a lane that is not necessarily the one in view:
@@ -1501,6 +1505,54 @@ pub fn tree(a: &Tree, args: &Args) -> R {
     Ok(())
 }
 
+/// Every open leaf front, in the order `open` shows them: a blocker first;
+/// among the rest, whichever holds up more tree; at a tie, the newest. The
+/// text, `--json` and the MCP tool all read this one list, so the three
+/// cannot disagree on what comes first.
+fn open_leaves(a: &Tree) -> Vec<&Node> {
+    let ag = a.aggregates();
+    let mut leaves: Vec<&Node> = a
+        .nodes_iter()
+        .filter(|n| n.is_front() && !a.children(n.num).iter().any(|c| c.is_front()))
+        .collect();
+    // `sort_by_cached_key` and not `sort_by_key`: the second calls the key
+    // function O(n log n) times, and this key goes to the aggregate map every
+    // time it is called.
+    leaves.sort_by_cached_key(|n| {
+        (
+            !n.blocks,
+            std::cmp::Reverse(ag.counts(n.num).total),
+            std::cmp::Reverse(n.num),
+        )
+    });
+    leaves
+}
+
+/// `open` as data: the same first ten fronts the text prints, or all of
+/// them, with how many there are in all and by kind. The counts cover every
+/// leaf, not only the ones shown, so a reader of the cut still learns how
+/// much the cut left out.
+pub fn open_view(a: &Tree, all: bool) -> serde_json::Value {
+    let leaves = open_leaves(a);
+    let shown = if all {
+        leaves.len()
+    } else {
+        leaves.len().min(MAX_FRONTS_SHOWN)
+    };
+    let mut by_kind = serde_json::Map::new();
+    for n in &leaves {
+        let kind = json!(n.kind).as_str().unwrap_or_default().to_string();
+        let count = by_kind.get(&kind).and_then(|c| c.as_u64()).unwrap_or(0);
+        by_kind.insert(kind, json!(count + 1));
+    }
+    json!({
+        "fronts": leaves[..shown].iter().map(|n| front_row(a, n)).collect::<Vec<_>>(),
+        "shown": shown,
+        "total": leaves.len(),
+        "by_kind": by_kind,
+    })
+}
+
 /// Fronts printed before the list gives way to the tail line. Each front
 /// costs two lines, so ten of them plus the header and the tail still fit
 /// one screen with nothing to scroll -- and a list that has to scroll
@@ -1513,29 +1565,13 @@ const MAX_FRONTS_SHOWN: usize = 10;
 /// blocker sorts first, because a blocker is exactly something waiting on
 /// you; among the rest, whichever holds up more tree; at a tie, the newest.
 pub fn open(a: &Tree, args: &Args) -> R {
-    let ag = a.aggregates();
-    let mut leaves: Vec<&Node> = a
-        .nodes_iter()
-        .filter(|n| n.is_front() && !a.children(n.num).iter().any(|c| c.is_front()))
-        .collect();
-    // `sort_by_cached_key` and not `sort_by_key`: the second calls the key
-    // function O(n log n) times, and this key goes to the aggregate map every
-    // time it is called. It was measured, and the difference did not come up
-    // out of the noise on this machine -- so it is here for being the right
-    // primitive against a key that costs a lookup, not for a number.
-    leaves.sort_by_cached_key(|n| {
-        (
-            !n.blocks,
-            std::cmp::Reverse(ag.counts(n.num).total),
-            std::cmp::Reverse(n.num),
-        )
-    });
+    let leaves = open_leaves(a);
     let standing = a
         .nodes_iter()
         .filter(|n| n.kind == Kind::Decision && n.state.is_open())
         .count();
     if args.has("json") {
-        return print_json(open_data(a));
+        return print_json(open_view(a, args.has("all")));
     }
     if leaves.is_empty() && standing == 0 {
         outln!("  Nothing open.");

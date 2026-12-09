@@ -1826,3 +1826,261 @@ fn agent_custody_is_absent_from_a_persons_brief() {
     assert!(!out.contains("AGENT CUSTODY"), "{out}");
     assert_eq!(c.log(), before);
 }
+
+/// A focus with `children` open fronts under it, the first one blocking, and
+/// one open front hanging below the oldest of the others.
+fn focus_with_children(name: &str, children: usize) -> Sandbox {
+    let c = Sandbox::new_seeded(name);
+    c.ok(&["push", "Root", "--why", "seed"]);
+    c.ok(&["push", "Focus", "--why", "the level under test"]);
+    c.ok(&[
+        "add",
+        "Blocker",
+        "--parent",
+        "2",
+        "--blocks",
+        "--why",
+        "it holds the rest up",
+    ]);
+    for i in 1..children {
+        c.ok(&[
+            "add",
+            &format!("Child {i:02}"),
+            "--parent",
+            "2",
+            "--why",
+            "later",
+        ]);
+    }
+    c
+}
+
+fn born_rows(brief: &str) -> Vec<&str> {
+    let at = brief
+        .lines()
+        .position(|l| l.trim() == "BORN FROM HERE")
+        .expect("BORN FROM HERE is missing");
+    brief
+        .lines()
+        .skip(at + 1)
+        .take_while(|l| !l.is_empty())
+        .collect()
+}
+
+/// Ten rows at most, blockers first and then the newest, and the rest are
+/// counted with the command that shows them.
+#[test]
+fn born_from_here_lists_ten_blockers_first_then_newest() {
+    // Blocker plus twelve others: node numbers 3 and 4..=15.
+    let c = focus_with_children("born-cap", 13);
+    // Something further down, under the oldest child.
+    c.ok(&["add", "Deeper", "--parent", "4", "--why", "below"]);
+    let b = c.ok(&["brief"]);
+    let rows = born_rows(&b);
+    assert_eq!(rows.len(), 12, "ten rows and two notices:\n{b}");
+    assert!(rows[0].contains('*') && rows[0].contains("Blocker"), "{b}");
+    // The nine newest after it, newest first.
+    for (row, i) in rows[1..10].iter().zip((4..=12).rev()) {
+        assert!(row.contains(&format!("Child {i:02}")), "{row}\n{b}");
+    }
+    assert_eq!(rows[10], "    + 3 more here   vivac open", "{b}");
+    assert_eq!(
+        rows[11], "    + 1 further down, outside this level   vivac open",
+        "{b}"
+    );
+}
+
+#[test]
+fn born_from_here_with_ten_children_has_no_more_line() {
+    let c = focus_with_children("born-ten", 10);
+    let b = c.ok(&["brief"]);
+    let rows = born_rows(&b);
+    assert_eq!(rows.len(), 10, "{b}");
+    assert!(!b.contains("more here"), "{b}");
+}
+
+fn tokens_of_footer(brief: &str) -> usize {
+    brief
+        .lines()
+        .find_map(|l| l.trim().strip_suffix(" parked"))
+        .and_then(|l| l.split(" tokens").next())
+        .and_then(|n| n.trim().parse().ok())
+        .expect("the footer carries no token count")
+}
+
+/// The budget reaches BORN FROM HERE like any other loose section, and the
+/// spine is the one thing it never reaches.
+#[test]
+fn born_from_here_is_trimmed_before_the_spine_and_says_so() {
+    let c = focus_with_children("born-trim", 6);
+    let whole = c.ok(&["brief"]);
+    assert!(section(&whole, "BORN FROM HERE"), "{whole}");
+    assert!(tokens_of_footer(&whole) > 40, "{whole}");
+    let tight = c.ok(&["brief", "--budget", "40"]);
+    assert!(!section(&tight, "BORN FROM HERE"), "{tight}");
+    assert!(tight.contains("<== HERE"), "{tight}");
+    assert!(tight.contains("Root") && tight.contains("Focus"), "{tight}");
+}
+
+/// A root, a task in focus under it, and two constraints: one hanging off
+/// the root and one hanging off the task, which only the path brings in.
+fn project_and_lineage_invariants(name: &str, with_lineage_one: bool) -> Sandbox {
+    let c = Sandbox::new_seeded(name);
+    c.ok(&["push", "Root", "--why", "seed"]);
+    c.ok(&["push", "Work", "--why", "the level under test"]);
+    c.ok(&[
+        "add",
+        "Never log a token",
+        "--parent",
+        "1",
+        "--type",
+        "constraint",
+        "--why",
+        "it leaks",
+    ]);
+    if with_lineage_one {
+        c.ok(&[
+            "add",
+            "Keep the adapter synchronous",
+            "--parent",
+            "2",
+            "--type",
+            "constraint",
+            "--why",
+            "the caller cannot await",
+        ]);
+    }
+    c
+}
+
+/// What stands under `title`, up to the next blank line.
+fn under<'a>(brief: &'a str, title: &str) -> Vec<&'a str> {
+    let at = brief.lines().position(|l| l.trim() == title);
+    match at {
+        None => vec![],
+        Some(at) => brief
+            .lines()
+            .skip(at + 1)
+            .take_while(|l| !l.is_empty())
+            .collect(),
+    }
+}
+
+#[test]
+fn project_invariants_stay_and_lineage_invariants_are_trimmed_first() {
+    let c = project_and_lineage_invariants("inv-split", true);
+    let whole = c.ok(&["brief"]);
+    let project = under(&whole, "INVARIANTS");
+    assert_eq!(project.len(), 1, "{whole}");
+    assert!(project[0].contains("Never log a token"), "{whole}");
+    let lineage = under(&whole, "INVARIANTS OF THIS WORK");
+    assert_eq!(lineage.len(), 1, "{whole}");
+    assert!(
+        lineage[0].contains("Keep the adapter synchronous"),
+        "{whole}"
+    );
+
+    let tight = c.ok(&["brief", "--budget", "40"]);
+    assert!(under(&tight, "INVARIANTS")[0].contains("Never log a token"));
+    assert!(!section(&tight, "INVARIANTS OF THIS WORK"), "{tight}");
+    assert!(!tight.contains("Keep the adapter synchronous"), "{tight}");
+}
+
+#[test]
+fn lineage_section_is_absent_when_every_invariant_is_project_wide() {
+    let c = project_and_lineage_invariants("inv-none", false);
+    let b = c.ok(&["brief"]);
+    assert!(section(&b, "INVARIANTS"), "{b}");
+    assert!(!section(&b, "INVARIANTS OF THIS WORK"), "{b}");
+}
+
+/// A tree with something to trim in both loose sections this change moved,
+/// and nothing else loose but the last stop.
+fn trimmable_tree(name: &str) -> Sandbox {
+    let c = project_and_lineage_invariants(name, true);
+    c.ok(&["add", "Child", "--parent", "2", "--why", "later"]);
+    c
+}
+
+#[test]
+fn trimmed_sections_are_named_with_the_command_that_shows_them() {
+    let c = trimmable_tree("trim-named");
+    // Over budget: everything loose goes, and what went is listed.
+    let over = c.ok(&["brief", "--budget", "40"]);
+    assert!(over.contains("over budget"), "{over}");
+    let listed = |b: &str| -> Vec<String> {
+        let at = b
+            .lines()
+            .position(|l| l.contains("tokens trimmed to fit in"))
+            .unwrap_or_else(|| panic!("no list of what was trimmed:\n{b}"));
+        b.lines()
+            .skip(at + 1)
+            .take_while(|l| l.starts_with("   "))
+            .map(str::to_string)
+            .collect()
+    };
+    let rows = listed(&over);
+    let names: Vec<&str> = rows
+        .iter()
+        .map(|r| r.trim().split("  ").next().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "BORN FROM HERE",
+            "WRITTEN AWAY FROM HERE",
+            "INVARIANTS OF THIS WORK",
+            "LAST VIVAC"
+        ],
+        "in the order of the brief:\n{over}"
+    );
+    // The commands sit in one column.
+    let column = |r: &String| r.find("vivac ").unwrap();
+    assert!(
+        rows.iter().all(|r| column(r) == column(&rows[0])),
+        "{rows:?}"
+    );
+    assert!(rows[0].ends_with("vivac open"), "{rows:?}");
+    assert!(rows[1].ends_with("vivac changes"), "{rows:?}");
+    assert!(rows[2].ends_with("vivac rules"), "{rows:?}");
+    assert!(rows[3].ends_with("vivac vivacs"), "{rows:?}");
+
+    // It fits once everything loose is gone: same list, no over-budget
+    // warning.
+    let fixed_only = tokens_of_footer(&over);
+    let fits = c.ok(&["brief", "--budget", &fixed_only.to_string()]);
+    assert!(!fits.contains("over budget"), "{fits}");
+    assert_eq!(listed(&fits), rows, "{fits}");
+    assert!(!fits.contains("trimmed to fit in.\n"), "{fits}");
+
+    // Nothing trimmed, nothing listed.
+    let whole = c.ok(&["brief"]);
+    assert!(!whole.contains("trimmed"), "{whole}");
+}
+
+/// The hook's guidance blocks cost far more than the tree sections the
+/// budget is about, and they are appended after the budget has decided: a
+/// budget that fits the tree is not an over-budget one because of them.
+#[test]
+fn hook_guidance_does_not_count_against_the_budget() {
+    let c = trimmable_tree("hook-budget");
+    let whole = c.ok(&["brief"]);
+    let tree_tokens = tokens_of_footer(&whole);
+    let (hook, code) = c.run_stdin(
+        &[
+            "session",
+            "start",
+            "--hook",
+            "--budget",
+            &tree_tokens.to_string(),
+        ],
+        "{}",
+    );
+    assert_eq!(code, 0, "{hook}");
+    assert!(hook.contains("WRITE AT THESE SEAMS"), "{hook}");
+    assert!(!hook.contains("trimmed"), "{hook}");
+    assert!(!hook.contains("over budget"), "{hook}");
+    assert!(section(&hook, "BORN FROM HERE"), "{hook}");
+    assert!(section(&hook, "INVARIANTS OF THIS WORK"), "{hook}");
+    assert_eq!(tokens_of_footer(&hook), tree_tokens, "{hook}");
+}

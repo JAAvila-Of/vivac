@@ -1653,6 +1653,7 @@ fifty
 fight
 fighting
 fights
+figure
 file
 filed
 filename
@@ -1932,6 +1933,7 @@ guess
 guessed
 guesses
 guessing
+guidance
 gutter
 gutters
 h

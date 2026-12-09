@@ -328,7 +328,9 @@ brought the path they share. `check --gates` widens the
 invariants from this tree to every tree on the machine that nobody has opened,
 because a tree nobody opens is where an invariant goes to break quietly; one
 that keeps what it knows to itself is counted, not read. And
-`open --all` drops the cap, for the times you do want the whole wall.
+`open --all` drops the cap, for the times you do want the whole wall. `open
+--json` keeps the same cap: it returns `fronts`, `shown`, `total` and `by_kind`,
+and `--all` fills `fronts` with every one.
 
 `find --everywhere` asks every project on the machine, grouped by the project
 each answer comes from, and `why <id> --project <name>` opens one of those
