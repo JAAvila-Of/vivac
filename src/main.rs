@@ -271,6 +271,7 @@ const USAGE: &str = r#"vivac - provenance of work
           [--arm "<command>"]  what verifies a rule; vivac never runs it
           [--arm-dir <dir>]    where it runs, relative to where .vivac lives
           [--against "r12: <why>"]  on a decision: what it was judged against
+          [--pending]  on a finding: keep it open, it asks for something
     vivac done <id> ["<outcome>"] [--force]
     vivac note [<id>] "<note>"
     vivac block <id> [--off]
@@ -933,6 +934,7 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
             "against",
             "root",
             "supersedes",
+            "pending",
         ],
         "done" => &["force"],
         "abandon" => &["cascade", "rescue"],

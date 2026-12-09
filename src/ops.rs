@@ -1974,6 +1974,9 @@ pub fn done(ctx: &mut Ctx, p: params::Done) -> Result<Outcome, Failure> {
     })
 }
 
+/// What a finding that asked nothing is closed with, as `add` writes it.
+const RECORD_OUTCOME: &str = "Record: nothing was pending when it was written.";
+
 /// `add` — a node without touching the stack. It is how a tree that already
 /// existed elsewhere gets in, and how a finding hangs off something that is
 pub fn add(ctx: &mut Ctx, p: params::Add) -> Result<Outcome, Failure> {
@@ -2001,9 +2004,14 @@ pub fn add(ctx: &mut Ctx, p: params::Add) -> Result<Outcome, Failure> {
         Some(s) => Some(superseded_by(ctx, s, Some(kind), p.via_mcp)?),
         None => None,
     };
+    if p.pending && kind != Kind::Finding {
+        return Err(Failure::usage(
+            "--pending only applies to a finding: it keeps a finding open because it asks for something.",
+        ));
+    }
     let arms = arms_of(ctx, p.arms, p.arm_dir, kind, p.via_mcp)?;
     let against = against_of(ctx, p.against, kind)?;
-    let (ev, num, _, no_against) = born(
+    let (ev, num, id, no_against) = born(
         ctx,
         Born {
             title: &p.title,
@@ -2017,7 +2025,19 @@ pub fn add(ctx: &mut Ctx, p: params::Add) -> Result<Outcome, Failure> {
             against,
         },
     )?;
+    // A finding that asks nothing is a record: it is born closed, in the
+    // same write. Blocking its parent is asking for something.
+    let record = kind == Kind::Finding && !p.pending && !p.blocks;
     let mut evs = vec![ev];
+    if record {
+        evs.push(Body::StateChanged {
+            node: id,
+            state: State::Done,
+            outcome: RECORD_OUTCOME.to_string(),
+            forced: false,
+            until: None,
+        });
+    }
     if let Some(old) = &superseded {
         evs.push(superseded_event(old, kind, num));
     }
@@ -2028,6 +2048,14 @@ pub fn add(ctx: &mut Ctx, p: params::Add) -> Result<Outcome, Failure> {
             alias: n.alias(),
             title: n.title(&ctx.tree).to_string(),
         });
+    if record {
+        return Ok(Outcome::Recorded {
+            alias: format!("{}{}", kind.prefix(), num),
+            title: p.title,
+            parent: parent_info,
+            superseded: superseded.map(|v| outcome::SupersededNode { alias: v.alias() }),
+        });
+    }
     Ok(Outcome::Added {
         alias: format!("{}{}", kind.prefix(), num),
         title: p.title,

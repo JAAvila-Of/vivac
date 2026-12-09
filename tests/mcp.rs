@@ -184,11 +184,10 @@ fn vivac_rules_description_requires_approved_mapping_when_nothing_governs() {
     );
 }
 
-/// `d776`: a finding that asks nothing of anyone is a record, and the
-/// description says to close it right away rather than leave it sitting
-/// open.
+/// A finding that asks nothing of anyone is born closed as a record, and
+/// the description says so and names the argument that keeps one open.
 #[test]
-fn vivac_add_description_points_a_record_at_vivac_done() {
+fn vivac_add_description_says_a_finding_is_born_closed() {
     let c = seeded("add-record-schema");
     let mut s = hello(&c);
     let r = s.ask(r#"{"jsonrpc":"2.0","id":51,"method":"tools/list"}"#);
@@ -199,7 +198,7 @@ fn vivac_add_description_points_a_record_at_vivac_done() {
         .expect("vivac_add is in the tool list");
     let description = add_tool["description"].as_str().unwrap();
     assert!(
-        description.contains("close records immediately with vivac_done and a Record: outcome"),
+        description.contains("a finding is born closed as a record; pending keeps it open"),
         "{description}"
     );
     let properties = &add_tool["inputSchema"]["properties"];
@@ -219,6 +218,23 @@ fn vivac_add_description_points_a_record_at_vivac_done() {
             .contains("Parent node"),
         "{add_tool}"
     );
+}
+
+/// `add` of a finding answers `Recorded` unless `pending` keeps it open.
+#[test]
+fn a_finding_added_over_mcp_is_recorded_and_a_pending_one_is_added() {
+    let c = seeded("add-recorded");
+    let mut s = hello(&c);
+    let r = s.ask(
+        r#"{"jsonrpc":"2.0","id":52,"method":"tools/call","params":{"name":"vivac_add","arguments":{"title":"A leak","why":"seen","type":"finding"}}}"#,
+    );
+    let v: Value = serde_json::from_str(&text_of(&r)).unwrap();
+    assert_eq!(v["op"], "Recorded", "{v}");
+    let r = s.ask(
+        r#"{"jsonrpc":"2.0","id":53,"method":"tools/call","params":{"name":"vivac_add","arguments":{"title":"Another","why":"seen","type":"finding","pending":true}}}"#,
+    );
+    let v: Value = serde_json::from_str(&text_of(&r)).unwrap();
+    assert_eq!(v["op"], "Added", "{v}");
 }
 
 #[test]
@@ -1241,7 +1257,7 @@ fn power_is_an_unknown_argument_on_vivac_add_and_writes_nothing() {
     assert_eq!(
         text,
         "vivac_add does not take power.\n\n  \
-         It takes: title parent why type blocks ref governs arm arm_dir against root supersedes"
+         It takes: title parent why type blocks pending ref governs arm arm_dir against root supersedes"
     );
     assert_eq!(before, c.log(), "a refused vivac_add still wrote:\n{text}");
 }

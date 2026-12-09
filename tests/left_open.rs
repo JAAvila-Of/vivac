@@ -16,7 +16,15 @@ const HEADING: &str = "findings still open, born under it or named in it:";
 fn pop_lists_a_finding_born_under_the_task_it_closes() {
     let c = Sandbox::new_seeded("left-open-born");
     c.ok(&["push", "task", "--why", "w", "--root"]);
-    c.ok(&["add", "a leak", "--type", "finding", "--why", "seen"]);
+    c.ok(&[
+        "add",
+        "a leak",
+        "--type",
+        "finding",
+        "--why",
+        "seen",
+        "--pending",
+    ]);
     let out = c.ok(&["pop", "done with it"]);
     assert!(out.contains(HEADING), "{out}");
     assert!(out.contains("f2     a leak"), "{out}");
@@ -29,8 +37,24 @@ fn pop_lists_a_finding_born_under_the_task_it_closes() {
 fn pop_lists_a_finding_its_outcome_names() {
     let c = Sandbox::new_seeded("left-open-named");
     c.ok(&["push", "goal", "--why", "w", "--root"]);
-    c.ok(&["add", "undo lies", "--type", "finding", "--why", "seen"]);
-    c.ok(&["add", "unrelated", "--type", "finding", "--why", "seen"]);
+    c.ok(&[
+        "add",
+        "undo lies",
+        "--type",
+        "finding",
+        "--why",
+        "seen",
+        "--pending",
+    ]);
+    c.ok(&[
+        "add",
+        "unrelated",
+        "--type",
+        "finding",
+        "--why",
+        "seen",
+        "--pending",
+    ]);
     c.ok(&["push", "fix it", "--why", "w"]);
     let out = c.ok(&["pop", "fixed f2, and 3 more things"]);
     assert!(out.contains("f2     undo lies"), "{out}");
@@ -42,7 +66,15 @@ fn pop_lists_a_finding_its_outcome_names() {
 fn a_closed_finding_is_not_listed() {
     let c = Sandbox::new_seeded("left-open-closed");
     c.ok(&["push", "task", "--why", "w", "--root"]);
-    c.ok(&["add", "a leak", "--type", "finding", "--why", "seen"]);
+    c.ok(&[
+        "add",
+        "a leak",
+        "--type",
+        "finding",
+        "--why",
+        "seen",
+        "--pending",
+    ]);
     c.ok(&["done", "f2", "Settled by the patch"]);
     let out = c.ok(&["pop", "done"]);
     assert!(!out.contains(HEADING), "{out}");
@@ -54,7 +86,15 @@ fn a_closed_finding_is_not_listed() {
 fn parked_findings_and_other_kinds_are_left_out() {
     let c = Sandbox::new_seeded("left-open-kinds");
     c.ok(&["push", "task", "--why", "w", "--root"]);
-    c.ok(&["add", "later", "--type", "finding", "--why", "seen"]);
+    c.ok(&[
+        "add",
+        "later",
+        "--type",
+        "finding",
+        "--why",
+        "seen",
+        "--pending",
+    ]);
     c.ok(&["park", "f2", "not now"]);
     c.ok(&["add", "a subtask", "--why", "w"]);
     let out = c.ok(&["pop", "done"]);
@@ -66,8 +106,24 @@ fn parked_findings_and_other_kinds_are_left_out() {
 fn decide_lists_the_findings_it_names() {
     let c = Sandbox::new_seeded("left-open-decide");
     c.ok(&["push", "goal", "--why", "w", "--root"]);
-    c.ok(&["add", "first", "--type", "finding", "--why", "seen"]);
-    c.ok(&["add", "second", "--type", "finding", "--why", "seen"]);
+    c.ok(&[
+        "add",
+        "first",
+        "--type",
+        "finding",
+        "--why",
+        "seen",
+        "--pending",
+    ]);
+    c.ok(&[
+        "add",
+        "second",
+        "--type",
+        "finding",
+        "--why",
+        "seen",
+        "--pending",
+    ]);
     let out = c.ok(&[
         "decide",
         "undo only its own",
@@ -88,7 +144,15 @@ fn decide_lists_the_findings_it_names() {
 fn done_does_not_list_the_node_it_closes() {
     let c = Sandbox::new_seeded("left-open-self");
     c.ok(&["push", "task", "--why", "w", "--root"]);
-    c.ok(&["add", "a leak", "--type", "finding", "--why", "seen"]);
+    c.ok(&[
+        "add",
+        "a leak",
+        "--type",
+        "finding",
+        "--why",
+        "seen",
+        "--pending",
+    ]);
     let out = c.ok(&["done", "f2", "Record: f2 was measured"]);
     assert!(!out.contains(HEADING), "{out}");
 }
@@ -106,6 +170,7 @@ fn a_long_list_is_capped_and_counted() {
             "finding",
             "--why",
             "seen",
+            "--pending",
         ]);
     }
     let out = c.ok(&["pop", "done"]);

@@ -299,6 +299,14 @@ pub enum Outcome {
         /// `null` when it replaced none, as `Decided` has it.
         superseded: Option<SupersededNode>,
     },
+    /// A finding that asked nothing, born closed.
+    Recorded {
+        alias: String,
+        title: String,
+        parent: Option<AddedUnder>,
+        /// As on `Added`: always present, `null` when it replaced none.
+        superseded: Option<SupersededNode>,
+    },
     Noted {
         alias: String,
         /// The node's notes since something was last filed under it, set
@@ -658,6 +666,27 @@ fn text_in(o: &Outcome, form: Form) -> String {
             if *no_against {
                 no_against_lines(&mut lines, alias, form);
             }
+        }
+        Outcome::Recorded {
+            alias,
+            title,
+            parent,
+            superseded,
+        } => {
+            let where_at = match parent {
+                Some(p) => format!(" under {}", p.alias),
+                None => " (root)".to_string(),
+            };
+            lines.push(format!("  {alias}  {title}{where_at}  -> recorded"));
+            if let Some(s) = superseded {
+                lines.push(format!("        {} becomes superseded", s.alias));
+            }
+            lines.push(match form {
+                Form::Cli => "        it asks nothing; to keep one open:  --pending".to_string(),
+                Form::Tools => {
+                    "        it asks nothing; to keep one open:  pending: true".to_string()
+                }
+            });
         }
         Outcome::Noted {
             alias,

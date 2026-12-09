@@ -1199,7 +1199,7 @@ const CAPTURE_SEAMS: &[(&str, &str, &[&str], &str)] = &[
         "vivac_add  title, type: finding, why",
         &[
             "as you tell the person, one for each thing found",
-            "asks nothing? vivac_done it, outcome \"Record: ...\"",
+            "born as a closed record; pending: true opens it",
         ],
         "vivac_add",
     ),

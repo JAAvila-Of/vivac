@@ -192,6 +192,8 @@ pub struct Add {
     pub root: bool,
     /// See `Push::supersedes`.
     pub supersedes: Option<String>,
+    /// Only on a finding: keep it open, because it asks for something.
+    pub pending: bool,
 }
 
 impl Add {
@@ -215,6 +217,7 @@ impl Add {
             via_mcp: false,
             root: a.has("root"),
             supersedes: a.opt("supersedes").map(str::to_string),
+            pending: a.has("pending"),
         })
     }
 }

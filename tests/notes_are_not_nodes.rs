@@ -375,7 +375,7 @@ fn the_tool_texts_carry_the_new_sentences() {
     let add = description("vivac_add");
     for want in [
         "File a typed node without changing focus: findings, pending work or a branch of existing work.",
-        "close records immediately with vivac_done and a Record: outcome.",
+        "a finding is born closed as a record; pending keeps it open.",
     ] {
         assert!(add.contains(want), "{add}");
     }

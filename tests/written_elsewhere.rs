@@ -73,6 +73,7 @@ fn newest_first_three_named_and_the_rest_counted() {
             "w",
             "--parent",
             "1",
+            "--pending",
         ]);
     }
     c.ok(&["done", "f3", "Settled"]);
