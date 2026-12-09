@@ -332,3 +332,98 @@ fn closed_work_norms_are_not_brought() {
     assert!(!out.contains("Norm of branch B"), "{out}");
     assert!(!out.contains("norms of this work"), "{out}");
 }
+
+// Closing work, and `rules`.
+
+/// `two_branches` plus a norm under each branch and one with no parent.
+fn norms_everywhere(name: &str) -> Sandbox {
+    let s = two_branches(name);
+    root_norm(&s, "Holds for the whole project");
+    norm(&s, "Norm of branch A", "t2");
+    norm(&s, "Norm of branch B", "t3");
+    s
+}
+
+#[test]
+fn closing_work_lists_its_norms_in_work_scope() {
+    let s = norms_everywhere("scope-closing-lists");
+    let out = s.ok(&["done", "t2", "finished"]);
+    assert!(
+        out.contains("norms of this work, which stop reaching sessions now:"),
+        "{out}"
+    );
+    assert!(out.contains("Norm of branch A"), "{out}");
+    assert!(!out.contains("Norm of branch B"), "{out}");
+    assert!(
+        out.contains(
+            "one that holds for the whole project:  vivac add \"<title>\" --type constraint --root --supersedes c"
+        ),
+        "{out}"
+    );
+    // Closing it again says nothing new: it was already closed.
+    let again = s.ok(&["done", "t2", "again"]);
+    assert!(!again.contains("stop reaching sessions"), "{again}");
+}
+
+#[test]
+fn pop_lists_the_norms_of_the_work_it_closes() {
+    let s = norms_everywhere("scope-pop-lists");
+    let out = s.ok(&["pop", "finished"]);
+    assert!(out.contains("Norm of branch A"), "{out}");
+}
+
+#[test]
+fn closing_work_lists_nothing_in_legacy_scope() {
+    let s = norms_everywhere("scope-closing-legacy");
+    s.ok(&["scope", "legacy"]);
+    let out = s.ok(&["done", "t2", "finished"]);
+    assert!(!out.contains("stop reaching sessions"), "{out}");
+    assert!(!out.contains("Norm of branch A"), "{out}");
+}
+
+#[test]
+fn rules_groups_norms_by_scope() {
+    let s = norms_everywhere("scope-rules-groups");
+    s.ok(&["done", "t3", "finished"]);
+    let out = s.ok(&["rules"]);
+    let at = |needle: &str| {
+        out.find(needle)
+            .unwrap_or_else(|| panic!("{needle}:\n{out}"))
+    };
+    assert!(at("PROJECT NORMS") < at("Holds for the whole project"));
+    assert!(at("Holds for the whole project") < at("NORMS OF OPEN WORK"));
+    assert!(at("NORMS OF OPEN WORK") < at("Norm of branch A"));
+    assert!(at("Norm of branch A") < at("NORMS OF CLOSED WORK"));
+    assert!(at("NORMS OF CLOSED WORK") < at("Norm of branch B"));
+    assert!(!out.contains("INVARIANTS"), "{out}");
+}
+
+#[test]
+fn rules_in_legacy_scope_keeps_one_invariants_group() {
+    let s = norms_everywhere("scope-rules-legacy");
+    s.ok(&["scope", "legacy"]);
+    let out = s.ok(&["rules"]);
+    assert!(out.contains("INVARIANTS"), "{out}");
+    assert!(!out.contains("PROJECT NORMS"), "{out}");
+    let json: serde_json::Value = serde_json::from_str(&s.ok(&["rules", "--json"])).unwrap();
+    assert!(json["invariants"][0].get("scope").is_none(), "{json}");
+}
+
+#[test]
+fn rules_json_marks_each_scope() {
+    let s = norms_everywhere("scope-rules-json");
+    s.ok(&["done", "t3", "finished"]);
+    let json: serde_json::Value = serde_json::from_str(&s.ok(&["rules", "--json"])).unwrap();
+    let scope_of = |title: &str| {
+        json["invariants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["title"] == title)
+            .unwrap_or_else(|| panic!("{title} is not in {json}"))["scope"]
+            .clone()
+    };
+    assert_eq!(scope_of("Holds for the whole project"), "project");
+    assert_eq!(scope_of("Norm of branch A"), "work");
+    assert_eq!(scope_of("Norm of branch B"), "closed_work");
+}

@@ -288,6 +288,10 @@ pub enum Outcome {
         parent: Option<PoppedTo>,
         /// `d926`. Always present; `[]` when nothing was left open.
         left_open: Vec<LeftOpen>,
+        /// The norms of the work this close ended, in a tree that scopes its
+        /// norms by work: they stop reaching sessions now. Absent otherwise.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        expiring_norms: Vec<NormRow>,
         /// `d937`. Absent unless this close crossed a multiple of 25 changes.
         #[serde(skip_serializing_if = "Option::is_none")]
         asks_for_next: Option<AsksForNext>,
@@ -296,6 +300,9 @@ pub enum Outcome {
         closed: Closed,
         /// `d926`. Always present; `[]` when nothing was left open.
         left_open: Vec<LeftOpen>,
+        /// As on `Popped`.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        expiring_norms: Vec<NormRow>,
         /// `d937`. Absent unless this close crossed a multiple of 25 changes.
         #[serde(skip_serializing_if = "Option::is_none")]
         asks_for_next: Option<AsksForNext>,
@@ -540,6 +547,26 @@ fn norms_lines(out: &mut Vec<String>, norms: &[NormRow]) {
     }
 }
 
+fn expiring_norms_lines(out: &mut Vec<String>, norms: &[NormRow], form: Form) {
+    let Some(first) = norms.first() else {
+        return;
+    };
+    out.push("        norms of this work, which stop reaching sessions now:".to_string());
+    for n in norms {
+        out.push(format!("          {:<6} {}", n.alias, n.title));
+    }
+    out.push(match form {
+        Form::Cli => format!(
+            "        one that holds for the whole project:  vivac add \"<title>\" --type constraint --root --supersedes {}",
+            first.alias
+        ),
+        Form::Tools => format!(
+            "        one that holds for the whole project:  vivac_add  title, type: constraint, root: true, supersedes: {}",
+            first.alias
+        ),
+    });
+}
+
 fn asks_for_next_lines(out: &mut Vec<String>, ask: &Option<AsksForNext>, form: Form) {
     let Some(ask) = ask else {
         return;
@@ -646,10 +673,12 @@ fn text_in(o: &Outcome, form: Form) -> String {
             closed,
             parent,
             left_open,
+            expiring_norms,
             asks_for_next,
         } => {
             closed_lines(&mut lines, closed);
             left_open_lines(&mut lines, left_open, form);
+            expiring_norms_lines(&mut lines, expiring_norms, form);
             match parent {
                 Some(p) => {
                     lines.push(format!("  back to {}  {}", p.alias, p.title));
@@ -665,10 +694,12 @@ fn text_in(o: &Outcome, form: Form) -> String {
         Outcome::Done {
             closed,
             left_open,
+            expiring_norms,
             asks_for_next,
         } => {
             closed_lines(&mut lines, closed);
             left_open_lines(&mut lines, left_open, form);
+            expiring_norms_lines(&mut lines, expiring_norms, form);
             asks_for_next_lines(&mut lines, asks_for_next, form);
         }
         Outcome::Added {

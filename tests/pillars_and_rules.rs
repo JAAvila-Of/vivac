@@ -373,6 +373,8 @@ fn an_empty_arm_is_refused_and_writes_nothing() {
 #[test]
 fn rules_orders_pillars_by_number_and_groups_correctly() {
     let c = governed("order");
+    // `rules` shows one INVARIANTS group in legacy scope.
+    c.ok(&["scope", "legacy"]);
     let out = c.ok(&["rules"]);
 
     assert!(out.contains("PILLARS"), "{out}");
@@ -460,6 +462,8 @@ fn rules_hints_at_the_second_map_when_nothing_governs() {
 #[test]
 fn rules_hints_at_the_second_map_when_only_invariants_exist() {
     let c = Sandbox::new_seeded("hint-invariants-only");
+    // `rules` shows one INVARIANTS group in legacy scope.
+    c.ok(&["scope", "legacy"]);
     c.ok(&[
         "add",
         "Never pass raw prose through a shell",

@@ -1619,6 +1619,35 @@ pub fn push(ctx: &mut Ctx, p: params::Push) -> Result<Outcome, Failure> {
     })
 }
 
+/// The norms that stop reaching sessions because `num` was just closed, in a
+/// tree that scopes its norms by work: the open ones hanging directly from
+/// it. A norm under a subtask that is still open lives on, and so does one
+/// whose parent was closed before this call. Nothing for a close that wrote
+/// nothing, and nothing in a `legacy` tree, where a closed parent changes
+/// no norm's reach.
+fn expiring_norms(tree: &Tree, num: u64, closed: &outcome::Closed) -> Vec<outcome::NormRow> {
+    if tree.scope() != crate::event::Scope::Work
+        || closed.already.is_some()
+        || closed.still_standing.is_some()
+    {
+        return Vec::new();
+    }
+    let mut found: Vec<&Node> = tree
+        .children(num)
+        .into_iter()
+        .filter(|n| n.kind == Kind::Constraint && n.state.is_open())
+        .filter(|n| tree.norm_place(n) == crate::model::NormPlace::ClosedWork)
+        .collect();
+    found.sort_by_key(|n| n.num);
+    found
+        .into_iter()
+        .map(|n| outcome::NormRow {
+            alias: n.alias(),
+            title: n.title(tree).to_string(),
+        })
+        .collect()
+}
+
 /// The open norms hanging directly from a node that joined the focus line
 /// with this move and was not on it before, leaving out the ones whose work
 /// is closed. The difference between the two lines, so it needs no memory of
@@ -1736,10 +1765,12 @@ pub fn pop(ctx: &mut Ctx, p: params::Pop) -> Result<Outcome, Failure> {
     // Read after both emits: the close and then the stop. A `--next` makes
     // the stop a spoken one, which starts the count over.
     let asks_for_next = asks_for_next(&ctx.tree, &closed);
+    let expiring_norms = expiring_norms(&ctx.tree, focus.num, &closed);
     Ok(Outcome::Popped {
         closed,
         parent,
         left_open: left,
+        expiring_norms,
         asks_for_next,
     })
 }
@@ -1997,9 +2028,11 @@ pub fn done(ctx: &mut Ctx, p: params::Done) -> Result<Outcome, Failure> {
     let left = left_open(&ctx.tree, Some(n.num), &n.refs(&ctx.tree), &p.outcome);
     let closed = close_node(ctx, &n, &p.outcome, p.force, true)?;
     let asks_for_next = asks_for_next(&ctx.tree, &closed);
+    let expiring_norms = expiring_norms(&ctx.tree, n.num, &closed);
     Ok(Outcome::Done {
         closed,
         left_open: left,
+        expiring_norms,
         asks_for_next,
     })
 }
