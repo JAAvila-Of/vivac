@@ -285,9 +285,9 @@ context. Waiting for the native worker and collecting its result use the
 attempt's remaining deadline, while every native read and write uses the shared
 three-second native deadline that starts at the connection to the agent, as the
 [team signing protocol](LINUX-TEAM-SIGNING.md#one-request-per-connection) specifies.
-Today only the identity list honors it: the signer sets three seconds per read and
-per write, so a reply sent in pieces can hold the attempt until the attempt's own
-deadline. The shared deadline replaces that with the team signing implementation.
+The signer receives that deadline from the identity list and connects, reads and
+writes without blocking against it, so a reply sent in pieces ends when the
+deadline does, not when the attempt's does.
 Extracting the result requires a joined worker and a published request in the same
 ready epoch. Closing or changing the epoch refuses extraction through this
 path, including a result waiting to be taken. It checks the signature against
