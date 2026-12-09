@@ -4097,6 +4097,7 @@ waited
 waitid
 waiting
 waits
+wakes
 wal
 walk
 walking

@@ -362,8 +362,120 @@ fn open_json_on_empty_tree() {
         let v: serde_json::Value = serde_json::from_str(&c.ok(args)).unwrap();
         assert_eq!(
             v,
-            serde_json::json!({"fronts": [], "shown": 0, "total": 0, "by_kind": {}}),
+            serde_json::json!({"fronts": [], "shown": 0, "total": 0, "dormant": 0, "by_kind": {}}),
             "{v}"
         );
     }
+}
+
+/// A goal with two tasks: `t2` untouched since January, `t3` touched in
+/// the middle of February. Read as of the first of March, the first is
+/// dormant (59 days) and the second is not (9).
+fn goal_with_one_dormant_task(name: &str) -> Sandbox {
+    let c = Sandbox::new_seeded(name);
+    c.ok(&["push", "Root", "--why", "it is needed"]);
+    c.ok(&["add", "Old work", "--parent", "1", "--why", "w"]);
+    c.ok(&["add", "Fresh work", "--parent", "1", "--why", "w"]);
+    c.stamp_events(None, "2026-01-01T12:00:00Z");
+    c.ok(&["note", "t3", "still going"]);
+    c.stamp_last("2026-02-20T12:00:00Z");
+    c
+}
+
+const AS_OF: &str = "2026-03-01";
+
+#[test]
+fn open_hides_dormant_fronts_and_counts_them() {
+    let c = goal_with_one_dormant_task("dormant-hidden");
+    let s = c.ok(&["open", "--now", AS_OF]);
+    assert_eq!(aliases(&s), vec!["t3"], "{s}");
+    assert!(s.contains("1 open front, 1 dormant"), "{s}");
+    assert!(
+        s.contains("  1 dormant, untouched for 30 days or more:  vivac open --dormant"),
+        "{s}"
+    );
+    // Without dormant fronts, the header and the footer are as they were.
+    let fresh = c.ok(&["open", "--now", "2026-01-15"]);
+    assert!(fresh.contains("2 open fronts"), "{fresh}");
+    assert!(!fresh.contains("dormant"), "{fresh}");
+}
+
+#[test]
+fn open_dormant_lists_only_them() {
+    let c = goal_with_one_dormant_task("dormant-only");
+    let s = c.ok(&["open", "--dormant", "--now", AS_OF]);
+    assert_eq!(aliases(&s), vec!["t2"], "{s}");
+}
+
+#[test]
+fn open_all_marks_them() {
+    let c = goal_with_one_dormant_task("dormant-all");
+    let s = c.ok(&["open", "--all", "--now", AS_OF]);
+    assert_eq!(aliases(&s), vec!["t3", "t2"], "{s}");
+    let row = |alias: &str| {
+        s.lines()
+            .find(|l| l.trim_start().starts_with(alias))
+            .unwrap()
+            .to_string()
+    };
+    assert!(row("t2").contains("dormant"), "{s}");
+    assert!(!row("t3").contains("dormant"), "{s}");
+}
+
+/// A parent that was touched keeps being the leaf when everything under it
+/// has gone quiet: the work is still open, and it is the parent's.
+#[test]
+fn a_parent_of_only_dormant_children_is_an_active_leaf() {
+    let c = Sandbox::new_seeded("dormant-parent");
+    c.ok(&["push", "Root", "--why", "it is needed"]);
+    c.ok(&["add", "Parent", "--parent", "1", "--why", "w"]);
+    c.ok(&["add", "Child", "--parent", "2", "--why", "w"]);
+    c.stamp_events(None, "2026-01-01T12:00:00Z");
+    c.ok(&["note", "t2", "back on it"]);
+    c.stamp_last("2026-02-20T12:00:00Z");
+    let s = c.ok(&["open", "--now", AS_OF]);
+    assert_eq!(aliases(&s), vec!["t2"], "{s}");
+    let asleep = c.ok(&["open", "--dormant", "--now", AS_OF]);
+    assert_eq!(aliases(&asleep), vec!["t3"], "{asleep}");
+}
+
+#[test]
+fn a_note_wakes_a_dormant_front() {
+    let c = goal_with_one_dormant_task("dormant-wakes");
+    let before = c.ok(&["open", "--now", AS_OF]);
+    assert!(!aliases(&before).contains(&"t2"), "{before}");
+    c.ok(&["note", "t2", "back on it"]);
+    c.stamp_last("2026-02-25T12:00:00Z");
+    let after = c.ok(&["open", "--now", AS_OF]);
+    assert!(aliases(&after).contains(&"t2"), "{after}");
+    assert!(!after.contains("dormant"), "{after}");
+}
+
+#[test]
+fn open_json_counts_dormant_apart() {
+    let c = goal_with_one_dormant_task("dormant-json");
+    let v: serde_json::Value =
+        serde_json::from_str(&c.ok(&["open", "--json", "--now", AS_OF])).unwrap();
+    assert_eq!(v["total"], 1, "{v}");
+    assert_eq!(v["shown"], 1, "{v}");
+    assert_eq!(v["dormant"], 1, "{v}");
+    assert_eq!(v["by_kind"], serde_json::json!({"task": 1}), "{v}");
+    assert_eq!(v["fronts"][0]["alias"], "t3", "{v}");
+    let all: serde_json::Value =
+        serde_json::from_str(&c.ok(&["open", "--json", "--all", "--now", AS_OF])).unwrap();
+    assert_eq!(all["total"], 2, "{all}");
+    assert_eq!(all["dormant"], 1, "{all}");
+    assert_eq!(all["fronts"][1]["alias"], "t2", "{all}");
+    assert_eq!(all["fronts"][1]["dormant"], true, "{all}");
+    assert!(all["fronts"][0].get("dormant").is_none(), "{all}");
+}
+
+/// `--dormant` is the text listing of what the count names: it has no JSON
+/// shape of its own, and a flag that is silently ignored is refused.
+#[test]
+fn dormant_with_json_is_refused() {
+    let c = goal_with_one_dormant_task("dormant-json-refused");
+    let (out, code) = c.run(&["open", "--dormant", "--json", "--now", AS_OF]);
+    assert_ne!(code, 0, "{out}");
+    assert!(out.contains("--dormant"), "{out}");
 }

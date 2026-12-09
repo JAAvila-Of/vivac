@@ -168,7 +168,6 @@ pub struct Node {
 }
 
 /// Days a front can go untouched before it stops counting as open work.
-#[allow(dead_code)]
 pub(crate) const DORMANT_DAYS: u64 = 30;
 
 impl Node {
@@ -244,14 +243,12 @@ impl Node {
     pub fn opened<'t>(&self, tree: &'t Tree) -> &'t str {
         tree.text(self.opened)
     }
-    #[allow(dead_code)]
     pub fn touched<'t>(&self, tree: &'t Tree) -> &'t str {
         tree.text(self.touched)
     }
     /// An open front nobody has touched for [`DORMANT_DAYS`] days. Goals,
     /// anything that blocks its parent and anything that is not active
     /// (parked work is `Suspended`) never sleep.
-    #[allow(dead_code)]
     pub fn is_dormant(&self, tree: &Tree, now: &str) -> bool {
         self.is_front()
             && self.kind != Kind::Goal

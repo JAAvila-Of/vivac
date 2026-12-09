@@ -28,6 +28,7 @@ use std::collections::HashMap;
 pub(crate) const SWITCHES: &[&str] = &[
     "blocks",
     "pending",
+    "dormant",
     "root",
     "hook",
     "json",

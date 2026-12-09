@@ -2084,3 +2084,27 @@ fn hook_guidance_does_not_count_against_the_budget() {
     assert!(section(&hook, "INVARIANTS OF THIS WORK"), "{hook}");
     assert_eq!(tokens_of_footer(&hook), tree_tokens, "{hook}");
 }
+
+/// What has been quiet for thirty days is neither listed under BORN FROM
+/// HERE nor counted in its "more" lines: it gets a line of its own.
+#[test]
+fn born_from_here_leaves_dormant_out_and_counts_them() {
+    let c = Sandbox::new_seeded("born-dormant");
+    c.ok(&["push", "Root", "--why", "it is needed"]);
+    c.ok(&["add", "Old work", "--parent", "1", "--why", "w"]);
+    c.ok(&["add", "Old detail", "--parent", "2", "--why", "w"]);
+    c.ok(&["add", "Fresh work", "--parent", "1", "--why", "w"]);
+    c.stamp_events(None, "2026-01-01T12:00:00Z");
+    c.ok(&["note", "t4", "still going"]);
+    c.stamp_last("2026-02-20T12:00:00Z");
+    let b = c.ok(&["brief", "--now", "2026-03-01"]);
+    let rows = born_rows(&b);
+    assert_eq!(rows.len(), 2, "{b}");
+    assert!(rows[0].contains("Fresh work"), "{b}");
+    assert_eq!(
+        rows[1], "    + 1 dormant here or below   vivac open --dormant",
+        "{b}"
+    );
+    assert!(!b.contains("Old work  "), "{b}");
+    assert!(!b.contains("further down"), "{b}");
+}

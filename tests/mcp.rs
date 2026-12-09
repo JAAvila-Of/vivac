@@ -754,6 +754,24 @@ fn open_lists_the_fronts() {
     assert!(!v["fronts"].as_array().unwrap().is_empty(), "{v}");
 }
 
+/// What has gone thirty days without a touch is counted apart from the
+/// open fronts, and the same count comes out of the CLI.
+#[test]
+fn vivac_open_counts_dormant_apart() {
+    let c = seeded("open-dormant");
+    c.stamp_events(None, "2026-01-01T12:00:00Z");
+    c.ok(&["add", "Fresh", "--why", "w", "--type", "task"]);
+    let mut s = hello(&c);
+    let r = s.ask(
+        r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"vivac_open","arguments":{}}}"#,
+    );
+    let v: Value = serde_json::from_str(&text_of(&r)).unwrap();
+    assert_eq!(v["dormant"], 1, "{v}");
+    assert_eq!(v["total"], 1, "{v}");
+    let cli: Value = serde_json::from_str(&c.ok(&["open", "--json"])).unwrap();
+    assert_eq!(v, cli);
+}
+
 /// Without arguments the tool returns the first ten and the counts, as
 /// `open --json` does; `all` returns every front.
 #[test]

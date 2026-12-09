@@ -302,7 +302,10 @@ const USAGE: &str = r#"vivac - provenance of work
                                               every note
                                               --only: the node alone
     vivac tree [id] [--all]                   the tree, with false closes marked
-    vivac open [--all]                        open fronts and their lineage
+    vivac open [--all] [--dormant] [--now <date>]
+                                              open fronts and their lineage
+                                              --dormant: fronts untouched
+                                              for 30 days or more
     vivac find "<text>" [--everywhere]        every node whose words match
                                               --everywhere: every project
                                               the registry knows
@@ -983,7 +986,7 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
         // is what let the brief claim it for two releases.
         // `open` also takes `--all`, the same escape hatch `tree` gives the
         // list it caps (`d383`): the cap must never cost access to the rest.
-        "open" => &["json", "all"],
+        "open" => &["json", "all", "now", "dormant"],
         // `--lanes` is `stack`'s own, `t594` §5.5: every lane's own
         // stack, not only this folder's, is nothing the other reads in
         // this arm take.

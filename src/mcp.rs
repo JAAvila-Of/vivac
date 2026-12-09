@@ -1151,7 +1151,11 @@ fn call(project: &mut Project, params: &Value) -> Result<String, Failure> {
                 }
             }
         }
-        "vivac_open" => pretty(render::open_view(&project.current()?.tree, a.bool("all"))),
+        "vivac_open" => pretty(render::open_view(
+            &project.current()?.tree,
+            a.bool("all"),
+            &crate::clock::now_rfc3339(),
+        )),
         "vivac_rules" => pretty(render::rules_data(&project.current()?.tree)),
         "vivac_push" => {
             let title = a.str("title").ok_or_else(|| missing("title"))?.to_string();
