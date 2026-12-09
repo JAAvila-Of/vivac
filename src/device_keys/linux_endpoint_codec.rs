@@ -142,6 +142,109 @@ impl TranscriptData {
     }
 }
 
+/// The first eight bytes of every team signing frame.
+pub const TEAM_MAGIC: &[u8; 8] = b"VVTS01\0\0";
+/// The first eight bytes of every endpoint proof frame.
+pub const PROOF_MAGIC: &[u8; 8] = MAGIC;
+const TEAM_HEADER: usize = 16;
+const TEAM_REQUEST: u8 = 1;
+const TEAM_SIGNATURE: u8 = 2;
+const TEAM_CLIENT: u8 = 1;
+const TEAM_CUSTODIAN: u8 = 2;
+/// The device table's codes, and the root table's one code.
+pub const DEVICE_CODES: std::ops::RangeInclusive<u8> = 1..=6;
+pub const ROOT_CODE: u8 = 16;
+/// The shortest and longest message any table admits: a bootstrap candidate
+/// and a credential revocation.
+const SHORTEST_MESSAGE: usize = 66;
+const LONGEST_MESSAGE: usize = 258;
+/// The longest first packet a custodian accepts: a request with the longest
+/// message. Every endpoint proof challenge is shorter.
+pub const LONGEST_FIRST_PACKET: usize = TEAM_HEADER + LONGEST_MESSAGE;
+pub const TEAM_SIGNATURE_BYTES: usize = TEAM_HEADER + 64;
+
+fn team_header(kind: u8, role: u8, code: u8, length: usize) -> io::Result<[u8; TEAM_HEADER]> {
+    require(length <= u16::MAX as usize)?;
+    let mut bytes = [0; TEAM_HEADER];
+    bytes[..8].copy_from_slice(TEAM_MAGIC);
+    bytes[8] = 1;
+    bytes[9] = kind;
+    bytes[10] = role;
+    bytes[11] = code;
+    bytes[14..].copy_from_slice(&(length as u16).to_be_bytes());
+    Ok(bytes)
+}
+
+fn known_code(code: u8) -> bool {
+    DEVICE_CODES.contains(&code) || code == ROOT_CODE
+}
+
+/// One signature request: a purpose code and the message, still undecoded.
+/// The frame says nothing about whether the message is valid; the signer
+/// decodes it under its own table.
+#[derive(Debug, Eq, PartialEq)]
+pub struct TeamRequestFrame {
+    pub code: u8,
+    pub message: Vec<u8>,
+}
+
+impl TeamRequestFrame {
+    pub fn encode(&self) -> io::Result<Vec<u8>> {
+        require(
+            known_code(self.code)
+                && (SHORTEST_MESSAGE..=LONGEST_MESSAGE).contains(&self.message.len()),
+        )?;
+        let mut bytes =
+            team_header(TEAM_REQUEST, TEAM_CLIENT, self.code, self.message.len())?.to_vec();
+        bytes.extend_from_slice(&self.message);
+        Ok(bytes)
+    }
+
+    pub fn decode(bytes: &[u8]) -> io::Result<Self> {
+        require(bytes.len() >= TEAM_HEADER && bytes.len() <= LONGEST_FIRST_PACKET)?;
+        let code = bytes[11];
+        let length = u16::from_be_bytes([bytes[14], bytes[15]]) as usize;
+        require(known_code(code) && length == bytes.len() - TEAM_HEADER)?;
+        require(bytes[..TEAM_HEADER] == team_header(TEAM_REQUEST, TEAM_CLIENT, code, length)?)?;
+        require((SHORTEST_MESSAGE..=LONGEST_MESSAGE).contains(&length))?;
+        Ok(Self {
+            code,
+            message: bytes[TEAM_HEADER..].to_vec(),
+        })
+    }
+}
+
+/// The custodian's one reply: the request's code and the raw signature.
+#[derive(Debug, Eq, PartialEq)]
+pub struct TeamSignatureFrame {
+    pub code: u8,
+    pub signature: [u8; 64],
+}
+
+impl TeamSignatureFrame {
+    pub fn encode(&self) -> io::Result<[u8; TEAM_SIGNATURE_BYTES]> {
+        require(known_code(self.code))?;
+        let mut bytes = [0; TEAM_SIGNATURE_BYTES];
+        bytes[..TEAM_HEADER].copy_from_slice(&team_header(
+            TEAM_SIGNATURE,
+            TEAM_CUSTODIAN,
+            self.code,
+            64,
+        )?);
+        bytes[TEAM_HEADER..].copy_from_slice(&self.signature);
+        Ok(bytes)
+    }
+
+    /// Accepts only a reply to a request with `code`.
+    pub fn decode(bytes: &[u8], code: u8) -> io::Result<Self> {
+        require(known_code(code) && bytes.len() == TEAM_SIGNATURE_BYTES)?;
+        require(bytes[..TEAM_HEADER] == team_header(TEAM_SIGNATURE, TEAM_CUSTODIAN, code, 64)?)?;
+        let mut signature = [0; 64];
+        signature.copy_from_slice(&bytes[TEAM_HEADER..]);
+        Ok(Self { code, signature })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -451,5 +554,121 @@ mod tests {
         let mut data = transcript();
         data.custodian.2 += 1;
         assert!(data.encode().is_err());
+    }
+
+    fn request() -> TeamRequestFrame {
+        TeamRequestFrame {
+            code: 1,
+            message: vec![7; SHORTEST_MESSAGE],
+        }
+    }
+
+    #[test]
+    fn team_frames_match_their_canonical_headers() {
+        let bytes = request().encode().unwrap();
+        assert_eq!(bytes.len(), 82);
+        assert_eq!(hex(&bytes[..16]), "56565453303100000101010100000042");
+        assert_eq!(TeamRequestFrame::decode(&bytes).unwrap(), request());
+        let signature = TeamSignatureFrame {
+            code: 4,
+            signature: [9; 64],
+        };
+        let wire = signature.encode().unwrap();
+        assert_eq!(hex(&wire[..16]), "56565453303100000102020400000040");
+        assert_eq!(TeamSignatureFrame::decode(&wire, 4).unwrap(), signature);
+    }
+
+    #[test]
+    fn team_requests_span_the_shortest_to_the_longest_message() {
+        for (length, accepted) in [
+            (SHORTEST_MESSAGE - 1, false),
+            (SHORTEST_MESSAGE, true),
+            (LONGEST_MESSAGE, true),
+            (LONGEST_MESSAGE + 1, false),
+        ] {
+            let frame = TeamRequestFrame {
+                code: 6,
+                message: vec![1; length],
+            };
+            assert_eq!(frame.encode().is_ok(), accepted, "{length}");
+            let mut bytes = team_header(1, 1, 6, length).unwrap().to_vec();
+            bytes.extend(vec![1; length]);
+            assert_eq!(
+                TeamRequestFrame::decode(&bytes).is_ok(),
+                accepted,
+                "{length}"
+            );
+        }
+        assert_eq!(LONGEST_FIRST_PACKET, 274);
+    }
+
+    #[test]
+    fn team_requests_refuse_every_other_header() {
+        let good = request().encode().unwrap();
+        let mut cases = Vec::new();
+        for (index, value) in [
+            (0, b'X'),
+            (6, 1),
+            (8, 2),
+            (9, 2),
+            (10, 2),
+            (11, 0),
+            (11, 7),
+            (11, 15),
+            (11, 17),
+            (12, 1),
+            (13, 1),
+            (15, 0x41),
+            (15, 0x43),
+        ] {
+            let mut bytes = good.clone();
+            bytes[index] = value;
+            cases.push(bytes);
+        }
+        let mut short = good.clone();
+        short.pop();
+        cases.push(short);
+        let mut long = good.clone();
+        long.push(7);
+        cases.push(long);
+        cases.push(good[..15].to_vec());
+        for bytes in cases {
+            assert!(TeamRequestFrame::decode(&bytes).is_err(), "{}", hex(&bytes));
+        }
+        for code in DEVICE_CODES.chain([ROOT_CODE]) {
+            let mut bytes = good.clone();
+            bytes[11] = code;
+            assert_eq!(TeamRequestFrame::decode(&bytes).unwrap().code, code);
+        }
+    }
+
+    #[test]
+    fn team_signatures_refuse_another_code_length_kind_or_role() {
+        let wire = TeamSignatureFrame {
+            code: 2,
+            signature: [9; 64],
+        }
+        .encode()
+        .unwrap();
+        assert!(TeamSignatureFrame::decode(&wire, 3).is_err());
+        assert!(TeamSignatureFrame::decode(&wire[..79], 2).is_err());
+        let mut long = wire.to_vec();
+        long.push(0);
+        assert!(TeamSignatureFrame::decode(&long, 2).is_err());
+        for (index, value) in [(9, 1), (10, 1), (15, 63), (14, 1), (12, 1), (8, 2)] {
+            let mut bytes = wire;
+            bytes[index] = value;
+            assert!(TeamSignatureFrame::decode(&bytes, 2).is_err(), "{index}");
+        }
+    }
+
+    #[test]
+    fn a_proof_challenge_and_a_team_request_differ_in_their_first_eight_bytes() {
+        let challenge = ChallengeFrame { nonce: [1; 32] }.encode().unwrap();
+        assert!(challenge.starts_with(PROOF_MAGIC));
+        assert!(!challenge.starts_with(TEAM_MAGIC));
+        assert!(TeamRequestFrame::decode(&challenge).is_err());
+        let request = request().encode().unwrap();
+        assert!(ChallengeFrame::decode(&request).is_err());
     }
 }

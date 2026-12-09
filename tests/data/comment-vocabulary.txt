@@ -786,6 +786,7 @@ commands
 comment
 comments
 commit
+commitment
 commits
 committed
 committer
@@ -855,6 +856,7 @@ confused
 conjuring
 connect
 connected
+connecting
 connection
 connections
 connector
@@ -1003,6 +1005,8 @@ curl
 current
 currently
 curve
+custodian
+custodies
 custody
 custom
 cut
@@ -1061,6 +1065,7 @@ declare
 declared
 declares
 declaring
+decode
 decoded
 decoder
 decodes
@@ -3308,6 +3313,7 @@ providers
 provides
 proving
 provisional
+provisioned
 provisioning
 provoke
 proxy
@@ -3611,6 +3617,7 @@ renderers
 rendering
 renderings
 renders
+renew
 renewing
 renounced
 reopen
@@ -4020,6 +4027,7 @@ shuffled
 shunted
 shut
 shutdown
+shuts
 sibling
 siblings
 sid
@@ -4710,6 +4718,7 @@ unconditional
 unconditionally
 unconfirmed
 undeclared
+undecoded
 under
 undercounted
 undercounts

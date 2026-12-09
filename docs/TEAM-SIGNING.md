@@ -13,9 +13,10 @@ signing six team messages, and an organization root key signing one.
 the closed domain scan) is in `vivac-team-core`. Windows and macOS custody implement
 this contract: the root package, typed signing with the device and root keys, the
 self-binding against the authenticated payload, the root receipt and the vectors
-below. **What remains.** The Linux signing protocol and root credential; the product
-signer that replaces the team client's laboratory signer; and the commands that
-create and use a root package, which arrive with `vivac team`.
+below. Linux implements the [signing protocol](LINUX-TEAM-SIGNING.md) for the
+device key. **What remains.** The Linux root credential; the product signer that
+replaces the team client's laboratory signer; and the commands that create and use
+a root package, which arrive with `vivac team`.
 
 The three platforms are covered together. Windows and macOS keep their existing
 custody and add a separate root package. Linux adds a

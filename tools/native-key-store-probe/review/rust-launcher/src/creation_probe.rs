@@ -266,11 +266,13 @@ pub fn run() -> io::Result<()> {
     let mut session = NativeSession::new(owner, agent.token, loader, lease, retained, args.socket)?;
     let challenge = LocalCreationChallenge::issue(&record)?;
     let gate = session.gate();
-    let signer = session.creation_identity(&challenge).and_then(|identity| {
-        session
-            .signer(identity)
-            .map_err(|_| CreationIdentityError::Unavailable)
-    });
+    let signer = session
+        .creation_identity(&challenge)
+        .and_then(|(identity, deadline)| {
+            session
+                .signer(identity, deadline)
+                .map_err(|_| CreationIdentityError::Unavailable)
+        });
     let identity = NativeIdentity {
         agent_pid: agent.pid,
         loader_pid: loader_receipt.pid,

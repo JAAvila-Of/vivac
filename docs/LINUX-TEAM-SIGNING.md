@@ -6,8 +6,15 @@ session for one signature over a team message, under the
 in the Linux account store. It reuses the
 [endpoint locator and listener](LINUX-CUSTODY-IPC.md#candidate-independent-verifier-rendezvous)
 and leaves the [endpoint proof](LINUX-ENDPOINT-PROOF.md) frames and the 112-byte
-[control frame](LINUX-CUSTODY-IPC.md#fixed-control-frame) unchanged. Nothing here is
-implemented yet; it is written for review first.
+[control frame](LINUX-CUSTODY-IPC.md#fixed-control-frame) unchanged.
+
+**What is implemented.** The frames, the selection by first packet, the custodian
+and the client for the device table (codes 1 to 6), and the shared native
+deadline, for team signatures and endpoint proofs alike. **What remains.** The
+organization root key in the account store, with code 16 and the `linux-root-lab`
+feature; until it exists every code 16 request refuses, since no session holds a
+root credential. The team client's product signer calls this client when it
+replaces the laboratory signer.
 
 ## Authority
 
@@ -93,10 +100,10 @@ signature, shares a single three-second deadline that starts at the connection t
 the agent; the identity-list connection and the rest of the exchange share that same
 deadline. Every read and write uses what remains of it, and a reply that arrives in
 pieces does not renew it. Waiting for the native worker uses the attempt's deadline,
-which never exceeds 30 seconds. The existing native signer sets three seconds per
-read and per write instead, which a reply sent in pieces renews indefinitely; the
-implementation of this protocol replaces that with the shared deadline, for team
-signatures and endpoint proofs alike.
+which never exceeds 30 seconds. The same signer and deadline serve team
+signatures and endpoint proofs alike; the native signature of the
+[creation binding](LINUX-CREATION-BINDING.md) also shares one three-second
+deadline with its own identity list.
 
 **Inside a transport handshake.** The coordinator allows 10 seconds from TCP accept
 to the Session frame ([limits](TEAM-TRANSPORT.md#limits-and-timeouts)). The client
@@ -273,6 +280,17 @@ A signing connection cannot reach the listener's 15-second connection deadline
 after dispatch: decoding and reserving take no waiting, and the shared native
 deadline ends three seconds after the connection to the agent. A peer that stalls
 before its first packet is the three-second row above.
+
+**What the machine can and cannot provoke.** The custody's agent is the
+admitted system `ssh-agent`, checked by digest, and the custodian accepts only
+that process as its peer, so no test agent can stand in for it inside a session.
+Stopping the real agent stalls whichever native step comes next, which for a new
+request is the identity list, under the same shared deadline. The rows for an
+agent that answers the list and then stays silent, or sends its signature reply
+one byte at a time, therefore run as unit tests of the signer against a test
+agent, in the same machine; the rows with native work in flight stop the real
+agent. The transport row's client end runs against a test custodian here; its
+TLS half runs with the product signer, which is what signs inside the handshake.
 
 Tests distinguish a malformed frame, a kernel refusal, a signature refusal and
 uncertain cleanup. The Linux custody is accredited on Ubuntu 26.04 and 24.04

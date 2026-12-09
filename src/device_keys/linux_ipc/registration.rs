@@ -410,7 +410,9 @@ impl Transport {
         deadline_check(self.deadline)
     }
 
-    fn check_live(&self) -> io::Result<()> {
+    /// Everything [`Self::check_live`] checks except that the peer still holds
+    /// the connection open. Like it, this does not look at the deadline.
+    fn check_owned(&self) -> io::Result<()> {
         self.origin.validate()?;
         require_cloexec(self.socket.as_raw_fd())?;
         if socket_identity(self.socket.as_raw_fd())? != self.socket_identity
@@ -420,7 +422,11 @@ impl Transport {
         {
             return Err(invalid());
         }
-        self.peer.alive()?;
+        self.peer.alive()
+    }
+
+    fn check_live(&self) -> io::Result<()> {
+        self.check_owned()?;
         let mut descriptor = libc::pollfd {
             fd: self.socket.as_raw_fd(),
             events: 0,
@@ -622,6 +628,20 @@ impl Transport {
 
     /// Fills `wire` with exactly one packet of exactly its length.
     fn receive_into(&self, wire: &mut [u8], expected: usize) -> io::Result<Vec<OwnedFd>> {
+        let (count, references) = self.receive_bounded(wire, expected)?;
+        if count != wire.len() {
+            return Err(invalid());
+        }
+        Ok(references)
+    }
+
+    /// Receives one packet that fits in `wire`, and says how long it was. A
+    /// longer packet, or truncated control data, refuses.
+    fn receive_bounded(
+        &self,
+        wire: &mut [u8],
+        expected: usize,
+    ) -> io::Result<(usize, Vec<OwnedFd>)> {
         loop {
             self.check()?;
             let mut control = [0usize; 32];
@@ -663,11 +683,130 @@ impl Transport {
             );
             self.check()?;
             let references = references?;
-            if message.msg_flags & !libc::MSG_CMSG_CLOEXEC != 0 || count as usize != wire.len() {
+            if message.msg_flags & !libc::MSG_CMSG_CLOEXEC != 0 || count as usize > wire.len() {
                 return Err(invalid());
             }
-            return Ok(references);
+            return Ok((count as usize, references));
         }
+    }
+
+    /// Receives the one packet a peer sends just before it shuts the
+    /// connection down. Unlike [`Self::receive_bounded`], a hung-up peer is
+    /// not by itself a refusal while its packet is still queued; the packet's
+    /// credentials must still be the connected peer's.
+    fn receive_final(&self, wire: &mut [u8]) -> io::Result<usize> {
+        loop {
+            self.check_owned()?;
+            deadline_check(self.deadline)?;
+            let mut control = [0usize; 32];
+            let mut iov = libc::iovec {
+                iov_base: wire.as_mut_ptr().cast(),
+                iov_len: wire.len(),
+            };
+            // SAFETY: zero is a valid initial msghdr; all writable buffers are assigned.
+            let mut message: libc::msghdr = unsafe { zeroed() };
+            message.msg_iov = &mut iov;
+            message.msg_iovlen = 1;
+            message.msg_control = control.as_mut_ptr().cast();
+            message.msg_controllen = super::as_control_length(size_of_val(&control))?;
+            // SAFETY: the message buffers are writable for their supplied bounded lengths.
+            let count = unsafe {
+                libc::recvmsg(
+                    self.socket.as_raw_fd(),
+                    &mut message,
+                    libc::MSG_DONTWAIT | libc::MSG_CMSG_CLOEXEC | libc::MSG_TRUNC,
+                )
+            };
+            if count < 0 {
+                let error = io::Error::last_os_error();
+                match error.kind() {
+                    io::ErrorKind::Interrupted => continue,
+                    io::ErrorKind::WouldBlock => {
+                        self.wait_readable()?;
+                        continue;
+                    }
+                    _ => return Err(error),
+                }
+            }
+            let references = parse_control(
+                &control,
+                super::control_length(message.msg_controllen),
+                &self.peer,
+                0,
+            );
+            self.check_owned()?;
+            deadline_check(self.deadline)?;
+            references?;
+            // Zero bytes is the end of the stream, never an empty packet here.
+            if count == 0
+                || message.msg_flags & !libc::MSG_CMSG_CLOEXEC != 0
+                || count as usize > wire.len()
+            {
+                return Err(invalid());
+            }
+            return Ok(count as usize);
+        }
+    }
+
+    /// Waits until a packet can be read. A hang-up with nothing queued, or the
+    /// peer process ending, refuses.
+    fn wait_readable(&self) -> io::Result<()> {
+        loop {
+            self.check_owned()?;
+            deadline_check(self.deadline)?;
+            let millis = self
+                .deadline
+                .saturating_duration_since(Instant::now())
+                .as_millis()
+                .saturating_add(1)
+                .min(i32::MAX as u128) as i32;
+            let mut descriptors = [
+                libc::pollfd {
+                    fd: self.socket.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+                libc::pollfd {
+                    fd: self.peer.pidfd.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+            ];
+            // SAFETY: descriptors contains two initialized poll descriptors.
+            let count = unsafe { libc::poll(descriptors.as_mut_ptr(), 2, millis) };
+            if count < 0 {
+                let error = io::Error::last_os_error();
+                if error.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(error);
+            }
+            self.check_owned()?;
+            deadline_check(self.deadline)?;
+            if descriptors[1].revents != 0 {
+                return Err(denied());
+            }
+            if descriptors[0].revents & libc::POLLIN != 0 {
+                return Ok(());
+            }
+            if descriptors[0].revents != 0 {
+                return Err(denied());
+            }
+        }
+    }
+
+    /// Whether a packet is already waiting, without receiving it.
+    fn input_pending(&self) -> io::Result<bool> {
+        let mut descriptor = libc::pollfd {
+            fd: self.socket.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: descriptor is one initialized poll descriptor.
+        if unsafe { libc::poll(&mut descriptor, 1, 0) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(descriptor.revents != 0)
     }
 }
 
@@ -687,10 +826,21 @@ fn socket_identity(raw: i32) -> io::Result<(libc::dev_t, libc::ino_t)> {
 enum EndpointPhase {
     Waiting,
     Ready([u8; 32]),
+    Signing(u8),
     Spent,
 }
 
-/// One challenge and one proof on the same authenticated local connection.
+/// What the first packet on an endpoint connection asked for.
+pub(crate) enum FirstPacket {
+    /// An endpoint proof challenge, exactly as received.
+    Proof([u8; 48]),
+    /// A team signature request, its frame checked and its message undecoded.
+    Signature(super::super::linux_endpoint_codec::TeamRequestFrame),
+}
+
+/// One authenticated local connection on the custody endpoint. It carries
+/// one challenge and one proof, or one team signature request and at most one
+/// signature, as its first packet selects.
 pub struct EndpointProofConnection {
     transport: Transport,
     phase: EndpointPhase,
@@ -799,6 +949,127 @@ impl EndpointProofConnection {
                 Err(error)
             }
         }
+    }
+
+    /// Receives the first packet and selects the protocol by its first eight
+    /// bytes. Anything that is neither a whole challenge nor a whole request
+    /// shuts the connection down.
+    pub(crate) fn receive_first(
+        &mut self,
+    ) -> io::Result<(FirstPacket, super::ConnectedPeerContext)> {
+        use super::super::linux_endpoint_codec::{
+            ChallengeFrame, TeamRequestFrame, LONGEST_FIRST_PACKET, PROOF_MAGIC, TEAM_MAGIC,
+        };
+
+        if !matches!(
+            std::mem::replace(&mut self.phase, EndpointPhase::Spent),
+            EndpointPhase::Waiting
+        ) {
+            self.refuse();
+            return Err(invalid());
+        }
+        let result = (|| {
+            // A longer packet arrives truncated, and truncation refuses.
+            let mut buffer = [0u8; LONGEST_FIRST_PACKET];
+            let (count, _references) = self.transport.receive_bounded(&mut buffer, 0)?;
+            let packet = &buffer[..count];
+            let first = if packet.starts_with(PROOF_MAGIC) {
+                let challenge = ChallengeFrame::decode(packet)?;
+                let mut wire = [0u8; 48];
+                wire.copy_from_slice(packet);
+                (
+                    FirstPacket::Proof(wire),
+                    EndpointPhase::Ready(challenge.nonce),
+                )
+            } else if packet.starts_with(TEAM_MAGIC) {
+                let request = TeamRequestFrame::decode(packet)?;
+                let code = request.code;
+                (
+                    FirstPacket::Signature(request),
+                    EndpointPhase::Signing(code),
+                )
+            } else {
+                return Err(invalid());
+            };
+            let context = super::ConnectedPeerContext::capture(&self.transport.socket)?;
+            self.transport.check()?;
+            Ok((first, context))
+        })();
+        match result {
+            Ok(((first, phase), context)) => {
+                self.phase = phase;
+                Ok((first, context))
+            }
+            Err(error) => {
+                self.refuse();
+                Err(error)
+            }
+        }
+    }
+
+    /// Sends one team signature request as the client and returns the raw
+    /// signature of the one reply, which must be exactly a signature frame for
+    /// `code`. The custodian shuts the connection down after it sends; the
+    /// caller verifies the signature against its own admission.
+    pub(crate) fn request_signature(&mut self, request: &[u8], code: u8) -> io::Result<[u8; 64]> {
+        use super::super::linux_endpoint_codec::{TeamSignatureFrame, TEAM_SIGNATURE_BYTES};
+
+        if !matches!(
+            std::mem::replace(&mut self.phase, EndpointPhase::Spent),
+            EndpointPhase::Waiting
+        ) {
+            self.refuse();
+            return Err(invalid());
+        }
+        let result = (|| {
+            self.transport.check()?;
+            self.transport.send_frame(request, &[])?;
+            // A longer reply arrives truncated, and truncation refuses.
+            let mut wire = [0u8; TEAM_SIGNATURE_BYTES];
+            let count = self.transport.receive_final(&mut wire)?;
+            Ok(TeamSignatureFrame::decode(&wire[..count], code)?.signature)
+        })();
+        self.refuse();
+        result
+    }
+
+    /// Sends the one signature of a team request, then shuts the connection
+    /// down. A packet already waiting from the client ends the attempt
+    /// instead: nothing is sent. The caller orders this against closure under
+    /// the session's gate.
+    pub(crate) fn send_signature(&mut self, wire: &[u8; 80]) -> io::Result<()> {
+        let EndpointPhase::Signing(code) = std::mem::replace(&mut self.phase, EndpointPhase::Spent)
+        else {
+            self.refuse();
+            return Err(invalid());
+        };
+        let result = (|| {
+            super::super::linux_endpoint_codec::TeamSignatureFrame::decode(wire, code)?;
+            self.transport.check()?;
+            if self.transport.input_pending()? {
+                return Err(invalid());
+            }
+            // SAFETY: the fixed frame remains readable for this single
+            // nonblocking packet send. No retry can duplicate delivery.
+            let count = unsafe {
+                libc::send(
+                    self.transport.socket.as_raw_fd(),
+                    wire.as_ptr().cast(),
+                    wire.len(),
+                    libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL,
+                )
+            };
+            if count < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if count as usize != wire.len() {
+                return Err(invalid());
+            }
+            Ok(())
+        })();
+        // Sent or not, the connection carries nothing more.
+        self.refuse();
+        result
     }
 
     pub(crate) fn send_proof(&mut self, wire: &[u8; 176]) -> io::Result<()> {

@@ -4,7 +4,7 @@ use super::linux_loader::PtyLoader;
 use super::linux_spawn::{ExitReceipt, Receipt, SpawnOwner};
 use ed25519_dalek::{Signature, VerifyingKey};
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::os::unix::net::UnixStream;
@@ -23,10 +23,16 @@ pub use endpoint_attempt::EndpointProofAttempt;
 #[path = "linux_session/endpoint_identity.rs"]
 mod endpoint_identity;
 pub use endpoint_identity::agent_identities_lost;
+
+#[path = "linux_session/team_signature.rs"]
+mod team_signature;
 use endpoint_identity::EndpointNativeIdentity;
 pub use endpoint_identity::VerifiedEndpointPossession;
 
 const LIMIT: usize = 8192;
+/// The one deadline the whole native exchange shares, the identity list and
+/// then the signature, counted from the connection to the agent.
+const NATIVE_DEADLINE: Duration = Duration::from_secs(3);
 const DOMAIN: &[u8] = b"vivac.device.enrollment-proof.v1\0";
 
 fn refused() -> io::Error {
@@ -379,8 +385,12 @@ pub struct NativeSigner {
     peer: [u32; 3],
     identity: SigningIdentity,
     lease: Arc<PackageLease>,
+    deadline: Instant,
 }
 impl NativeSigner {
+    /// Runs one native signature. Every read and write, and the connection
+    /// itself, share the signer's one native deadline: a reply that arrives
+    /// in pieces does not renew it.
     pub fn sign(
         self,
         request: Request,
@@ -392,43 +402,67 @@ impl NativeSigner {
             self.lease.validate()
         };
         checkpoint(SignStage::BeforeNativeSend)?;
-        let mut connection = UnixStream::connect(&self.socket).map_err(|_| Error::Backend)?;
+        // A refusal seen between two partial transfers keeps its own kind, so
+        // that the gate can tell a cancellation from a backend failure.
+        let refusal = std::cell::Cell::new(None);
+        let mut check = || -> io::Result<()> {
+            request
+                .check()
+                .and_then(|()| self.lease.validate())
+                .map_err(|error| {
+                    refusal.set(Some(error));
+                    refused()
+                })
+        };
+        let failed = |_: io::Error| refusal.take().unwrap_or(Error::Backend);
+        let mut connection =
+            endpoint_identity::connect(&self.socket, self.deadline, &mut check).map_err(failed)?;
         if !peer_matches(
             self.peer,
             peer_credentials(&connection).map_err(|_| Error::Backend)?,
         ) {
             return Err(Error::Backend);
         }
-        connection
-            .set_read_timeout(Some(Duration::from_secs(3)))
-            .map_err(|_| Error::Backend)?;
-        connection
-            .set_write_timeout(Some(Duration::from_secs(3)))
-            .map_err(|_| Error::Backend)?;
         let mut packet = vec![13];
         ssh_string(&self.identity.blob, &mut packet).map_err(|_| Error::Backend)?;
         ssh_string(&self.identity.challenge, &mut packet).map_err(|_| Error::Backend)?;
         packet.extend_from_slice(&0u32.to_be_bytes());
+        let mut framed = (packet.len() as u32).to_be_bytes().to_vec();
+        framed.extend_from_slice(&packet);
         request.check()?;
         self.lease.validate()?;
-        connection
-            .write_all(&(packet.len() as u32).to_be_bytes())
-            .and_then(|_| connection.write_all(&packet))
-            .map_err(|_| Error::Backend)?;
+        endpoint_identity::transfer(
+            &mut connection,
+            &mut framed,
+            true,
+            self.deadline,
+            &mut check,
+        )
+        .map_err(failed)?;
         request.native_sent()?;
         checkpoint(SignStage::NativeResponsePending)?;
         let mut length = [0u8; 4];
-        connection
-            .read_exact(&mut length)
-            .map_err(|_| Error::Backend)?;
+        endpoint_identity::transfer(
+            &mut connection,
+            &mut length,
+            false,
+            self.deadline,
+            &mut check,
+        )
+        .map_err(failed)?;
         let size = u32::from_be_bytes(length) as usize;
         if size == 0 || size > LIMIT {
             return Err(Error::Backend);
         }
         let mut response = vec![0; size];
-        connection
-            .read_exact(&mut response)
-            .map_err(|_| Error::Backend)?;
+        endpoint_identity::transfer(
+            &mut connection,
+            &mut response,
+            false,
+            self.deadline,
+            &mut check,
+        )
+        .map_err(failed)?;
         let signature = parse_signature(&response).map_err(|_| Error::Backend)?;
         request.native_reply()?;
         checkpoint(SignStage::AfterNativeReply)?;
@@ -693,10 +727,13 @@ impl NativeSession {
         identity.validate_session(self)
     }
 
+    /// Lists the agent's identities and requires exactly the prepared
+    /// credential. The returned deadline is the native deadline that started
+    /// at the connection to the agent; the signature that follows shares it.
     pub fn creation_identity(
         &self,
         challenge: &LocalCreationChallenge,
-    ) -> Result<SigningIdentity, CreationIdentityError> {
+    ) -> Result<(SigningIdentity, Instant), CreationIdentityError> {
         let unavailable = || CreationIdentityError::Unavailable;
         let resources = self.resources.as_ref().ok_or_else(unavailable)?;
         let check = || -> Result<(), CreationIdentityError> {
@@ -709,52 +746,47 @@ impl NativeSession {
             resources.lease.validate().map_err(|_| unavailable())
         };
         check()?;
-        let mut connection = UnixStream::connect(&resources.socket).map_err(|_| unavailable())?;
+        let deadline = Instant::now()
+            .checked_add(NATIVE_DEADLINE)
+            .ok_or_else(unavailable)?;
+        let mut live = || check().map_err(|_| refused());
+        let mut connection = endpoint_identity::connect(&resources.socket, deadline, &mut live)
+            .map_err(|_| unavailable())?;
         if !peer_matches(
             resources.peer,
             peer_credentials(&connection).map_err(|_| unavailable())?,
         ) {
             return Err(unavailable());
         }
-        connection
-            .set_read_timeout(Some(Duration::from_secs(3)))
-            .map_err(|_| unavailable())?;
-        connection
-            .set_write_timeout(Some(Duration::from_secs(3)))
-            .map_err(|_| unavailable())?;
-        connection
-            .write_all(&[0, 0, 0, 1, 11])
-            .map_err(|_| unavailable())?;
-        let mut length = [0; 4];
-        connection
-            .read_exact(&mut length)
-            .map_err(|_| unavailable())?;
-        let size = u32::from_be_bytes(length) as usize;
-        if size == 0 || size > LIMIT {
-            check()?;
-            return Err(CreationIdentityError::InvalidReply);
-        }
-        let mut response = vec![0; size];
-        connection
-            .read_exact(&mut response)
-            .map_err(|_| unavailable())?;
+        let response = endpoint_identity::exchange(&mut connection, deadline, &mut live);
         check()?;
+        let response = response.map_err(|error| {
+            if error.kind() == io::ErrorKind::InvalidData {
+                CreationIdentityError::InvalidReply
+            } else {
+                unavailable()
+            }
+        })?;
         if !peer_matches(
             resources.peer,
             peer_credentials(&connection).map_err(|_| unavailable())?,
         ) {
             return Err(unavailable());
         }
-        parse_creation_identity(&response, challenge)
+        let identity = parse_creation_identity(&response, challenge)?;
+        Ok((identity, deadline))
     }
 
-    pub fn signer(&self, identity: SigningIdentity) -> io::Result<NativeSigner> {
+    /// A signer for one native signature, bound by `deadline`: the native
+    /// deadline of the exchange the identity came from.
+    pub fn signer(&self, identity: SigningIdentity, deadline: Instant) -> io::Result<NativeSigner> {
         let resources = self.resources.as_ref().ok_or_else(refused)?;
         Ok(NativeSigner {
             socket: resources.socket.clone(),
             peer: resources.peer,
             identity,
             lease: resources.lease.clone(),
+            deadline,
         })
     }
 
@@ -964,6 +996,7 @@ mod tests {
     use super::super::linux_creation_record::Record;
     use super::*;
     use ed25519_dalek::SigningKey;
+    use std::io::{Read, Write};
     use std::os::unix::fs::OpenOptionsExt;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -1252,6 +1285,7 @@ mod tests {
             peer: [101, 1000, 1000],
             identity: signing_identity(),
             lease: lease.clone(),
+            deadline: Instant::now() + Duration::from_secs(3),
         };
         assert_eq!(Arc::strong_count(&lease), 2);
         drop(lease);
@@ -1646,5 +1680,135 @@ mod tests {
             }
             assert_eq!(lease.validate(), Err(Error::LeaseInvalidated));
         }
+    }
+
+    /// How the test agent answers the sign request.
+    enum AgentReply {
+        /// Nothing, until the signer closes the connection.
+        Silent,
+        /// A long reply, one byte at a time, each well inside any per-read
+        /// timeout.
+        Dripping,
+        /// A whole, valid signature.
+        Whole,
+    }
+
+    /// Runs one native signature against a test agent of this process and
+    /// returns the gate's outcome and how long the request took.
+    fn sign_against(
+        reply: AgentReply,
+        native: Duration,
+    ) -> (super::super::linux_gate::RequestOutcome, Duration) {
+        use ed25519_dalek::Signer;
+        use std::os::unix::net::UnixListener;
+        struct EmptyResource;
+        impl CloseResource for EmptyResource {
+            fn stop(&self, _: Instant) -> Result<(), Error> {
+                Ok(())
+            }
+            fn release(&self, _: Instant) -> Result<(), Error> {
+                Ok(())
+            }
+        }
+        let (directory, lease) = public_lease();
+        let socket = directory.0.join("agent.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let public_key = key.verifying_key().to_bytes();
+        let mut blob = Vec::new();
+        ssh_string(b"ssh-ed25519", &mut blob).unwrap();
+        ssh_string(&public_key, &mut blob).unwrap();
+        let challenge = [DOMAIN, b"public challenge"].concat();
+        let identity = SigningIdentity::new(
+            blob,
+            public_key,
+            challenge.clone(),
+            b"vivac.device-key.v1:public-fixture".to_vec(),
+        )
+        .unwrap();
+        let agent = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut length = [0; 4];
+            stream.read_exact(&mut length).unwrap();
+            let mut packet = vec![0; u32::from_be_bytes(length) as usize];
+            stream.read_exact(&mut packet).unwrap();
+            match reply {
+                AgentReply::Silent => {
+                    let _ = stream.read(&mut [0; 1]);
+                }
+                AgentReply::Dripping => {
+                    let mut response = 200u32.to_be_bytes().to_vec();
+                    response.extend([14; 200]);
+                    for byte in response {
+                        if stream.write_all(&[byte]).is_err() {
+                            break;
+                        }
+                        thread::sleep(Duration::from_millis(40));
+                    }
+                }
+                AgentReply::Whole => {
+                    let signature = key.sign(&challenge).to_bytes();
+                    let mut inner = Vec::new();
+                    ssh_string(b"ssh-ed25519", &mut inner).unwrap();
+                    ssh_string(&signature, &mut inner).unwrap();
+                    let mut body = vec![14];
+                    ssh_string(&inner, &mut body).unwrap();
+                    let mut response = (body.len() as u32).to_be_bytes().to_vec();
+                    response.extend(body);
+                    stream.write_all(&response).unwrap();
+                }
+            }
+        });
+        // SAFETY: these calls only query the current process identity.
+        let peer = unsafe { [std::process::id(), libc::getuid(), libc::getgid()] };
+        let started = Instant::now();
+        let signer = NativeSigner {
+            socket,
+            peer,
+            identity,
+            lease: Arc::new(lease),
+            deadline: started + native,
+        };
+        let gate = Gate::new(Arc::new(EmptyResource));
+        let id = gate
+            .start(move |request| signer.sign(request, |_| Ok(())))
+            .unwrap();
+        let outcome = gate.wait_request(id, Duration::from_secs(20)).unwrap();
+        let elapsed = started.elapsed();
+        agent.join().unwrap();
+        drop(directory);
+        (outcome, elapsed)
+    }
+
+    use super::super::linux_gate::RequestOutcome;
+
+    #[test]
+    fn native_deadline_signs_a_whole_reply() {
+        let (outcome, _) = sign_against(AgentReply::Whole, Duration::from_secs(3));
+        assert_eq!(outcome, RequestOutcome::Published);
+    }
+
+    #[test]
+    fn native_deadline_ends_a_silent_agent() {
+        let native = Duration::from_millis(600);
+        let (outcome, elapsed) = sign_against(AgentReply::Silent, native);
+        assert_eq!(outcome, RequestOutcome::Failed);
+        assert!(
+            elapsed >= native && elapsed < native + Duration::from_secs(1),
+            "{elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn native_deadline_is_not_renewed_by_a_reply_in_pieces() {
+        // The whole reply would take eight seconds, every byte 40 ms after the
+        // last: a timeout per read would never fire.
+        let native = Duration::from_millis(600);
+        let (outcome, elapsed) = sign_against(AgentReply::Dripping, native);
+        assert_eq!(outcome, RequestOutcome::Failed);
+        assert!(
+            elapsed >= native && elapsed < native + Duration::from_secs(1),
+            "{elapsed:?}"
+        );
     }
 }

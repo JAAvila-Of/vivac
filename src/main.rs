@@ -173,6 +173,13 @@ pub mod linux_spawn;
 #[path = "device_keys/linux_supervisor_start.rs"]
 mod linux_supervisor_start;
 #[cfg(target_os = "linux")]
+#[path = "device_keys/linux_team_signing.rs"]
+#[allow(
+    dead_code,
+    reason = "The team client's product signer calls it; until then only the custody acceptance does."
+)]
+mod linux_team_signing;
+#[cfg(target_os = "linux")]
 #[path = "device_keys/linux_user_manager.rs"]
 mod linux_user_manager;
 mod mcp;

@@ -14,6 +14,10 @@ pub mod linux_loader;
 #[path = "../../../../../src/device_keys/linux_reservation.rs"]
 pub mod linux_reservation;
 #[cfg(target_os = "linux")]
+#[allow(
+    dead_code,
+    reason = "The shared custody files also carry the team signing protocol, which the native probes do not run."
+)]
 #[path = "../../../../../src/device_keys/linux_session.rs"]
 pub mod linux_session;
 #[cfg(target_os = "linux")]
@@ -49,6 +53,10 @@ pub mod linux_custody_root;
 #[path = "../../../../../src/device_keys/linux_endpoint_codec.rs"]
 pub mod linux_endpoint_codec;
 #[cfg(target_os = "linux")]
+#[allow(
+    dead_code,
+    reason = "The shared custody files also carry the team signing protocol, which the native probes do not run."
+)]
 #[path = "../../../../../src/device_keys/linux_ipc.rs"]
 pub mod linux_ipc;
 #[cfg(target_os = "linux")]

@@ -18,3 +18,5 @@ ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["fas
 ssh-key = { version = "=0.6.7", default-features = false, features = ["std"] }
 sha2 = "=0.10.9"
 md-5 = { version = "=0.11.0", default-features = false }
+# The shared custody files decode team messages with the published codec.
+vivac-team-core = { path = "../../../../crates/team-core" }

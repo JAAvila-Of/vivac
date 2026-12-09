@@ -321,6 +321,11 @@ impl CurrentAdmission {
         })
     }
 
+    /// The device and credential the admission record names, as written.
+    pub(super) fn device_identity(&self) -> io::Result<(String, String)> {
+        self.checked(|record| Ok((record.device_id.clone(), record.credential_id.clone())))
+    }
+
     pub fn store_identity(&self) -> io::Result<[u64; 6]> {
         // The candidate already validates its retained and named members on
         // both sides of the descriptor identity read.
