@@ -242,7 +242,7 @@ fn json_carries_all_fronts_in_the_new_order() {
     let json = c.ok(&["open", "--json"]);
     let first_text = aliases(&text)[0];
     let v: serde_json::Value = serde_json::from_str(&json).unwrap();
-    let first_json = v[0]["alias"].as_str().unwrap();
+    let first_json = v["fronts"][0]["alias"].as_str().unwrap();
     assert_eq!(
         first_text, first_json,
         "text and json disagree on first:\n{text}\n{json}"
@@ -288,4 +288,82 @@ fn the_tail_ages_the_oldest_hidden_front_not_the_oldest_overall() {
         !s.contains("100"),
         "leaked the age of a shown front into the tail:\n{s}"
     );
+}
+
+/// Twelve open leaves: eleven tasks and one question.
+fn twelve_leaves(name: &str) -> Sandbox {
+    let c = Sandbox::new_seeded(name);
+    c.ok(&["push", "Root", "--why", "it is needed"]);
+    for i in 1..=11 {
+        c.ok(&[
+            "add",
+            &format!("Front {i}"),
+            "--parent",
+            "1",
+            "--why",
+            "one of many",
+        ]);
+    }
+    c.ok(&[
+        "add",
+        "An open question",
+        "--parent",
+        "1",
+        "--type",
+        "question",
+        "--why",
+        "nobody asked it yet",
+    ]);
+    c
+}
+
+/// `--json` shows the same ten fronts the text does and counts the rest, by
+/// kind, over every leaf and not only the ones shown.
+#[test]
+fn open_json_shows_ten_and_counts_all() {
+    let c = twelve_leaves("json-ten");
+    let v: serde_json::Value = serde_json::from_str(&c.ok(&["open", "--json"])).unwrap();
+    assert_eq!(v["fronts"].as_array().unwrap().len(), 10, "{v}");
+    assert_eq!(v["shown"], 10, "{v}");
+    assert_eq!(v["total"], 12, "{v}");
+    assert_eq!(
+        v["by_kind"],
+        serde_json::json!({"task": 11, "question": 1}),
+        "{v}"
+    );
+    let text = c.ok(&["open"]);
+    let from_json: Vec<&str> = v["fronts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["alias"].as_str().unwrap())
+        .collect();
+    let from_text: Vec<&str> = text
+        .lines()
+        .filter(|l| l.trim_start().starts_with(['t', 'q']))
+        .filter_map(|l| l.split_whitespace().next())
+        .collect();
+    assert_eq!(from_text, from_json, "{text}\n{v}");
+}
+
+#[test]
+fn open_json_all_shows_every_front() {
+    let c = twelve_leaves("json-all");
+    let v: serde_json::Value = serde_json::from_str(&c.ok(&["open", "--json", "--all"])).unwrap();
+    assert_eq!(v["fronts"].as_array().unwrap().len(), 12, "{v}");
+    assert_eq!(v["shown"], 12, "{v}");
+    assert_eq!(v["total"], 12, "{v}");
+}
+
+#[test]
+fn open_json_on_empty_tree() {
+    let c = Sandbox::new_seeded("json-empty");
+    for args in [&["open", "--json"][..], &["open", "--json", "--all"][..]] {
+        let v: serde_json::Value = serde_json::from_str(&c.ok(args)).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"fronts": [], "shown": 0, "total": 0, "by_kind": {}}),
+            "{v}"
+        );
+    }
 }

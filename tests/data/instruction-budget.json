@@ -560,9 +560,9 @@
       "utf8_bytes": 179
     },
     "mcp.vivac_open.argument_descriptions": {
-      "estimated_tokens_chars_div_4": 0,
-      "unicode_chars": 0,
-      "utf8_bytes": 0
+      "estimated_tokens_chars_div_4": 13,
+      "unicode_chars": 52,
+      "utf8_bytes": 52
     },
     "mcp.vivac_open.description": {
       "estimated_tokens_chars_div_4": 49,
@@ -570,9 +570,9 @@
       "utf8_bytes": 195
     },
     "mcp.vivac_open.schema_json": {
-      "estimated_tokens_chars_div_4": 12,
-      "unicode_chars": 47,
-      "utf8_bytes": 47
+      "estimated_tokens_chars_div_4": 35,
+      "unicode_chars": 140,
+      "utf8_bytes": 140
     },
     "mcp.vivac_park.argument_descriptions": {
       "estimated_tokens_chars_div_4": 34,
@@ -736,7 +736,7 @@
     "vivac_done": "0a04842459c0980b276edc59b1408c5fc077ee7ab4155b8abf635e2e49266ad8",
     "vivac_find": "791023488139e5d6143c7ed6794cf5c12f87f5c136e2757c6b274fd53c5d2276",
     "vivac_note": "67234ddfd919b4b9702c976302b065b4a10f566ec17209609cb27c20611494fb",
-    "vivac_open": "5107d380e27d4f767299cdff41f65440775e2111625b87c574c92c1697e2bc40",
+    "vivac_open": "7a470b15624fcaea834e4146ea445bb15b0e1f944ab5ab27724c0c72d180be2e",
     "vivac_park": "d2b1ba04137dc4919fd2ae0589eb25a75069712c4f11d237888e12ef21a30899",
     "vivac_pop": "58d4113dbb2177288d3368262cbfb1f6e844d8246197b203c9863870c0fa4c6e",
     "vivac_push": "ab56c98dd7a658b2882a8b9ea424dc6f40e24599a8090967176e50646151a619",
