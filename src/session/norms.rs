@@ -103,7 +103,7 @@ fn message_aliases(a: &Args) -> BTreeSet<(char, u64)> {
 /// Where the numbers of the norms this session was already given live: next to
 /// the prompt's own bookkeeping (`cooldown_path`), under the same key, and named
 /// from a hash for the same reason.
-fn seen_path(key: &str) -> std::path::PathBuf {
+pub(super) fn seen_path(key: &str) -> std::path::PathBuf {
     let hash = crate::setup::fnv1a64(key.as_bytes());
     std::env::temp_dir()
         .join("vivac")
@@ -111,7 +111,7 @@ fn seen_path(key: &str) -> std::path::PathBuf {
 }
 
 /// `v1 12 40 77`. A file this version cannot read is an empty memory.
-fn read_seen(path: &std::path::Path) -> BTreeSet<u64> {
+pub(super) fn read_seen(path: &std::path::Path) -> BTreeSet<u64> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return BTreeSet::new();
     };
@@ -127,7 +127,7 @@ fn read_seen(path: &std::path::Path) -> BTreeSet<u64> {
 }
 
 /// Best effort: a memory that cannot be written only repeats a norm.
-fn write_seen(path: &std::path::Path, seen: &BTreeSet<u64>) {
+pub(super) fn write_seen(path: &std::path::Path, seen: &BTreeSet<u64>) {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).ok();
     }

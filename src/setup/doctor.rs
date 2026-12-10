@@ -120,11 +120,17 @@ fn hooks(root: &Value, harness: &str, report: &mut Report) {
             Some("Enable hooks in the project's settings, then restart the harness."),
         );
     }
+    let tool_matcher = if harness == "codex" {
+        super::codex::TOOL_MATCHER
+    } else {
+        super::claude_code::TOOL_MATCHER
+    };
     for (event, word) in [
         ("SessionStart", "start"),
         ("SubagentStart", "start"),
         ("UserPromptSubmit", "guard"),
         ("UserPromptSubmit", "prompt"),
+        ("PreToolUse", "tool"),
         ("Stop", "end"),
     ] {
         if harness == "codex" && word == "guard" {
@@ -199,6 +205,7 @@ fn hooks(root: &Value, harness: &str, report: &mut Report) {
                     matcher.is_empty()
                         || matcher == "*"
                         || (event == "SessionStart" && matcher == "startup|resume|clear|compact")
+                        || (event == "PreToolUse" && matcher == tool_matcher)
                 }
                 _ => false,
             };
@@ -257,6 +264,14 @@ fn hooks(root: &Value, harness: &str, report: &mut Report) {
             let parsed = super::json::parse(&text).expect("JSON value");
             let state = super::claude_code::hook_state(&parsed, event, word, &expected);
             match state {
+                // The one hook an earlier setup did not write: older installs
+                // are warned, and nothing else about them changes.
+                super::claude_code::HookState::Missing if word == "tool" => report.add(
+                    &name,
+                    "warning",
+                    "expected hook is missing; an earlier setup did not write it",
+                    Some(&fix),
+                ),
                 super::claude_code::HookState::Missing => {
                     report.add(&name, "error", "expected hook is missing", Some(&fix))
                 }

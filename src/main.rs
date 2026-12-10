@@ -1289,6 +1289,7 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
                 Some("prompt" | "end") => {
                     matches!(a.opt("context"), Some("antigravity" | "opencode"))
                 }
+                Some("tool") => a.opt("context") == Some("opencode"),
                 _ => false,
             })
     {
@@ -1362,6 +1363,13 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
     let visited = (!anchor::same_folder(&real_cwd, &cwd)).then_some(real_cwd);
     if cmd == "session" && a.positional(0) == Some("prompt") {
         session::prompt(&cwd, a);
+        return Ok(0);
+    }
+    if cmd == "session" && a.positional(0) == Some("tool") {
+        if !a.has("hook") {
+            return Err(Failure::usage("session tool requires --hook."));
+        }
+        session::tool(&cwd, a);
         return Ok(0);
     }
 

@@ -57,6 +57,9 @@ const LEGACY_START_COMMAND: &str = "vivac session start --hook";
 const SESSION_START_COMMAND: &str = "vivac session start --hook --context codex";
 const SESSION_END_COMMAND: &str = "vivac session end --hook";
 const SESSION_PROMPT_COMMAND: &str = "vivac session prompt --hook";
+const SESSION_TOOL_COMMAND: &str = "vivac session tool --hook";
+/// The one tool of Codex that names the files it edits, in a field of its own.
+pub(super) const TOOL_MATCHER: &str = "apply_patch";
 const SESSION_START_MATCHER: &str = "startup|resume|clear|compact";
 
 /// `d654`: written whole, between the two marker comments a later `--undo`
@@ -278,6 +281,14 @@ fn hooks_content() -> String {
                {{\n        \
                  \"hooks\": [\n          \
                    {{ \"type\": \"command\", \"command\": \"{SESSION_PROMPT_COMMAND}\" }}\n        \
+                 ]\n      \
+               }}\n    \
+             ],\n    \
+             \"PreToolUse\": [\n      \
+               {{\n        \
+                 \"matcher\": \"{TOOL_MATCHER}\",\n        \
+                 \"hooks\": [\n          \
+                   {{ \"type\": \"command\", \"command\": \"{SESSION_TOOL_COMMAND}\" }}\n        \
                  ]\n      \
                }}\n    \
              ],\n    \
@@ -525,11 +536,15 @@ pub(super) fn installed(here: &Path) -> bool {
             hook_state(&root, "UserPromptSubmit", "prompt", SESSION_PROMPT_COMMAND),
             HookState::Exact
         )
+        || matches!(
+            hook_state(&root, "PreToolUse", "tool", SESSION_TOOL_COMMAND),
+            HookState::Exact
+        )
 }
 
 /// Whether everything setup writes for Codex outside the skills is there as
 /// it wrote it, in the folder and layout `place` names: the marked server
-/// block and all four hooks.
+/// block and all five hooks.
 pub(super) fn intact_in(here: &Path, place: &Place) -> bool {
     let target = paths(here, place);
     let block = std::fs::read_to_string(&target.config)
@@ -550,6 +565,10 @@ pub(super) fn intact_in(here: &Path, place: &Place) -> bool {
             hook_state(&root, "UserPromptSubmit", "prompt", SESSION_PROMPT_COMMAND),
             HookState::Exact
         )
+        && matches!(
+            hook_state(&root, "PreToolUse", "tool", SESSION_TOOL_COMMAND),
+            HookState::Exact
+        )
 }
 
 pub fn run(cwd: &Path, a: &Args) -> Result<i32, Failure> {
@@ -563,12 +582,13 @@ pub fn run(cwd: &Path, a: &Args) -> Result<i32, Failure> {
     apply(&roots, a)
 }
 
-/// The four hooks' state in one hooks file, and so what a run has to add.
+/// The five hooks' state in one hooks file, and so what a run has to add.
 struct HookPlan {
     start: HookState,
     start_upgrade: bool,
     stop: HookState,
     prompt: HookState,
+    tool: HookState,
     subagent_missing: bool,
 }
 
@@ -585,6 +605,7 @@ impl HookPlan {
             start_upgrade,
             stop: hook_state(root, "Stop", "end", SESSION_END_COMMAND),
             prompt: hook_state(root, "UserPromptSubmit", "prompt", SESSION_PROMPT_COMMAND),
+            tool: hook_state(root, "PreToolUse", "tool", SESSION_TOOL_COMMAND),
             subagent_missing: matches!(subagent, HookState::Missing),
         })
     }
@@ -601,11 +622,16 @@ impl HookPlan {
         matches!(self.prompt, HookState::Missing)
     }
 
+    fn tool_missing(&self) -> bool {
+        matches!(self.tool, HookState::Missing)
+    }
+
     fn needs_write(&self) -> bool {
         self.start_missing()
             || self.start_upgrade
             || self.stop_missing()
             || self.prompt_missing()
+            || self.tool_missing()
             || self.subagent_missing
     }
 
@@ -627,6 +653,14 @@ impl HookPlan {
                 "UserPromptSubmit",
                 SESSION_PROMPT_COMMAND,
                 None,
+            );
+        }
+        if self.tool_missing() {
+            append_hook(
+                &mut merged,
+                "PreToolUse",
+                SESSION_TOOL_COMMAND,
+                Some(TOOL_MATCHER),
             );
         }
         merged
@@ -769,6 +803,7 @@ impl Inspection {
             plan.start_missing(),
             plan.stop_missing(),
             plan.prompt_missing(),
+            plan.tool_missing(),
             plan.subagent_missing,
         ]
         .into_iter()
@@ -782,14 +817,16 @@ impl Inspection {
             "create"
         };
         let hooks_what = match missing {
-            0 => "already has all four hooks",
+            0 => "already has all five hooks",
             1 if plan.start_missing() => "the SessionStart hook",
             1 if plan.stop_missing() => "the Stop hook",
             1 if plan.prompt_missing() => "the UserPromptSubmit hook",
+            1 if plan.tool_missing() => "the PreToolUse hook",
             1 => "the SubagentStart hook",
             2 => "two hooks",
             3 => "three hooks",
-            _ => "four hooks",
+            4 => "four hooks",
+            _ => "five hooks",
         };
         let (hooks_verb, hooks_what) = if plan.start_upgrade {
             (
@@ -831,6 +868,16 @@ impl Inspection {
             }
             HookState::Different(cmd) => {
                 hooks_item = hooks_item.with_sub("UserPromptSubmit", format!("already runs  {cmd}"))
+            }
+            HookState::Exact => {}
+        }
+
+        match &plan.tool {
+            HookState::Missing => {
+                hooks_item = hooks_item.with_sub("PreToolUse", SESSION_TOOL_COMMAND)
+            }
+            HookState::Different(cmd) => {
+                hooks_item = hooks_item.with_sub("PreToolUse", format!("already runs  {cmd}"))
             }
             HookState::Exact => {}
         }
@@ -1031,6 +1078,8 @@ pub(super) struct UndoInspection {
     stop_ours: bool,
     prompt: HookState,
     prompt_ours: bool,
+    tool: HookState,
+    tool_ours: bool,
     subagent: HookState,
     subagent_ours: bool,
     hooks_become_empty: bool,
@@ -1081,6 +1130,7 @@ pub(super) fn inspect_undo(here: &Path, place: &Place) -> Result<UndoInspection,
         "prompt",
         SESSION_PROMPT_COMMAND,
     );
+    let tool = hook_state(&hooks_root, "PreToolUse", "tool", SESSION_TOOL_COMMAND);
     let (subagent, _) = opening_state(&hooks_root, "SubagentStart").unwrap_or((
         HookState::Different("custom transport settings".to_string()),
         false,
@@ -1089,6 +1139,7 @@ pub(super) fn inspect_undo(here: &Path, place: &Place) -> Result<UndoInspection,
     let start_ours = matches!(start, HookState::Exact);
     let stop_ours = matches!(stop, HookState::Exact);
     let prompt_ours = matches!(prompt, HookState::Exact);
+    let tool_ours = matches!(tool, HookState::Exact);
     let skill_intact = skill_raw.as_deref().is_some_and(skill_fingerprint_intact);
 
     let mut undo_inspection = UndoInspection {
@@ -1104,6 +1155,8 @@ pub(super) fn inspect_undo(here: &Path, place: &Place) -> Result<UndoInspection,
         stop_ours,
         prompt,
         prompt_ours,
+        tool,
+        tool_ours,
         subagent,
         subagent_ours,
         hooks_become_empty: false,
@@ -1125,7 +1178,11 @@ impl UndoInspection {
     }
 
     fn any_hook_ours(&self) -> bool {
-        self.start_ours || self.stop_ours || self.prompt_ours || self.subagent_ours
+        self.start_ours
+            || self.stop_ours
+            || self.prompt_ours
+            || self.tool_ours
+            || self.subagent_ours
     }
 
     /// The hooks file with every hook setup wrote taken out of it.
@@ -1139,6 +1196,9 @@ impl UndoInspection {
         }
         if self.prompt_ours {
             remove_hook(&mut remaining, "UserPromptSubmit", SESSION_PROMPT_COMMAND);
+        }
+        if self.tool_ours {
+            remove_hook(&mut remaining, "PreToolUse", SESSION_TOOL_COMMAND);
         }
         if self.subagent_ours {
             remove_opening(&mut remaining, "SubagentStart", SESSION_START_COMMAND);
@@ -1166,6 +1226,7 @@ impl UndoInspection {
             self.start_ours,
             self.stop_ours,
             self.prompt_ours,
+            self.tool_ours,
             self.subagent_ours,
         ]
         .into_iter()
@@ -1173,15 +1234,17 @@ impl UndoInspection {
         .count();
         let hooks_verb = if own_count == 0 { "keep" } else { "remove" };
         let hooks_what = match own_count {
-            4 if goes_with_it(self.hooks_become_empty) => {
-                "the four hooks setup wrote; nothing else is left, so it goes"
+            5 if goes_with_it(self.hooks_become_empty) => {
+                "the five hooks setup wrote; nothing else is left, so it goes"
             }
+            5 => "the five hooks setup wrote",
             4 => "the four hooks setup wrote",
             3 => "the three hooks setup wrote",
             2 => "the two hooks setup wrote",
             1 if self.start_ours => "the SessionStart hook",
             1 if self.stop_ours => "the Stop hook",
             1 if self.prompt_ours => "the UserPromptSubmit hook",
+            1 if self.tool_ours => "the PreToolUse hook",
             1 => "the SubagentStart hook",
             _ => "left as it is",
         };
@@ -1242,6 +1305,9 @@ impl UndoInspection {
         if let HookState::Different(_) = &self.prompt {
             hooks_item =
                 hooks_item.with_sub("UserPromptSubmit", "runs vivac another way; left as it is");
+        }
+        if let HookState::Different(_) = &self.tool {
+            hooks_item = hooks_item.with_sub("PreToolUse", "runs vivac another way; left as it is");
         }
 
         let (skill_verb, skill_what) = if self.skill_ours(shared) {

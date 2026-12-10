@@ -12,6 +12,7 @@ const BIN: &str = env!("CARGO_BIN_EXE_vivac");
 const START: &str = "vivac session start --hook --context codex";
 const END: &str = "vivac session end --hook";
 const PROMPT: &str = "vivac session prompt --hook";
+const TOOL: &str = "vivac session tool --hook";
 
 /// A machine of its own: a Codex home, a vivac home and any number of
 /// working folders, all removed when it goes.
@@ -188,7 +189,7 @@ fn it_writes_the_server_the_hooks_and_the_skills_into_codex_home_and_nothing_in_
     let hooks = json(&m.hooks());
     let mut found = commands(&hooks);
     found.sort();
-    let mut expected = vec![START, START, END, PROMPT];
+    let mut expected = vec![START, START, END, PROMPT, TOOL];
     expected.sort();
     assert_eq!(found, expected);
     assert_eq!(
@@ -562,7 +563,7 @@ fn every_installed_hook_command_is_silent_and_exits_zero_outside_a_tree() {
     let cwd = m.folder("no-tree");
     m.ok(&cwd, &["setup", "codex", "--user", "--yes"]);
     let found = commands(&json(&m.hooks()));
-    assert_eq!(found.len(), 4);
+    assert_eq!(found.len(), 5);
     let payload = format!(
         r#"{{"hook_event_name":"UserPromptSubmit","session_id":"s1","cwd":{},"prompt":"hello","stop_hook_active":false}}"#,
         serde_json::to_string(&cwd.to_string_lossy()).unwrap()

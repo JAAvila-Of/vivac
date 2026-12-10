@@ -26,6 +26,9 @@ mod process;
 mod reopening;
 #[cfg(test)]
 mod tests;
+mod tool;
+
+pub use tool::tool;
 
 /// The folder a `session ... --hook` answers for: the one its session
 /// started in, not wherever the agent's shell is standing now (`d4146`).
