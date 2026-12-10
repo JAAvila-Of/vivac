@@ -276,7 +276,7 @@ const TOOLS: &[Tool] = &[
         name: "vivac_find",
         title: "Find nodes by their words",
         read_only: true,
-        description: "Search all terms across node text and history; closed nodes included. Returns ranked hits and lineage. everywhere crosses projects except private ones: identify the source project and show it before applying its information.",
+        description: "Search all terms in node text and history, closed included. Returns ranked hits, lineage and branch norms. everywhere crosses projects except private ones: name the source project and show it before applying its information.",
         args: &[
             Arg {
                 name: "query",

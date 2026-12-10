@@ -187,6 +187,80 @@ pub(crate) fn work_norms<'a>(a: &'a Tree, date: &str) -> WorkNorms<'a> {
     found
 }
 
+/// The numbers of the norms the brief already carries in this tree's scope,
+/// so what is delivered outside the brief never repeats them.
+pub(crate) fn delivered_norms(tree: &Tree, date: &str) -> std::collections::BTreeSet<u64> {
+    match tree.scope() {
+        Scope::Work => {
+            let w = work_norms(tree, date);
+            w.project
+                .iter()
+                .chain(w.of_this_work.iter())
+                .map(|n| n.num)
+                .collect()
+        }
+        Scope::Legacy => {
+            let lineage: Vec<&Node> = match tree.stack().last() {
+                Some(&num) => tree.ancestors(num),
+                None => Vec::new(),
+            };
+            constraints(tree, &lineage, date)
+                .iter()
+                .map(|n| n.num)
+                .collect()
+        }
+    }
+}
+
+/// For each node, in order, the open norms of its branch that the brief does
+/// not carry and no earlier node in the list already brought: a norm is
+/// listed on the first node whose branch reaches it.
+pub(crate) fn norms_by_branch<'a>(
+    tree: &'a Tree,
+    nodes: &[&Node],
+    date: &str,
+) -> Vec<Vec<&'a Node>> {
+    let mut left_out = delivered_norms(tree, date);
+    nodes
+        .iter()
+        .map(|node| {
+            let mut own = Vec::new();
+            for norm in tree.branch_norms(node.num) {
+                if left_out.insert(norm.num) {
+                    own.push(norm);
+                }
+            }
+            own
+        })
+        .collect()
+}
+
+/// The longest title a norm row carries for the norm and for the work it
+/// hangs from, so a row stays on one line.
+const NORM_TITLE_WIDTH: usize = 60;
+const NORM_PARENT_WIDTH: usize = 32;
+
+/// One row of norms delivered outside the brief: the norm and the work it
+/// hangs from.
+pub(crate) fn norm_row(tree: &Tree, norm: &Node) -> String {
+    let under = norm
+        .parent
+        .and_then(|p| tree.node_by_num(p))
+        .map(|p| {
+            format!(
+                "   (under {} {})",
+                p.alias(),
+                clip(p.title(tree), NORM_PARENT_WIDTH)
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        "  {:<6} {}{under}",
+        norm.alias(),
+        clip(norm.title(tree), NORM_TITLE_WIDTH)
+    )
+}
+
 /// `t533` piece (c) (`f134`, `f55`): a node whose state is not open carries
 /// its word, in brackets, right after the title -- the same word `why` and
 /// `tree` already show (`render.rs`, `label`). Title and mark share the 44

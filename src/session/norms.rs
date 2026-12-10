@@ -13,16 +13,11 @@
 
 use super::{hook_lane, opening, state_key, HookInput};
 use crate::args::Args;
-use crate::model::{Node, Tree};
+use crate::model::Node;
 use std::collections::BTreeSet;
 
 /// Norms delivered in one answer. The rest are counted, not listed.
 const LIMIT: usize = 5;
-
-/// The longest title a row carries for the norm and for the work it hangs
-/// from, so a row stays on one line.
-const TITLE_WIDTH: usize = 60;
-const PARENT_WIDTH: usize = 32;
 
 /// The text of the message, by harness: Claude Code, Codex and OpenCode send
 /// it as `prompt`; Antigravity sends it as `lastUserInput`, and only the call
@@ -140,51 +135,6 @@ fn write_seen(path: &std::path::Path, seen: &BTreeSet<u64>) {
     std::fs::write(path, format!("v1 {}", nums.join(" "))).ok();
 }
 
-/// The numbers of the norms the brief already carries in this tree's scope,
-/// so a message never repeats them.
-fn brief_norms(tree: &Tree, date: &str) -> BTreeSet<u64> {
-    match tree.scope() {
-        crate::event::Scope::Work => {
-            let w = crate::brief::work_norms(tree, date);
-            w.project
-                .iter()
-                .chain(w.of_this_work.iter())
-                .map(|n| n.num)
-                .collect()
-        }
-        crate::event::Scope::Legacy => {
-            let lineage: Vec<&Node> = match tree.stack().last() {
-                Some(&num) => tree.ancestors(num),
-                None => Vec::new(),
-            };
-            crate::brief::constraints(tree, &lineage, date)
-                .iter()
-                .map(|n| n.num)
-                .collect()
-        }
-    }
-}
-
-/// One row of the answer: the norm and the work it hangs from.
-pub(crate) fn norm_row(tree: &Tree, norm: &Node) -> String {
-    let under = norm
-        .parent
-        .and_then(|p| tree.node_by_num(p))
-        .map(|p| {
-            format!(
-                "   (under {} {})",
-                p.alias(),
-                crate::brief::clip(p.title(tree), PARENT_WIDTH)
-            )
-        })
-        .unwrap_or_default();
-    format!(
-        "  {:<6} {}{under}",
-        norm.alias(),
-        crate::brief::clip(norm.title(tree), TITLE_WIDTH)
-    )
-}
-
 /// What a message adds to the turn: the open norms of every branch it names,
 /// less what the brief carries and what this session was already given, at
 /// most [`LIMIT`] of them in number order. `None` when the message names
@@ -211,7 +161,7 @@ pub(super) fn prompt_norms(
     let date = crate::clock::date_of(&now);
 
     let path = seen_path(&state_key(&located.root, &lane, session));
-    let mut left_out = brief_norms(&tree, &date);
+    let mut left_out = crate::brief::delivered_norms(&tree, &date);
     left_out.extend(read_seen(&path));
 
     let mut norms: Vec<&Node> = Vec::new();
@@ -238,7 +188,7 @@ pub(super) fn prompt_norms(
 
     let mut text = String::from("vivac: norms of the work this message names:\n");
     for norm in &norms {
-        text.push_str(&norm_row(&tree, norm));
+        text.push_str(&crate::brief::norm_row(&tree, norm));
         text.push('\n');
     }
     if more > 0 {

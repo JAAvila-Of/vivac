@@ -317,7 +317,7 @@ fn a_hit_has_exactly_the_six_handle_fields() {
     keys.sort();
     assert_eq!(
         keys,
-        ["alias", "kind", "lineage", "matched", "state", "title"],
+        ["alias", "kind", "lineage", "matched", "norms", "state", "title"],
         "{s}"
     );
 }
@@ -806,4 +806,156 @@ fn find_everywhere_has_the_same_order_inside_each_project() {
         title_hit < why_hit,
         "the title hit did not lead inside the project despite holding up less subtree and being newer:\n{s}"
     );
+}
+
+// The norms of the branches a search lands on (`d4415`).
+
+/// `g1` > `t2` > `t4`, with `c3` under
+/// `t2` and `c5` under `g1`, and the focus on another root so the brief
+/// carries none of them.
+fn with_norms(name: &str) -> Sandbox {
+    let c = Sandbox::new_seeded(name);
+    c.ok(&["push", "Root goal", "--why", "seed"]);
+    c.ok(&["push", "Release apparatus", "--why", "the work"]);
+    c.ok(&[
+        "add",
+        "Never ship by hand",
+        "--parent",
+        "t2",
+        "--type",
+        "constraint",
+        "--why",
+        "test",
+    ]);
+    c.ok(&["push", "Apparatus tests", "--why", "below"]);
+    c.ok(&[
+        "add",
+        "Keep the root clean",
+        "--parent",
+        "g1",
+        "--type",
+        "constraint",
+        "--why",
+        "test",
+    ]);
+    c.ok(&["push", "Elsewhere", "--why", "other", "--root"]);
+    c
+}
+
+fn norms_of(v: &serde_json::Value) -> Vec<String> {
+    v.as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|hit| hit["norms"].as_array().unwrap().iter())
+        .map(|n| n["alias"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn find_lists_the_norms_of_the_branches_it_found() {
+    let c = with_norms("fn-lists");
+    let out = c.ok(&["find", "apparatus"]);
+    assert!(out.contains("NORMS ON THESE BRANCHES"), "{out}");
+    assert!(
+        out.contains("  c3     Never ship by hand   (under t2 Release apparatus)"),
+        "{out}"
+    );
+    assert!(
+        out.contains("  c5     Keep the root clean   (under g1 Root goal)"),
+        "{out}"
+    );
+    // The block closes the answer.
+    assert!(out.trim_end().ends_with("(under g1 Root goal)"), "{out}");
+}
+
+#[test]
+fn find_leaves_out_what_the_brief_brings() {
+    let c = with_norms("fn-brief");
+    c.ok(&["focus", "t2"]);
+    let out = c.ok(&["find", "apparatus"]);
+    assert!(!out.contains("NORMS ON THESE BRANCHES"), "{out}");
+    let json: serde_json::Value =
+        serde_json::from_str(&c.ok(&["find", "apparatus", "--json"])).unwrap();
+    assert!(norms_of(&json).is_empty(), "{json}");
+}
+
+#[test]
+fn find_never_brings_norms_of_closed_work() {
+    let c = with_norms("fn-closed");
+    c.ok(&["done", "t4", "finished"]);
+    c.ok(&["done", "t2", "finished"]);
+    let out = c.ok(&["find", "apparatus"]);
+    assert!(!out.contains("Never ship by hand"), "{out}");
+    assert!(out.contains("Keep the root clean"), "{out}");
+}
+
+#[test]
+fn find_everywhere_brings_no_norms() {
+    let c = with_norms("fn-everywhere");
+    let out = c.ok(&["find", "apparatus", "--everywhere"]);
+    assert!(!out.contains("NORMS ON THESE BRANCHES"), "{out}");
+    assert!(!out.contains("Never ship by hand"), "{out}");
+    let json = c.ok(&["find", "apparatus", "--everywhere", "--json"]);
+    assert!(!json.contains("norms"), "{json}");
+}
+
+#[test]
+fn find_without_norms_prints_as_today() {
+    let c = seeded("fn-plain");
+    let out = c.ok(&["find", "apparatus"]);
+    assert!(!out.contains("NORMS"), "{out}");
+    let json: serde_json::Value =
+        serde_json::from_str(&c.ok(&["find", "apparatus", "--json"])).unwrap();
+    for hit in json.as_array().unwrap() {
+        assert_eq!(hit["norms"], serde_json::json!([]), "{json}");
+    }
+}
+
+#[test]
+fn find_json_names_each_norm_once_on_the_first_hit_that_reaches_it() {
+    let c = with_norms("fn-json");
+    let json: serde_json::Value =
+        serde_json::from_str(&c.ok(&["find", "apparatus", "--json"])).unwrap();
+    assert!(json.is_array(), "{json}");
+    assert!(json.as_array().unwrap().len() >= 2, "{json}");
+    let mut seen = norms_of(&json);
+    seen.sort();
+    assert_eq!(seen, ["c3", "c5"], "{json}");
+    let first = json
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|hit| hit["norms"].as_array().unwrap().iter())
+        .find(|n| n["alias"] == "c3")
+        .unwrap();
+    assert_eq!(
+        first,
+        &serde_json::json!({
+            "alias": "c3",
+            "title": "Never ship by hand",
+            "under": {"alias": "t2", "title": "Release apparatus"},
+        })
+    );
+}
+
+#[test]
+fn find_text_caps_the_norms_and_counts_the_rest() {
+    let c = with_norms("fn-cap");
+    for n in 0..5 {
+        c.ok(&[
+            "add",
+            &format!("Extra rule {n}"),
+            "--parent",
+            "t2",
+            "--type",
+            "constraint",
+            "--why",
+            "test",
+        ]);
+    }
+    let out = c.ok(&["find", "apparatus"]);
+    assert!(out.contains("  + 2 more   vivac rules"), "{out}");
+    let json: serde_json::Value =
+        serde_json::from_str(&c.ok(&["find", "apparatus", "--json"])).unwrap();
+    assert_eq!(norms_of(&json).len(), 7, "{json}");
 }
