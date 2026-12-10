@@ -20,6 +20,7 @@ use crate::failure::{Failure, R};
 use crate::output::outln;
 
 mod folder;
+mod norms;
 mod opening;
 mod process;
 mod reopening;
@@ -1176,10 +1177,16 @@ pub fn prompt(cwd: &std::path::Path, a: &Args) {
             outln!("{notice}");
         }
     }
-    let Some(text) = prompt_text_for(cwd, a) else {
-        return;
-    };
-    print!("{text}");
+    // What the message names comes after the nudge, and is all there is of it
+    // when the message names nothing: that case prints what it always did.
+    let nudge = prompt_text_for(cwd, a);
+    let named = norms::for_hook(cwd, a);
+    if let Some(text) = &nudge {
+        print!("{text}");
+    }
+    if let Some(text) = &named {
+        print!("{text}");
+    }
 }
 
 /// [`prompt`] in Claude Code and Codex on a turn with something to show
@@ -1193,6 +1200,9 @@ fn shown_prompt(cwd: &std::path::Path, a: &Args, session: Option<&str>, shown: S
     }
     if let Some(nudge) = prompt_text_for(cwd, a) {
         text.push_str(&nudge);
+    }
+    if let Some(named) = norms::prompt_norms(cwd, a, &session.map(str::to_string)) {
+        text.push_str(&named);
     }
     let mut response = serde_json::json!({ "systemMessage": shown });
     let text = text.trim_end_matches('\n');
@@ -1268,6 +1278,9 @@ fn turn_text(cwd: &std::path::Path, a: &Args) -> String {
     }
     if let Some(nudge) = prompt_text_for(cwd, a) {
         text.push_str(&nudge);
+    }
+    if let Some(named) = norms::for_hook(cwd, a) {
+        text.push_str(&named);
     }
     text.trim_end_matches('\n').to_string()
 }

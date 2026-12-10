@@ -1401,6 +1401,24 @@ impl Tree {
         }
     }
 
+    /// The norms a session working on `num` would receive from `push` or
+    /// `focus`: the open constraints that hang directly from `num` or from any
+    /// of its ancestors, leaving out the ones whose work is closed. An open
+    /// constraint named as `num` is found the same way, through its parent.
+    /// Ordered by number.
+    pub(crate) fn branch_norms(&self, num: u64) -> Vec<&Node> {
+        let mut found: Vec<&Node> = self
+            .ancestors(num)
+            .iter()
+            .flat_map(|n| self.children(n.num))
+            .filter(|n| n.kind == Kind::Constraint && n.state.is_open())
+            .filter(|n| self.norm_place(n) == NormPlace::OpenWork)
+            .collect();
+        found.sort_by_key(|n| n.num);
+        found.dedup_by_key(|n| n.num);
+        found
+    }
+
     /// How this tree scopes its norms: the last `scope.changed`, or
     /// `Legacy` when the log never wrote one.
     pub fn scope(&self) -> crate::event::Scope {
