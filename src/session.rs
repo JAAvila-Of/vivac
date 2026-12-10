@@ -1133,14 +1133,22 @@ pub fn prompt(cwd: &std::path::Path, a: &Args) {
         if let Some(shown) = shown_notice(session.as_deref(), cwd) {
             return shown_prompt(cwd, a, session.as_deref(), shown);
         }
-        reconciliation(cwd);
+    }
+    // The tree is loaded once for everything this call answers from it.
+    let strict = load_strict(cwd);
+    if a.has("hook") {
+        let session = HookInput::read(a).session;
+        let text = reconciliation_text_with(cwd, strict.as_ref());
+        if !text.is_empty() {
+            outln!("{}", text.strip_suffix('\n').unwrap_or(&text));
+        }
         if let Some(notice) = collision_notice(session.as_deref(), cwd, true, false) {
             outln!("{notice}");
         }
     }
     // What the message names comes after the nudge, and is all there is of it
     // when the message names nothing: that case prints what it always did.
-    let loaded = load_for_hook(cwd);
+    let loaded = strict.or_else(|| load_plain(cwd));
     let nudge = prompt_text_for(loaded.as_ref(), a);
     let named = norms::prompt_norms(loaded.as_ref(), a, &HookInput::read(a).session);
     if let Some(text) = &nudge {
@@ -1155,12 +1163,13 @@ pub fn prompt(cwd: &std::path::Path, a: &Args) {
 /// the person: one JSON answer, whose `systemMessage` they see and whose
 /// `additionalContext` carries to the model what the plain text would have.
 fn shown_prompt(cwd: &std::path::Path, a: &Args, session: Option<&str>, shown: String) {
-    let mut text = reconciliation_text(cwd);
+    let strict = load_strict(cwd);
+    let mut text = reconciliation_text_with(cwd, strict.as_ref());
     if let Some(notice) = collision_notice(session, cwd, true, false) {
         text.push_str(&notice);
         text.push('\n');
     }
-    let loaded = load_for_hook(cwd);
+    let loaded = strict.or_else(|| load_plain(cwd));
     if let Some(nudge) = prompt_text_for(loaded.as_ref(), a) {
         text.push_str(&nudge);
     }
@@ -1234,12 +1243,13 @@ fn opencode_prompt(cwd: &std::path::Path, a: &Args) {
 /// at all otherwise: custody, the lane's other session and the nudge, each
 /// told once. Empty when there is nothing to say.
 fn turn_text(cwd: &std::path::Path, a: &Args) -> String {
-    let mut text = reconciliation_text(cwd);
+    let strict = load_strict(cwd);
+    let mut text = reconciliation_text_with(cwd, strict.as_ref());
     if let Some(notice) = collision_notice(HookInput::read(a).session.as_deref(), cwd, true, true) {
         text.push_str(&notice);
         text.push('\n');
     }
-    let loaded = load_for_hook(cwd);
+    let loaded = strict.or_else(|| load_plain(cwd));
     if let Some(nudge) = prompt_text_for(loaded.as_ref(), a) {
         text.push_str(&nudge);
     }
@@ -1257,7 +1267,17 @@ fn reconciliation(cwd: &std::path::Path) {
 }
 
 fn reconciliation_text(cwd: &std::path::Path) -> String {
-    let (report, code) = crate::agents::reconcile_for_hook(cwd);
+    reconciliation_text_with(cwd, None)
+}
+
+/// [`reconciliation_text`] from a tree the hook already loaded. Custody only
+/// takes it when the store opened strictly, which is how custody opens it
+/// itself; with none, custody reads for itself.
+fn reconciliation_text_with(cwd: &std::path::Path, loaded: Option<&Loaded>) -> String {
+    let (report, code) = match loaded {
+        Some(loaded) => crate::agents::reconcile_for_hook_with_tree(&loaded.located, &loaded.tree),
+        None => crate::agents::reconcile_for_hook(cwd),
+    };
     custody_text(cwd, &report, code)
 }
 
@@ -1290,11 +1310,27 @@ struct Loaded {
     tree: crate::model::Tree,
 }
 
-fn load_for_hook(cwd: &std::path::Path) -> Option<Loaded> {
+/// The tree as agent custody needs to see it: the store opened strictly,
+/// which never rebuilds a missing config and refuses a missing log. Custody
+/// answers from this load; where it is `None`, custody reads for itself and
+/// fails the way it always did.
+fn load_strict(cwd: &std::path::Path) -> Option<Loaded> {
+    let located = crate::store::locate(cwd).ok()??;
+    let store = crate::store::Store::open_strict(located.root.clone()).ok()?;
+    load_with(located, &store)
+}
+
+/// The same tree opened as the nudge and the norms always opened it, for
+/// where the strict open refused.
+fn load_plain(cwd: &std::path::Path) -> Option<Loaded> {
     let located = crate::store::locate(cwd).ok()??;
     let store = crate::store::Store::open(located.root.clone()).ok()?;
+    load_with(located, &store)
+}
+
+fn load_with(located: crate::store::Located, store: &crate::store::Store) -> Option<Loaded> {
     let lane = hook_lane(&located);
-    let mut tree = crate::index::load(&store, false).ok()?;
+    let mut tree = crate::index::load(store, false).ok()?;
     tree.for_lane(&lane);
     Some(Loaded {
         located,
