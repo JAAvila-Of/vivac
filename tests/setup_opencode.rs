@@ -549,3 +549,58 @@ fn the_plugin_without_the_file_notes_is_an_earlier_version_and_setup_replaces_it
     c.ok(&["setup", "opencode", "--yes"]);
     assert_eq!(read(&plugin_path(&c)), PLUGIN_TEXT);
 }
+
+/// A quoted string in the plugin that runs into a line break stops OpenCode
+/// from loading it at all ("Unterminated string literal"), and then nothing of
+/// vivac reaches the session. No TypeScript parser runs here, so this walks
+/// the text the way one would: comments, template literals and quoted strings,
+/// and fails on a line break inside a `"..."` or `'...'` string.
+#[test]
+fn no_quoted_string_in_the_plugin_crosses_a_line() {
+    #[derive(PartialEq)]
+    enum At {
+        Code,
+        LineComment,
+        BlockComment,
+        Quoted(char),
+        Template,
+    }
+    let mut at = At::Code;
+    let mut line = 1;
+    let mut chars = PLUGIN_TEXT.chars().peekable();
+    while let Some(c) = chars.next() {
+        match at {
+            At::Code => match c {
+                '/' if chars.peek() == Some(&'/') => at = At::LineComment,
+                '/' if chars.peek() == Some(&'*') => {
+                    chars.next();
+                    at = At::BlockComment;
+                }
+                '"' | '\'' => at = At::Quoted(c),
+                '`' => at = At::Template,
+                _ => {}
+            },
+            At::LineComment if c == '\n' => at = At::Code,
+            At::BlockComment if c == '*' && chars.peek() == Some(&'/') => {
+                chars.next();
+                at = At::Code;
+            }
+            At::Quoted(_) | At::Template if c == '\\' => {
+                chars.next();
+            }
+            At::Quoted(q) if c == q => at = At::Code,
+            At::Quoted(_) if c == '\n' => {
+                panic!("a quoted string in opencode_plugin.ts runs past line {line}")
+            }
+            At::Template if c == '`' => at = At::Code,
+            _ => {}
+        }
+        if c == '\n' {
+            line += 1;
+        }
+    }
+    assert!(
+        at == At::Code || at == At::LineComment,
+        "the plugin ends inside a string or comment"
+    );
+}

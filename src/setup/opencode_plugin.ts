@@ -92,8 +92,7 @@ export default Plugin.define({
         path: event.input?.path,
       })
       if (!text) return
-      if (typeof event.result.output === "string") event.result.output += "
-" + text
+      if (typeof event.result.output === "string") event.result.output += "\n" + text
       if (Array.isArray(event.result.content)) event.result.content.push({ type: "text", text })
     })
 
