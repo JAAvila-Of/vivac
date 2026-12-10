@@ -534,6 +534,13 @@ pub struct LaneState {
     /// events that name a node: a stop, a session or a branch moving is not
     /// writing.
     pub written: HashMap<u64, u64>,
+    /// The `ts` of this lane's last `session.started`, last in log order.
+    /// What the prompt hook's clock starts from, kept here so the hook does
+    /// not read the whole log to find it.
+    pub last_session_start: Option<String>,
+    /// The `ts` of this lane's last event that `Body::is_capture` counts,
+    /// last in log order: a fact it wrote about the work.
+    pub last_capture: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -698,6 +705,12 @@ impl Tree {
         // decides what counts as a change or a stop.
         let s = ensure_lane(&mut self.lanes, lane);
         s.seq_wrote = s.seq_wrote.max(seq);
+        if matches!(body, Body::SessionStarted { .. }) {
+            s.last_session_start = Some(ts.to_string());
+        }
+        if body.is_capture() {
+            s.last_capture = Some(ts.to_string());
+        }
         if matches!(body, Body::VivacCreated { .. }) {
             // The event's own lane, not the context's: a stop closes the
             // segment of the lane that made it, never another one's

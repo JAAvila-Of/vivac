@@ -552,7 +552,7 @@ fn the_plugin_without_the_file_notes_is_an_earlier_version_and_setup_replaces_it
 
 /// A quoted string in the plugin that runs into a line break stops OpenCode
 /// from loading it at all ("Unterminated string literal"), and then nothing of
-/// vivac reaches the session. No TypeScript parser runs here, so this walks
+/// vivac reaches the session. No parser for the language runs here, so this walks
 /// the text the way one would: comments, template literals and quoted strings,
 /// and fails on a line break inside a `"..."` or `'...'` string.
 #[test]

@@ -128,7 +128,11 @@ const MAGIC: u64 = u64::from_le_bytes(*b"vivacIDX");
 // event that names the node: one more span, written last. A version-23 node
 // record ends where it begins, so it is refused rather than read as a node
 // nobody has touched since it was born.
-const FORMAT_VERSION: u32 = 25;
+// Version 26 widens each lane record with the instants of its last session
+// start and its last capture, written last, as a presence byte and a string
+// each: what the prompt hook's clock reads instead of the whole log. A
+// version-25 lane record ends where they begin, so it is refused.
+const FORMAT_VERSION: u32 = 26;
 const ULID_LEN: usize = 26;
 const SPAN_LEN: usize = 8;
 const FLAG_RECORD_LEN: usize = 1 + SPAN_LEN;
@@ -1529,6 +1533,10 @@ fn write_lane(buf: &mut Vec<u8>, key: &str, s: &LaneState) {
     write_u64(buf, s.since_spoken);
     write_u64(buf, s.since_spoken_at_close);
     write_bool(buf, s.close_crossing);
+    for instant in [&s.last_session_start, &s.last_capture] {
+        write_bool(buf, instant.is_some());
+        write_str(buf, instant.as_deref().unwrap_or(""));
+    }
 }
 
 fn parse_lanes(bytes: &[u8], header: &Header) -> Option<BTreeMap<String, LaneState>> {
@@ -1571,6 +1579,13 @@ fn parse_lanes(bytes: &[u8], header: &Header) -> Option<BTreeMap<String, LaneSta
         let [newest_created, newest_closed] = lists;
         let (since_spoken, since_spoken_at_close) = (c.u64()?, c.u64()?);
         let close_crossing = c.bool_()?;
+        let mut instants = [None, None];
+        for instant in &mut instants {
+            let present = c.bool_()?;
+            let text = c.str()?;
+            *instant = present.then_some(text);
+        }
+        let [last_session_start, last_capture] = instants;
         out.insert(
             key,
             LaneState {
@@ -1595,6 +1610,8 @@ fn parse_lanes(bytes: &[u8], header: &Header) -> Option<BTreeMap<String, LaneSta
                 since_spoken_at_close,
                 close_crossing,
                 written,
+                last_session_start,
+                last_capture,
             },
         );
     }
@@ -3690,6 +3707,153 @@ mod tests {
         assert_eq!(snapshot(&want), snapshot(&load(&store, false).unwrap()));
 
         std::fs::remove_dir_all(&store.root).ok();
+    }
+
+    /// A lane's session start or capture at an instant of its own, so the
+    /// order of the log and the order of the clock can be told apart.
+    fn at(seq: u64, ts: &str, lane: &str, payload: Body) -> Event {
+        Event {
+            seq,
+            id: fixed_id(seq as u32),
+            ts: ts.to_string(),
+            actor: "a_test".to_string(),
+            lane: lane.to_string(),
+            payload,
+        }
+    }
+
+    fn session_of(seq: u64, ts: &str, lane: &str) -> Event {
+        at(
+            seq,
+            ts,
+            lane,
+            Body::SessionStarted {
+                source: "test".to_string(),
+                focus: None,
+                vivac: None,
+                session: None,
+            },
+        )
+    }
+
+    fn note_of(seq: u64, ts: &str, lane: &str) -> Event {
+        at(
+            seq,
+            ts,
+            lane,
+            Body::NodeNoted {
+                node: fixed_id(1),
+                note: "a note".to_string(),
+            },
+        )
+    }
+
+    /// Several lanes, sessions and captures interleaved: a capture before
+    /// the last session start, a lane that never captured, a lane that never
+    /// started a session, an automatic stop that is not a capture, and a
+    /// log order that disagrees with the clock.
+    fn a_clock_event_set() -> Vec<Event> {
+        let auto_stop: Body = serde_json::from_str(&format!(
+            r#"{{"type":"vivac.created","vivac":"{}","num":1,"kind":"auto","stack":[],"working_set":[],"next_intent":""}}"#,
+            fixed_id(9)
+        ))
+        .unwrap();
+        vec![
+            created(1, &fixed_id(1), 1, Kind::Goal, None, "Root", vec![], vec![]),
+            session_of(2, "2026-09-05T10:00:00Z", "main"),
+            note_of(3, "2026-09-05T10:05:00Z", "main"),
+            session_of(4, "2026-09-05T10:06:00Z", "b"),
+            note_of(5, "2026-09-05T10:07:00Z", "b"),
+            session_of(6, "2026-09-05T10:30:00Z", "main"),
+            at(7, "2026-09-05T10:31:00Z", "main", auto_stop),
+            note_of(8, "2026-09-05T10:01:00Z", "c"),
+            session_of(9, "2026-09-05T09:00:00Z", "b"),
+        ]
+    }
+
+    /// What the prompt hook used to read off the whole log, per lane.
+    fn clock_by_scan(events: &[Event]) -> Vec<(String, Option<String>, Option<String>)> {
+        let mut lanes: Vec<String> = events.iter().map(|e| e.lane.clone()).collect();
+        lanes.sort();
+        lanes.dedup();
+        lanes
+            .into_iter()
+            .map(|lane| {
+                let started = crate::session::last_matching_ts(events, &lane, |b| {
+                    matches!(b, Body::SessionStarted { .. })
+                })
+                .map(str::to_string);
+                let captured = crate::session::last_matching_ts(events, &lane, Body::is_capture)
+                    .map(str::to_string);
+                (lane, started, captured)
+            })
+            .collect()
+    }
+
+    fn clock_of_tree(tree: &Tree) -> Vec<(String, Option<String>, Option<String>)> {
+        tree.lanes
+            .iter()
+            .map(|(lane, s)| {
+                (
+                    lane.clone(),
+                    s.last_session_start.clone(),
+                    s.last_capture.clone(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_folded_clock_equals_the_reverse_scan_of_the_log() {
+        let events = a_clock_event_set();
+        let want = clock_by_scan(&events);
+        assert_eq!(
+            want[0],
+            (
+                "b".to_string(),
+                Some("2026-09-05T09:00:00Z".to_string()),
+                Some("2026-09-05T10:07:00Z".to_string())
+            ),
+            "the last in the log, not the latest on the clock"
+        );
+        assert_eq!(clock_of_tree(&fold(&events, 0)), want);
+    }
+
+    #[test]
+    fn the_clock_survives_a_persisted_index_and_a_grown_tail() {
+        let store = tmp_store("clock");
+        let mut events = a_clock_event_set();
+        let tail = events.split_off(5);
+        write_raw_locked(&store, &events);
+        let fresh = load(&store, true).unwrap();
+        assert_eq!(clock_of_tree(&fresh), clock_by_scan(&events));
+        let from_index = load(&store, false).unwrap();
+        assert_eq!(clock_of_tree(&from_index), clock_by_scan(&events));
+
+        write_raw_locked(&store, &tail);
+        let (all, _) = store.read_all().unwrap();
+        let grown = load(&store, false).unwrap();
+        assert_eq!(clock_of_tree(&grown), clock_by_scan(&all));
+        // And once the grown index is itself persisted.
+        load(&store, true).unwrap();
+        assert_eq!(
+            clock_of_tree(&load(&store, false).unwrap()),
+            clock_by_scan(&all)
+        );
+        std::fs::remove_dir_all(&store.root).ok();
+    }
+
+    #[test]
+    fn the_clock_round_trips_through_encode() {
+        let tree = fold(&a_clock_event_set(), 0);
+        let bytes = encode(&tree, 0, 0, 0, None);
+        let header = Header::parse(&bytes).unwrap();
+        let loaded = build_tree(&bytes, &header).unwrap();
+        assert_eq!(clock_of_tree(&loaded), clock_of_tree(&tree));
+        assert!(loaded
+            .lanes
+            .values()
+            .any(|s| s.last_session_start.is_some() && s.last_capture.is_some()));
     }
 
     #[test]

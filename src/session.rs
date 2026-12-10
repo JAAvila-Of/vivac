@@ -15,7 +15,9 @@
 //! within two days.
 
 use crate::args::Args;
-use crate::event::{Body, VivacKind};
+#[cfg(test)]
+use crate::event::Body;
+use crate::event::VivacKind;
 use crate::failure::{Failure, R};
 use crate::output::outln;
 
@@ -912,59 +914,13 @@ fn others(located: &crate::store::Located) -> R {
 const PROMPT_QUIET_MIN: i64 = 10;
 const PROMPT_COOLDOWN_MIN: i64 = 10;
 
-/// Whether `body` is one of the seams `brief.rs`'s own capture-seams block
-/// names -- a fact this lane wrote about the *work*, not about the session
-/// or the machinery around it.
-///
-/// `VivacCreated` counts only when it is `Manual`, a `save` a person sat
-/// down and wrote: `Auto` is the `Stop` hook's own heartbeat, and `Push`,
-/// `Pop` and `Park` ride along with an operation that already counts on its
-/// own account. Counting any of those four here would let a session that
-/// never wrote anything keep resetting its own clock by closing a turn.
-fn is_capture(body: &Body) -> bool {
-    match body {
-        Body::NodeCreated { .. }
-        | Body::StateChanged { .. }
-        | Body::NodeNoted { .. }
-        | Body::BlockChanged { .. }
-        | Body::Pushed { .. }
-        | Body::Popped { .. }
-        | Body::Promoted { .. }
-        | Body::FlagRaised { .. }
-        | Body::FlagCleared { .. }
-        | Body::ArmAdded { .. }
-        | Body::ArmRemoved { .. }
-        | Body::AgainstAdded { .. }
-        | Body::ArtifactCaptured { .. }
-        | Body::ArtifactBundleCaptured { .. }
-        | Body::ArtifactCapturedV2 { .. }
-        | Body::ArtifactBundleCapturedV2 { .. }
-        | Body::ArtifactSqliteApplicationCaptured { .. }
-        | Body::ArtifactCapturedV3 { .. }
-        | Body::ArtifactBundleCapturedV3 { .. }
-        | Body::ArtifactSqliteApplicationCapturedV2 { .. } => true,
-        Body::VivacCreated { kind, .. } => *kind == VivacKind::Manual,
-        Body::SessionStarted { .. }
-        | Body::LaneDeclared { .. }
-        | Body::LaneClaimed { .. }
-        | Body::WhereChanged { .. }
-        | Body::ScopeChanged { .. }
-        | Body::AgentRecorded { .. }
-        | Body::AgentBound { .. }
-        | Body::AgentDetached { .. }
-        | Body::AgentMaterialized { .. }
-        | Body::AgentObserved { .. }
-        | Body::AgentAutomationConfigured { .. } => false,
-    }
-}
-
 /// How many events of the whole log are capture seams, across every lane:
 /// `init --undo`'s own before-birth check (`d784`) asks whether a bare
 /// plant has ever had any work land on it at all, not just this one
 /// lane's share of it -- `lane.declared`, `lane.claimed`, `session.started`
 /// and `where.changed` never count, the same as `is_capture` above.
 pub(crate) fn capture_count(events: &[crate::event::Event]) -> usize {
-    events.iter().filter(|e| is_capture(&e.payload)).count()
+    events.iter().filter(|e| e.payload.is_capture()).count()
 }
 
 /// [`capture_count`]'s own question, narrowed to one lane: `f790`'s own
@@ -975,14 +931,16 @@ pub(crate) fn capture_count(events: &[crate::event::Event]) -> usize {
 pub(crate) fn lane_capture_count(events: &[crate::event::Event], lane: &str) -> usize {
     events
         .iter()
-        .filter(|e| e.lane == lane && is_capture(&e.payload))
+        .filter(|e| e.lane == lane && e.payload.is_capture())
         .count()
 }
 
 /// The `ts` of the last event of this lane that `matches`, log order being
 /// what `Store::read_all` already hands back: the last match in the vector
-/// is the last one in time.
-fn last_matching_ts<'a>(
+/// is the last one in time. The prompt hook reads this off the lane's folded
+/// state now; this is the scan that state has to agree with.
+#[cfg(test)]
+pub(crate) fn last_matching_ts<'a>(
     events: &'a [crate::event::Event],
     lane: &str,
     matches: impl Fn(&Body) -> bool,
@@ -1182,8 +1140,9 @@ pub fn prompt(cwd: &std::path::Path, a: &Args) {
     }
     // What the message names comes after the nudge, and is all there is of it
     // when the message names nothing: that case prints what it always did.
-    let nudge = prompt_text_for(cwd, a);
-    let named = norms::for_hook(cwd, a);
+    let loaded = load_for_hook(cwd);
+    let nudge = prompt_text_for(loaded.as_ref(), a);
+    let named = norms::prompt_norms(loaded.as_ref(), a, &HookInput::read(a).session);
     if let Some(text) = &nudge {
         print!("{text}");
     }
@@ -1201,10 +1160,11 @@ fn shown_prompt(cwd: &std::path::Path, a: &Args, session: Option<&str>, shown: S
         text.push_str(&notice);
         text.push('\n');
     }
-    if let Some(nudge) = prompt_text_for(cwd, a) {
+    let loaded = load_for_hook(cwd);
+    if let Some(nudge) = prompt_text_for(loaded.as_ref(), a) {
         text.push_str(&nudge);
     }
-    if let Some(named) = norms::prompt_norms(cwd, a, &session.map(str::to_string)) {
+    if let Some(named) = norms::prompt_norms(loaded.as_ref(), a, &session.map(str::to_string)) {
         text.push_str(&named);
     }
     let mut response = serde_json::json!({ "systemMessage": shown });
@@ -1279,10 +1239,11 @@ fn turn_text(cwd: &std::path::Path, a: &Args) -> String {
         text.push_str(&notice);
         text.push('\n');
     }
-    if let Some(nudge) = prompt_text_for(cwd, a) {
+    let loaded = load_for_hook(cwd);
+    if let Some(nudge) = prompt_text_for(loaded.as_ref(), a) {
         text.push_str(&nudge);
     }
-    if let Some(named) = norms::for_hook(cwd, a) {
+    if let Some(named) = norms::prompt_norms(loaded.as_ref(), a, &HookInput::read(a).session) {
         text.push_str(&named);
     }
     text.trim_end_matches('\n').to_string()
@@ -1319,18 +1280,41 @@ fn custody_text(cwd: &std::path::Path, report: &serde_json::Value, code: i32) ->
     String::new()
 }
 
+/// What the prompt hook reads of the tree, loaded once per call and shared
+/// by everything that answers from it: the folder's tree as the derived
+/// index has it, looked at from this folder's lane. The index is read and
+/// never rewritten, and the log is not read whole.
+struct Loaded {
+    located: crate::store::Located,
+    lane: String,
+    tree: crate::model::Tree,
+}
+
+fn load_for_hook(cwd: &std::path::Path) -> Option<Loaded> {
+    let located = crate::store::locate(cwd).ok()??;
+    let store = crate::store::Store::open(located.root.clone()).ok()?;
+    let lane = hook_lane(&located);
+    let mut tree = crate::index::load(&store, false).ok()?;
+    tree.for_lane(&lane);
+    Some(Loaded {
+        located,
+        lane,
+        tree,
+    })
+}
+
 /// [`prompt`]'s own decision, factored out so every early exit is a plain
 /// `?` rather than a chain of nested matches: any `None` here is "nothing
 /// to say", never a reason to report failure upward.
-fn prompt_text_for(cwd: &std::path::Path, a: &Args) -> Option<String> {
-    let located = crate::store::locate(cwd).ok()??;
-    let store = crate::store::Store::open(located.root.clone()).ok()?;
-    let (events, _broken) = store.read_all().ok()?;
-    let lane = hook_lane(&located);
-
-    let session_start =
-        last_matching_ts(&events, &lane, |b| matches!(b, Body::SessionStarted { .. }))?;
-    let last_capture = last_matching_ts(&events, &lane, is_capture);
+fn prompt_text_for(loaded: Option<&Loaded>, a: &Args) -> Option<String> {
+    let Loaded {
+        located,
+        lane,
+        tree,
+    } = loaded?;
+    let clock = tree.lanes.get(lane)?;
+    let session_start = clock.last_session_start.as_deref()?;
+    let last_capture = clock.last_capture.as_deref();
 
     let now = a
         .opt("now")
@@ -1345,7 +1329,7 @@ fn prompt_text_for(cwd: &std::path::Path, a: &Args) -> Option<String> {
     };
 
     let session = HookInput::read(a).session;
-    let key = state_key(&located.root, &lane, &session);
+    let key = state_key(&located.root, lane, &session);
     let path = cooldown_path(&key);
     let mut state = TurnState::read(&path);
 

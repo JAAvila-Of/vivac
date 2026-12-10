@@ -1,11 +1,11 @@
 //! The norms of the files an agent is about to read or edit (`d4418`).
 //!
 //! A norm declares the files it is about by `governs`, so when a tool is about
-//! to touch one, vivac knows for certain which norms are the file's. The hook
-//! only annotates: it never denies, and it prints nothing when there is
+//! to touch one, vivac knows exactly which norms are the file's. The hook
+//! only adds a note: it never denies, and it prints nothing when there is
 //! nothing to say, outside a tree and on any input it cannot read.
 //!
-//! **The path is never kept.** It is read from the payload's structured
+//! **The path is never kept.** It is read from the payload's own
 //! fields, made relative to the tree's root in memory, matched against the
 //! `governs` globs and dropped. A shell command is never read for paths.
 
@@ -19,8 +19,7 @@ use std::collections::BTreeSet;
 /// Norms delivered in one answer. The rest are counted, not listed.
 const LIMIT: usize = 5;
 
-/// The tools of Claude Code whose payload names the file in a structured
-/// field.
+/// The tools of Claude Code whose payload names the file in a field of its own.
 const CLAUDE_TOOLS: [&str; 5] = ["Read", "Write", "Edit", "MultiEdit", "NotebookEdit"];
 
 /// The tools of OpenCode that take a `path`.

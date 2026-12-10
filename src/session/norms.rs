@@ -11,7 +11,7 @@
 //! the rest go; nothing downstream sees the text, and nothing is written but
 //! the numbers of the norms already delivered, in [`seen_path`].
 
-use super::{hook_lane, opening, state_key, HookInput};
+use super::{opening, state_key};
 use crate::args::Args;
 use crate::model::Node;
 use std::collections::BTreeSet;
@@ -140,7 +140,7 @@ pub(super) fn write_seen(path: &std::path::Path, seen: &BTreeSet<u64>) {
 /// most [`LIMIT`] of them in number order. `None` when the message names
 /// nothing, and then nothing else has been read or written.
 pub(super) fn prompt_norms(
-    cwd: &std::path::Path,
+    loaded: Option<&super::Loaded>,
     a: &Args,
     session: &Option<String>,
 ) -> Option<String> {
@@ -148,11 +148,11 @@ pub(super) fn prompt_norms(
     if aliases.is_empty() {
         return None;
     }
-    let located = crate::store::locate(cwd).ok()??;
-    let store = crate::store::Store::open(located.root.clone()).ok()?;
-    let lane = hook_lane(&located);
-    let mut tree = crate::index::load(&store, false).ok()?;
-    tree.for_lane(&lane);
+    let super::Loaded {
+        located,
+        lane,
+        tree,
+    } = loaded?;
 
     let now = a
         .opt("now")
@@ -160,8 +160,8 @@ pub(super) fn prompt_norms(
         .unwrap_or_else(crate::clock::now_rfc3339);
     let date = crate::clock::date_of(&now);
 
-    let path = seen_path(&state_key(&located.root, &lane, session));
-    let mut left_out = crate::brief::delivered_norms(&tree, &date);
+    let path = seen_path(&state_key(&located.root, lane, session));
+    let mut left_out = crate::brief::delivered_norms(tree, &date);
     left_out.extend(read_seen(&path));
 
     let mut norms: Vec<&Node> = Vec::new();
@@ -188,18 +188,13 @@ pub(super) fn prompt_norms(
 
     let mut text = String::from("vivac: norms of the work this message names:\n");
     for norm in &norms {
-        text.push_str(&crate::brief::norm_row(&tree, norm));
+        text.push_str(&crate::brief::norm_row(tree, norm));
         text.push('\n');
     }
     if more > 0 {
         text.push_str(&format!("  + {more} more   vivac rules\n"));
     }
     Some(text)
-}
-
-/// [`prompt_norms`] for the hook that reads its own session.
-pub(super) fn for_hook(cwd: &std::path::Path, a: &Args) -> Option<String> {
-    prompt_norms(cwd, a, &HookInput::read(a).session)
 }
 
 #[cfg(test)]

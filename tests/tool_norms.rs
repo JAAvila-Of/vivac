@@ -1,5 +1,5 @@
 //! The norms of the files an agent reads or edits: the tool hook
-//! (`vivac session tool --hook`) annotates, once per norm and session, and
+//! (`vivac session tool --hook`) adds a note, once per norm and session, and
 //! never denies anything. The payloads are the ones each harness sends.
 
 mod common;
