@@ -487,3 +487,42 @@ fn doctor_without_a_name_finds_the_installation_by_its_files() {
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("opencode plugin"), "{out}");
 }
+
+/// The plugin as it was before it sent the text of the message.
+const PLUGIN_WITHOUT_MESSAGE_TEXT: &str =
+    include_str!("data/opencode-plugin-without-message-text.ts");
+
+#[test]
+fn the_plugin_passes_the_message_text_to_the_prompt_hook() {
+    assert!(
+        PLUGIN_TEXT.contains(
+            r#"vivac("prompt", { sessionID: event.sessionID, directory: s.directory, prompt: event.prompt?.text })"#
+        ),
+        "the prompt hook does not hand the text over"
+    );
+    assert!(!PLUGIN_WITHOUT_MESSAGE_TEXT.contains("event.prompt"));
+}
+
+#[test]
+fn the_plugin_without_the_message_text_is_an_earlier_version_and_setup_replaces_it() {
+    let c = seeded("ocp-plugin-earlier");
+    c.ok(&["setup", "opencode", "--yes"]);
+    std::fs::write(plugin_path(&c), PLUGIN_WITHOUT_MESSAGE_TEXT).unwrap();
+    let (out, _) = c.run(&["doctor", "opencode", "--json"]);
+    let report: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let plugin = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "opencode plugin")
+        .unwrap_or_else(|| panic!("missing the plugin check: {out}"));
+    assert_eq!(plugin["status"], "warning", "{plugin}");
+    assert!(
+        plugin["detail"]
+            .as_str()
+            .is_some_and(|m| m.contains("an earlier version wrote")),
+        "{plugin}"
+    );
+    c.ok(&["setup", "opencode", "--yes"]);
+    assert_eq!(read(&plugin_path(&c)), PLUGIN_TEXT);
+}

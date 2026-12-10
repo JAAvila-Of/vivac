@@ -1,6 +1,7 @@
 // Written by `vivac setup opencode`; `vivac setup opencode --undo` removes it.
-// It holds no vivac logic. It hands the vivac binary a session id and the
-// session's folder, and passes on what the binary prints.
+// It holds no vivac logic. It hands the vivac binary a session id, the
+// session's folder and the text of each message, and passes on what the
+// binary prints. The binary keeps only the aliases the text names.
 import { Plugin } from "@opencode/plugin"
 import { spawn } from "node:child_process"
 
@@ -73,7 +74,8 @@ export default Plugin.define({
     await ctx.session.hook("prompt", async (event: any) => {
       const s = await session(event.sessionID)
       if (s.child) return
-      s.turn = (await vivac("prompt", { sessionID: event.sessionID, directory: s.directory })) ?? ""
+      s.turn =
+        (await vivac("prompt", { sessionID: event.sessionID, directory: s.directory, prompt: event.prompt?.text })) ?? ""
     })
 
     // Runs before every model call. What it adds stays out of the history, so
