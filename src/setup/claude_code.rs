@@ -35,6 +35,9 @@ const SESSION_FALLBACK_COMMAND: &str = "vivac session start --hook --context cla
 const SESSION_GUARD_COMMAND: &str = "vivac session guard --hook";
 const SESSION_END_COMMAND: &str = "vivac session end --hook";
 const SESSION_PROMPT_COMMAND: &str = "vivac session prompt --hook";
+const SESSION_TOOL_COMMAND: &str = "vivac session tool --hook";
+/// The tools of Claude Code that name the file they act on in a field.
+pub(super) const TOOL_MATCHER: &str = "Read|Write|Edit|MultiEdit|NotebookEdit";
 
 const FRONTMATTER: &str = include_str!("skill-frontmatter.md");
 const BODY: &str = include_str!("skill-body.md");
@@ -347,6 +350,7 @@ pub(super) struct HookNeeds {
     pub(super) guard_state: HookState,
     pub(super) stop_state: HookState,
     pub(super) prompt_state: HookState,
+    pub(super) tool_state: HookState,
     /// The legacy `SessionStart` command an earlier setup wrote.
     pub(super) legacy: bool,
     pub(super) session_fallback_missing: bool,
@@ -365,6 +369,7 @@ impl HookNeeds {
             guard_state,
             stop_state: hook_state(root, "Stop", "end", SESSION_END_COMMAND),
             prompt_state: hook_state(root, "UserPromptSubmit", "prompt", SESSION_PROMPT_COMMAND),
+            tool_state: hook_state(root, "PreToolUse", "tool", SESSION_TOOL_COMMAND),
             legacy: session_start_handlers.legacy,
             session_fallback_missing: !session_start_handlers.fallback,
             subagent_fallback_missing: !subagent_start_handlers.fallback,
@@ -383,10 +388,15 @@ impl HookNeeds {
         matches!(self.prompt_state, HookState::Missing)
     }
 
+    pub(super) fn tool_missing(&self) -> bool {
+        matches!(self.tool_state, HookState::Missing)
+    }
+
     pub(super) fn any_to_write(&self) -> bool {
         self.guard_missing()
             || self.stop_missing()
             || self.prompt_missing()
+            || self.tool_missing()
             || self.legacy
             || self.session_fallback_missing
             || self.subagent_fallback_missing
@@ -397,6 +407,7 @@ impl HookNeeds {
             guard: self.guard_missing(),
             stop: self.stop_missing(),
             prompt: self.prompt_missing(),
+            tool: self.tool_missing(),
             session_fallback: self.session_fallback_missing,
             subagent_fallback: self.subagent_fallback_missing,
         }
@@ -408,6 +419,7 @@ pub(super) struct HookAdditions {
     guard: bool,
     stop: bool,
     prompt: bool,
+    tool: bool,
     session_fallback: bool,
     subagent_fallback: bool,
 }
@@ -425,6 +437,9 @@ pub(super) fn add_missing_hooks(root: &mut Value, add: &HookAdditions) {
     if add.prompt {
         append_hook(root, "UserPromptSubmit", SESSION_PROMPT_COMMAND, None);
     }
+    if add.tool {
+        append_hook(root, "PreToolUse", SESSION_TOOL_COMMAND, Some(TOOL_MATCHER));
+    }
     if add.session_fallback {
         append_hook(root, "SessionStart", SESSION_FALLBACK_COMMAND, None);
     }
@@ -441,11 +456,17 @@ pub(super) struct HooksTaken {
     pub(super) guard: bool,
     pub(super) stop: bool,
     pub(super) prompt: bool,
+    pub(super) tool: bool,
 }
 
 impl HooksTaken {
     pub(super) fn any(&self) -> bool {
-        self.session_start || self.subagent_start || self.guard || self.stop || self.prompt
+        self.session_start
+            || self.subagent_start
+            || self.guard
+            || self.stop
+            || self.prompt
+            || self.tool
     }
 }
 
@@ -459,6 +480,7 @@ pub(super) fn take_off_hooks(root: &mut Value) -> HooksTaken {
         guard: remove_managed_hook(root, "UserPromptSubmit", SESSION_GUARD_COMMAND),
         stop: remove_hook(root, "Stop", SESSION_END_COMMAND),
         prompt: remove_hook(root, "UserPromptSubmit", SESSION_PROMPT_COMMAND),
+        tool: remove_hook(root, "PreToolUse", SESSION_TOOL_COMMAND),
     }
 }
 
@@ -476,6 +498,7 @@ pub(super) fn hooks_complete(root: &Value) -> bool {
         matches!(needs.guard_state, HookState::Exact)
             && matches!(needs.stop_state, HookState::Exact)
             && matches!(needs.prompt_state, HookState::Exact)
+            && matches!(needs.tool_state, HookState::Exact)
             && !needs.legacy
             && !needs.session_fallback_missing
             && !needs.subagent_fallback_missing
@@ -1037,6 +1060,7 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
         guard_state: guard_hook_state,
         stop_state: stop_hook_state,
         prompt_state: prompt_hook_state,
+        tool_state: tool_hook_state,
         legacy: legacy_present,
         session_fallback_missing,
         subagent_fallback_missing,
@@ -1045,6 +1069,7 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
     let guard_missing = matches!(guard_hook_state, HookState::Missing);
     let stop_missing = matches!(stop_hook_state, HookState::Missing);
     let prompt_missing = matches!(prompt_hook_state, HookState::Missing);
+    let tool_missing = matches!(tool_hook_state, HookState::Missing);
     let mcp_missing = matches!(mcp_server_state, McpState::Missing);
     let skill_missing_or_replaceable = matches!(
         skill_file_state,
@@ -1056,6 +1081,7 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
         && !subagent_fallback_missing
         && !stop_missing
         && !prompt_missing
+        && !tool_missing
         && !mcp_missing
         && !skill_missing_or_replaceable
         && !agents_skill.needs_write()
@@ -1076,9 +1102,11 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
             &guard_hook_state,
             &stop_hook_state,
             &prompt_hook_state,
+            &tool_hook_state,
             guard_missing,
             stop_missing,
             prompt_missing,
+            tool_missing,
             session_fallback_missing,
             subagent_fallback_missing,
             &mcp_server_state,
@@ -1154,6 +1182,7 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
     if guard_missing
         || stop_missing
         || prompt_missing
+        || tool_missing
         || legacy_present
         || session_fallback_missing
         || subagent_fallback_missing
@@ -1165,6 +1194,7 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
                 guard: guard_missing,
                 stop: stop_missing,
                 prompt: prompt_missing,
+                tool: tool_missing,
                 session_fallback: session_fallback_missing,
                 subagent_fallback: subagent_fallback_missing,
             },
@@ -1228,6 +1258,7 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
         connection: guard_missing
             || stop_missing
             || prompt_missing
+            || tool_missing
             || session_fallback_missing
             || subagent_fallback_missing
             || mcp_missing
@@ -1246,6 +1277,7 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
         undoable: guard_missing
             && stop_missing
             && prompt_missing
+            && tool_missing
             && mcp_missing
             && matches!(skill_file_state, SkillState::Missing),
     };
@@ -1286,9 +1318,11 @@ fn plan_items(
     guard_hook_state: &HookState,
     stop_hook_state: &HookState,
     prompt_hook_state: &HookState,
+    tool_hook_state: &HookState,
     guard_missing: bool,
     stop_missing: bool,
     prompt_missing: bool,
+    tool_missing: bool,
     session_fallback_missing: bool,
     subagent_fallback_missing: bool,
     mcp_server_state: &McpState,
@@ -1298,21 +1332,26 @@ fn plan_items(
 ) -> Vec<PlanItem> {
     let mut items = Vec::new();
 
-    let (settings_verb, settings_what) =
-        match (settings_exists, guard_missing, stop_missing, prompt_missing) {
-            (_, false, false, false) if session_fallback_missing || subagent_fallback_missing => {
-                ("add", "the opening fallback handlers")
-            }
-            (_, false, false, false) => ("keep", "already has all three hooks"),
-            (_, true, false, false) => ("add", "the UserPromptSubmit guard"),
-            (_, false, true, false) => ("add", "the Stop hook"),
-            (_, false, false, true) => ("add", "the UserPromptSubmit hook"),
-            (_, true, true, false) | (_, true, false, true) | (_, false, true, true) => {
-                ("add", "two hooks")
-            }
-            (false, true, true, true) => ("create", "three hooks"),
-            (true, true, true, true) => ("add", "three hooks"),
-        };
+    let missing = [guard_missing, stop_missing, prompt_missing, tool_missing];
+    let (settings_verb, settings_what) = match missing {
+        [false, false, false, false] if session_fallback_missing || subagent_fallback_missing => {
+            ("add", "the opening fallback handlers")
+        }
+        [false, false, false, false] => ("keep", "already has all four hooks"),
+        [true, false, false, false] => ("add", "the UserPromptSubmit guard"),
+        [false, true, false, false] => ("add", "the Stop hook"),
+        [false, false, true, false] => ("add", "the UserPromptSubmit hook"),
+        [false, false, false, true] => ("add", "the PreToolUse hook"),
+        _ => {
+            let count = missing.iter().filter(|m| **m).count();
+            let what = match count {
+                2 => "two hooks",
+                3 => "three hooks",
+                _ => "four hooks",
+            };
+            (if settings_exists { "add" } else { "create" }, what)
+        }
+    };
     let mut settings_item = PlanItem::new(settings_verb, SETTINGS_LABEL, settings_what);
     match guard_hook_state {
         HookState::Missing => {
@@ -1338,6 +1377,15 @@ fn plan_items(
         HookState::Different(cmd) => {
             settings_item =
                 settings_item.with_sub("UserPromptSubmit", format!("already runs  {cmd}"))
+        }
+        HookState::Exact => {}
+    }
+    match tool_hook_state {
+        HookState::Missing => {
+            settings_item = settings_item.with_sub("PreToolUse", SESSION_TOOL_COMMAND)
+        }
+        HookState::Different(cmd) => {
+            settings_item = settings_item.with_sub("PreToolUse", format!("already runs  {cmd}"))
         }
         HookState::Exact => {}
     }
@@ -1758,6 +1806,7 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
         "prompt",
         SESSION_PROMPT_COMMAND,
     );
+    let tool_hook_state = hook_state(&settings_root, "PreToolUse", "tool", SESSION_TOOL_COMMAND);
     let mcp_root = mcp.value.clone().unwrap();
     let mcp_server_state = mcp_state(&mcp_root);
     let skill_ours = skill_raw.as_deref().is_some_and(skill_fingerprint_intact);
@@ -1791,12 +1840,14 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
     .is_err();
     let stop_ours = matches!(stop_hook_state, HookState::Exact);
     let prompt_ours = matches!(prompt_hook_state, HookState::Exact);
+    let tool_ours = matches!(tool_hook_state, HookState::Exact);
     let mcp_ours = matches!(mcp_server_state, McpState::Ours);
 
     let nothing_to_undo = !start_ours
         && !subagent_ours
         && !stop_ours
         && !prompt_ours
+        && !tool_ours
         && !mcp_ours
         && !skill_ours
         && !agents_skill.ours()
@@ -1820,6 +1871,9 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
     if prompt_ours {
         remove_hook(&mut preview, "UserPromptSubmit", SESSION_PROMPT_COMMAND);
     }
+    if tool_ours {
+        remove_hook(&mut preview, "PreToolUse", SESSION_TOOL_COMMAND);
+    }
     let settings_becomes_empty = preview
         .as_object()
         .is_some_and(|s: &[(String, Value)]| s.is_empty());
@@ -1829,24 +1883,32 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
             .as_object()
             .is_some_and(|s: &[(String, Value)]| s.is_empty());
 
-    let (settings_verb, settings_what): (&'static str, &'static str) = match (
+    let ours = [
         start_ours || subagent_ours || guard_ours,
         stop_ours,
         prompt_ours,
-    ) {
-        (true, true, true) if settings_becomes_empty => (
+        tool_ours,
+    ];
+    let (settings_verb, settings_what): (&'static str, &'static str) = match ours {
+        [true, true, true, true] if settings_becomes_empty => (
             "remove",
-            "the three hooks setup wrote; nothing else is left, so it goes",
+            "the four hooks setup wrote; nothing else is left, so it goes",
         ),
-        (true, true, true) => ("remove", "the three hooks setup wrote"),
-        (true, true, false) | (true, false, true) | (false, true, true) => {
-            ("remove", "the two hooks setup wrote")
-        }
-        (true, false, false) if guard_ours => ("remove", "the UserPromptSubmit guard"),
-        (true, false, false) => ("remove", "the SessionStart hook"),
-        (false, true, false) => ("remove", "the Stop hook"),
-        (false, false, true) => ("remove", "the UserPromptSubmit hook"),
-        (false, false, false) => ("keep", "left as it is"),
+        [true, true, true, true] => ("remove", "the four hooks setup wrote"),
+        [true, false, false, false] if guard_ours => ("remove", "the UserPromptSubmit guard"),
+        [true, false, false, false] => ("remove", "the SessionStart hook"),
+        [false, true, false, false] => ("remove", "the Stop hook"),
+        [false, false, true, false] => ("remove", "the UserPromptSubmit hook"),
+        [false, false, false, true] => ("remove", "the PreToolUse hook"),
+        [false, false, false, false] => ("keep", "left as it is"),
+        _ => match (ours.iter().filter(|o| **o).count(), settings_becomes_empty) {
+            (2, _) => ("remove", "the two hooks setup wrote"),
+            (_, true) => (
+                "remove",
+                "the three hooks setup wrote; nothing else is left, so it goes",
+            ),
+            _ => ("remove", "the three hooks setup wrote"),
+        },
     };
     let mut settings_item = PlanItem::new(settings_verb, SETTINGS_LABEL, settings_what);
     if start_ours {
@@ -1869,6 +1931,10 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
     if let HookState::Different(_) = &prompt_hook_state {
         settings_item =
             settings_item.with_sub("UserPromptSubmit", "runs vivac another way; left as it is");
+    }
+    if let HookState::Different(_) = &tool_hook_state {
+        settings_item =
+            settings_item.with_sub("PreToolUse", "runs vivac another way; left as it is");
     }
 
     let (mcp_verb, mcp_what) = if mcp_becomes_empty {
@@ -1938,7 +2004,7 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
     // Every change -- a rewrite or a removal -- is one commit, the same
     // all-or-nothing guarantee `apply` gives (`t565` §7.6).
     let mut writes = Vec::new();
-    if start_ours || subagent_ours || stop_ours || prompt_ours || guard_ours {
+    if start_ours || subagent_ours || stop_ours || prompt_ours || tool_ours || guard_ours {
         let original = settings.raw.clone().into_bytes();
         if settings_becomes_empty {
             writes.push(super::PlannedWrite::delete(
@@ -1966,6 +2032,9 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
                     "UserPromptSubmit",
                     SESSION_PROMPT_COMMAND,
                 );
+            }
+            if tool_ours {
+                remove_hook(&mut new_settings, "PreToolUse", SESSION_TOOL_COMMAND);
             }
             let rendered = json::finalize(
                 &json::render(&new_settings, &settings.indent),
@@ -2086,7 +2155,7 @@ mod tests {
         // skill's text does, and moving it is meant to be deliberate: the
         // current change compacts instructions while retaining migration
         // approval, coverage and retirement gates.
-        assert_eq!(skill_fingerprint(), 0x79e17e476ba5e13d);
+        assert_eq!(skill_fingerprint(), 0x4bb8696d50eab09a);
     }
 
     #[test]

@@ -236,6 +236,9 @@ fn hooks_item(settings: &super::claude_code::JsonFile, needs: &HookNeeds) -> Pla
     if needs.prompt_missing() {
         item = item.with_sub("UserPromptSubmit", "vivac session prompt --hook");
     }
+    if needs.tool_missing() {
+        item = item.with_sub("PreToolUse", "vivac session tool --hook");
+    }
     if needs.session_fallback_missing {
         item = item.with_sub(
             "SessionStart",
@@ -302,6 +305,9 @@ fn undo(dir: &Path, a: &Args) -> Result<i32, Failure> {
     }
     if taken.prompt {
         settings_item = settings_item.with_sub("UserPromptSubmit", "the prompt hook");
+    }
+    if taken.tool {
+        settings_item = settings_item.with_sub("PreToolUse", "the tool hook");
     }
     let (skill_verb, skill_what) = if skill_ours {
         ("remove", "the skill setup wrote")

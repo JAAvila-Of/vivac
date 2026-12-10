@@ -775,6 +775,52 @@ where
 }
 
 impl Body {
+    /// Whether this body is one of the seams `brief.rs`'s own capture-seams block
+    /// names -- a fact this lane wrote about the *work*, not about the session
+    /// or the machinery around it.
+    ///
+    /// `VivacCreated` counts only when it is `Manual`, a `save` a person sat
+    /// down and wrote: `Auto` is the `Stop` hook's own heartbeat, and `Push`,
+    /// `Pop` and `Park` ride along with an operation that already counts on its
+    /// own account. Counting any of those four here would let a session that
+    /// never wrote anything keep resetting its own clock by closing a turn.
+    pub fn is_capture(&self) -> bool {
+        match self {
+            Body::NodeCreated { .. }
+            | Body::StateChanged { .. }
+            | Body::NodeNoted { .. }
+            | Body::BlockChanged { .. }
+            | Body::Pushed { .. }
+            | Body::Popped { .. }
+            | Body::Promoted { .. }
+            | Body::FlagRaised { .. }
+            | Body::FlagCleared { .. }
+            | Body::ArmAdded { .. }
+            | Body::ArmRemoved { .. }
+            | Body::AgainstAdded { .. }
+            | Body::ArtifactCaptured { .. }
+            | Body::ArtifactBundleCaptured { .. }
+            | Body::ArtifactCapturedV2 { .. }
+            | Body::ArtifactBundleCapturedV2 { .. }
+            | Body::ArtifactSqliteApplicationCaptured { .. }
+            | Body::ArtifactCapturedV3 { .. }
+            | Body::ArtifactBundleCapturedV3 { .. }
+            | Body::ArtifactSqliteApplicationCapturedV2 { .. } => true,
+            Body::VivacCreated { kind, .. } => *kind == VivacKind::Manual,
+            Body::SessionStarted { .. }
+            | Body::LaneDeclared { .. }
+            | Body::LaneClaimed { .. }
+            | Body::WhereChanged { .. }
+            | Body::ScopeChanged { .. }
+            | Body::AgentRecorded { .. }
+            | Body::AgentBound { .. }
+            | Body::AgentDetached { .. }
+            | Body::AgentMaterialized { .. }
+            | Body::AgentObserved { .. }
+            | Body::AgentAutomationConfigured { .. } => false,
+        }
+    }
+
     /// Every event-type tag this version's `Body` can read, in enum
     /// declaration order. `t411` §13: a line whose own `type` is well-formed
     /// JSON but missing from this list came from a newer vivac, and the

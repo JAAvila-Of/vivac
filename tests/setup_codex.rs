@@ -138,6 +138,14 @@ const EXPECTED_HOOKS: &str = "{\n  \
         ]\n      \
       }\n    \
     ],\n    \
+    \"PreToolUse\": [\n      \
+      {\n        \
+        \"matcher\": \"apply_patch\",\n        \
+        \"hooks\": [\n          \
+          { \"type\": \"command\", \"command\": \"vivac session tool --hook\" }\n        \
+        ]\n      \
+      }\n    \
+    ],\n    \
     \"Stop\": [\n      \
       {\n        \
         \"hooks\": [\n          \
@@ -440,9 +448,9 @@ fn a_foreign_hooks_json_keeps_its_other_event_and_gains_ours() {
 }
 
 /// `d779`: a project whose `hooks.json` already has the two older hooks
-/// gains `UserPromptSubmit` and `SubagentStart`; the first two stay intact.
+/// gains `UserPromptSubmit`, `PreToolUse` and `SubagentStart`; the first two stay intact.
 #[test]
-fn a_hooks_json_with_the_two_older_hooks_gains_the_remaining_two() {
+fn a_hooks_json_with_the_two_older_hooks_gains_the_remaining_three() {
     let c = Sandbox::new_empty("setup-codex-prompt-hook-add-third");
     c.ok(&["init", "--yes"]);
     std::fs::create_dir_all(c.0.join(".codex")).unwrap();
@@ -469,8 +477,9 @@ fn a_hooks_json_with_the_two_older_hooks_gains_the_remaining_two() {
     assert_eq!(code, 0, "{out}");
     assert!(
         plan_words(&out).contains("add")
-            && plan_words(&out).contains("two hooks")
+            && plan_words(&out).contains("three hooks")
             && out.contains("UserPromptSubmit")
+            && out.contains("PreToolUse")
             && out.contains("SubagentStart"),
         "{out}"
     );
@@ -490,6 +499,7 @@ fn a_hooks_json_with_the_two_older_hooks_gains_the_remaining_two() {
         after["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"],
         SESSION_PROMPT
     );
+    assert_eq!(after["hooks"]["PreToolUse"][0]["matcher"], "apply_patch");
 }
 
 /// Test 9: `hooks.json` that does not parse refuses, and writes neither the
@@ -790,7 +800,7 @@ fn undo_after_a_clean_setup_leaves_the_folder_as_it_was_except_the_tree() {
     assert!(
         plan_words(&out).contains("remove")
             && plan_words(&out)
-                .contains("the four hooks setup wrote; nothing else is left, so it goes"),
+                .contains("the five hooks setup wrote; nothing else is left, so it goes"),
         "{out}"
     );
     assert!(
@@ -1099,7 +1109,7 @@ fn codex_subagent_snapshot(
 }
 
 #[test]
-fn codex_subagent_clean_setup_installs_exactly_four_hooks_and_is_idempotent() {
+fn codex_subagent_clean_setup_installs_exactly_five_hooks_and_is_idempotent() {
     let c = Sandbox::new_seeded("codex-subagent-clean");
     let plan = c.ok(&["setup", "codex", "--dry-run"]);
     assert!(plan.contains("SubagentStart"), "{plan}");
@@ -1107,7 +1117,7 @@ fn codex_subagent_clean_setup_installs_exactly_four_hooks_and_is_idempotent() {
     c.ok(&["setup", "codex", "--yes"]);
     let hooks: serde_json::Value = serde_json::from_str(&read(&hooks_path(&c))).unwrap();
     let events = hooks["hooks"].as_object().unwrap();
-    assert_eq!(events.len(), 4, "{hooks}");
+    assert_eq!(events.len(), 5, "{hooks}");
     assert_eq!(
         events["SubagentStart"],
         serde_json::json!([codex_subagent_definition()])

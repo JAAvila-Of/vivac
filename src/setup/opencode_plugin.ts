@@ -1,6 +1,7 @@
 // Written by `vivac setup opencode`; `vivac setup opencode --undo` removes it.
-// It holds no vivac logic. It hands the vivac binary a session id and the
-// session's folder, and passes on what the binary prints.
+// It holds no vivac logic. It hands the vivac binary a session id, the
+// session's folder, the text of each message and the path of each file read or
+// edited, and passes on what the binary prints. The binary keeps neither.
 import { Plugin } from "@opencode/plugin"
 import { spawn } from "node:child_process"
 
@@ -11,6 +12,7 @@ const UNREACHABLE =
   "vivac could not run from OpenCode, so this session has no project context from it. " +
   "Native work can continue; run vivac doctor opencode in the project. " +
   "Tell the person this at the start of your reply."
+const FILE_TOOLS = new Set(["read", "write", "edit"])
 const TURN_ENDS = new Set([
   "session.execution.succeeded",
   "session.execution.failed",
@@ -18,7 +20,7 @@ const TURN_ENDS = new Set([
 ])
 
 // What the binary prints, or undefined when it could not be run at all.
-function vivac(command: "start" | "prompt" | "end", payload: object): Promise<string | undefined> {
+function vivac(command: "start" | "prompt" | "tool" | "end", payload: object): Promise<string | undefined> {
   return new Promise((resolve) => {
     let out = ""
     let settled = false
@@ -73,7 +75,25 @@ export default Plugin.define({
     await ctx.session.hook("prompt", async (event: any) => {
       const s = await session(event.sessionID)
       if (s.child) return
-      s.turn = (await vivac("prompt", { sessionID: event.sessionID, directory: s.directory })) ?? ""
+      s.turn =
+        (await vivac("prompt", { sessionID: event.sessionID, directory: s.directory, prompt: event.prompt?.text })) ?? ""
+    })
+
+    // A file the agent reads or edits: the notes vivac has for it go at the end
+    // of the tool's own result, which is what the model reads next.
+    await ctx.tool.hook("execute.after", async (event: any) => {
+      if (!FILE_TOOLS.has(event.tool) || event.status !== "completed" || !event.result) return
+      const s = await session(event.sessionID)
+      if (s.child) return
+      const text = await vivac("tool", {
+        sessionID: event.sessionID,
+        directory: s.directory,
+        tool: event.tool,
+        path: event.input?.path,
+      })
+      if (!text) return
+      if (typeof event.result.output === "string") event.result.output += "\n" + text
+      if (Array.isArray(event.result.content)) event.result.content.push({ type: "text", text })
     })
 
     // Runs before every model call. What it adds stays out of the history, so

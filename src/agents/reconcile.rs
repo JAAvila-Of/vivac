@@ -111,11 +111,11 @@ fn finish(mut result: Value, plan: &Plan, applied: bool, imported: &[Value]) -> 
 
 pub(super) fn execute(cwd: &Path, args: &Args, hook: bool) -> Result<(Value, i32), Failure> {
     let (located, lane, ledger) = read_ledger(cwd)?;
-    execute_loaded(located, lane, ledger, args, hook)
+    execute_loaded(&located, lane, ledger, args, hook)
 }
 
 fn execute_loaded(
-    located: Located,
+    located: &Located,
     lane: String,
     ledger: Ledger,
     args: &Args,
@@ -146,7 +146,7 @@ fn execute_loaded(
     }
     let mut ctx = Ctx::load_with_log(
         Store::open(located.root.clone())?,
-        ops::Whose::Resolved(&located),
+        ops::Whose::Resolved(located),
     )?
     .0;
     ctx.lock_for_write()?;
@@ -342,10 +342,19 @@ pub(crate) fn hook(cwd: &Path) -> (Value, i32) {
     response(execute(cwd, &args, true))
 }
 
+pub(crate) fn hook_with_tree(located: &Located, tree: &crate::model::Tree) -> (Value, i32) {
+    let args = Args::parse(["reconcile".into()]).unwrap();
+    response(
+        read_ledger_of_tree(located, tree)
+            .and_then(|(lane, ledger)| execute_loaded(located, lane, ledger, &args, true)),
+    )
+}
+
 pub(crate) fn opening(ctx: &Ctx) -> (Value, i32) {
     let args = Args::parse(["reconcile".into()]).unwrap();
     response(
-        read_ledger_with_snapshot(&ctx.lane_dir, Some(ctx))
-            .and_then(|(located, lane, ledger)| execute_loaded(located, lane, ledger, &args, true)),
+        read_ledger_with_snapshot(&ctx.lane_dir, Some(ctx)).and_then(|(located, lane, ledger)| {
+            execute_loaded(&located, lane, ledger, &args, true)
+        }),
     )
 }

@@ -1653,21 +1653,17 @@ fn expiring_norms(tree: &Tree, num: u64, closed: &outcome::Closed) -> Vec<outcom
 /// is closed. The difference between the two lines, so it needs no memory of
 /// the session: the CLI and the MCP server never learn its id.
 fn norms_of_new_spine(tree: &Tree, before: &HashSet<u64>) -> Vec<outcome::NormRow> {
-    let mut joined: Vec<u64> = tree
+    let Some(&top) = tree.stack().last() else {
+        return Vec::new();
+    };
+    let joined: HashSet<u64> = tree
         .spine_nums()
         .into_iter()
         .filter(|num| !before.contains(num))
         .collect();
-    joined.sort_unstable();
-    let mut found: Vec<&Node> = joined
-        .iter()
-        .flat_map(|&num| tree.children(num))
-        .filter(|n| n.kind == Kind::Constraint && n.state.is_open())
-        .filter(|n| tree.norm_place(n) == crate::model::NormPlace::OpenWork)
-        .collect();
-    found.sort_by_key(|n| n.num);
-    found
+    tree.branch_norms(top)
         .into_iter()
+        .filter(|n| n.parent.is_some_and(|p| joined.contains(&p)))
         .map(|n| outcome::NormRow {
             alias: n.alias(),
             title: n.title(tree).to_string(),

@@ -406,22 +406,22 @@ fn the_tree_flags_are_still_refused_and_point_at_init() {
     assert!(out.contains("vivac setup opencode here"), "{out}");
 }
 
-/// The plugin names the binary's three commands once, as one argument list
+/// The plugin names the binary's four commands once, as one argument list
 /// with the command left open, and `main` has to take each of them. Nothing
 /// else ties the two together, so this does.
 #[test]
-fn the_plugin_runs_the_three_commands_main_accepts() {
+fn the_plugin_runs_the_four_commands_main_accepts() {
     const ARGUMENTS: &str = r#"["session", command, "--hook", "--context", "opencode"]"#;
     assert!(
         PLUGIN_TEXT.contains(ARGUMENTS),
         "the plugin's arguments changed"
     );
     assert!(
-        PLUGIN_TEXT.contains(r#"command: "start" | "prompt" | "end""#),
+        PLUGIN_TEXT.contains(r#"command: "start" | "prompt" | "tool" | "end""#),
         "the plugin's commands changed"
     );
     let c = Sandbox::new_empty("ocp-plugin-commands");
-    for command in ["start", "prompt", "end"] {
+    for command in ["start", "prompt", "tool", "end"] {
         let (out, code) = c.run_stdin(
             &["session", command, "--hook", "--context", "opencode"],
             "{}",
@@ -486,4 +486,121 @@ fn doctor_without_a_name_finds_the_installation_by_its_files() {
     let (out, code) = c.run(&["doctor", "--json"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("opencode plugin"), "{out}");
+}
+
+/// The plugin as it was before it sent the text of the message.
+const PLUGIN_WITHOUT_MESSAGE_TEXT: &str =
+    include_str!("data/opencode-plugin-without-message-text.ts");
+
+#[test]
+fn the_plugin_passes_the_message_text_to_the_prompt_hook() {
+    assert!(
+        PLUGIN_TEXT.contains(
+            r#"vivac("prompt", { sessionID: event.sessionID, directory: s.directory, prompt: event.prompt?.text })"#
+        ),
+        "the prompt hook does not hand the text over"
+    );
+    assert!(!PLUGIN_WITHOUT_MESSAGE_TEXT.contains("event.prompt"));
+}
+
+#[test]
+fn the_plugin_without_the_message_text_is_an_earlier_version_and_setup_replaces_it() {
+    let c = seeded("ocp-plugin-earlier");
+    c.ok(&["setup", "opencode", "--yes"]);
+    std::fs::write(plugin_path(&c), PLUGIN_WITHOUT_MESSAGE_TEXT).unwrap();
+    let (out, _) = c.run(&["doctor", "opencode", "--json"]);
+    let report: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let plugin = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "opencode plugin")
+        .unwrap_or_else(|| panic!("missing the plugin check: {out}"));
+    assert_eq!(plugin["status"], "warning", "{plugin}");
+    assert!(
+        plugin["detail"]
+            .as_str()
+            .is_some_and(|m| m.contains("an earlier version wrote")),
+        "{plugin}"
+    );
+    c.ok(&["setup", "opencode", "--yes"]);
+    assert_eq!(read(&plugin_path(&c)), PLUGIN_TEXT);
+}
+
+/// The plugin as it was before it brought the notes for the files an agent
+/// reads or edits.
+const PLUGIN_WITHOUT_TOOL_NOTES: &str = include_str!("data/opencode-plugin-without-tool-notes.ts");
+
+#[test]
+fn the_plugin_appends_the_file_notes_to_the_tool_result() {
+    assert!(PLUGIN_TEXT.contains(r#"ctx.tool.hook("execute.after""#));
+    assert!(PLUGIN_TEXT.contains(r#"new Set(["read", "write", "edit"])"#));
+    assert!(PLUGIN_TEXT.contains("event.input?.path"));
+    assert!(!PLUGIN_WITHOUT_TOOL_NOTES.contains("execute.after"));
+}
+
+#[test]
+fn the_plugin_without_the_file_notes_is_an_earlier_version_and_setup_replaces_it() {
+    let c = seeded("ocp-plugin-earlier-notes");
+    c.ok(&["setup", "opencode", "--yes"]);
+    std::fs::write(plugin_path(&c), PLUGIN_WITHOUT_TOOL_NOTES).unwrap();
+    let (out, _) = c.run(&["doctor", "opencode", "--json"]);
+    assert!(out.contains("an earlier version wrote"), "{out}");
+    c.ok(&["setup", "opencode", "--yes"]);
+    assert_eq!(read(&plugin_path(&c)), PLUGIN_TEXT);
+}
+
+/// A quoted string in the plugin that runs into a line break stops OpenCode
+/// from loading it at all ("Unterminated string literal"), and then nothing of
+/// vivac reaches the session. No parser for the language runs here, so this walks
+/// the text the way one would: comments, template literals and quoted strings,
+/// and fails on a line break inside a `"..."` or `'...'` string.
+#[test]
+fn no_quoted_string_in_the_plugin_crosses_a_line() {
+    #[derive(PartialEq)]
+    enum At {
+        Code,
+        LineComment,
+        BlockComment,
+        Quoted(char),
+        Template,
+    }
+    let mut at = At::Code;
+    let mut line = 1;
+    let mut chars = PLUGIN_TEXT.chars().peekable();
+    while let Some(c) = chars.next() {
+        match at {
+            At::Code => match c {
+                '/' if chars.peek() == Some(&'/') => at = At::LineComment,
+                '/' if chars.peek() == Some(&'*') => {
+                    chars.next();
+                    at = At::BlockComment;
+                }
+                '"' | '\'' => at = At::Quoted(c),
+                '`' => at = At::Template,
+                _ => {}
+            },
+            At::LineComment if c == '\n' => at = At::Code,
+            At::BlockComment if c == '*' && chars.peek() == Some(&'/') => {
+                chars.next();
+                at = At::Code;
+            }
+            At::Quoted(_) | At::Template if c == '\\' => {
+                chars.next();
+            }
+            At::Quoted(q) if c == q => at = At::Code,
+            At::Quoted(_) if c == '\n' => {
+                panic!("a quoted string in opencode_plugin.ts runs past line {line}")
+            }
+            At::Template if c == '`' => at = At::Code,
+            _ => {}
+        }
+        if c == '\n' {
+            line += 1;
+        }
+    }
+    assert!(
+        at == At::Code || at == At::LineComment,
+        "the plugin ends inside a string or comment"
+    );
 }

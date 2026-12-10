@@ -572,3 +572,71 @@ fn coordinator_inventory_matches_status_across_observations_and_filters() {
     );
     compare();
 }
+
+// The prompt hook reconciles custody from the tree it already loaded for its
+// own clock. What it prints has to be what the standalone read -- `vivac
+// agents reconcile`, which loads for itself -- says, case by case.
+
+/// The custody line the hook prints for what `agents reconcile` reported.
+fn expected_custody_line(report: Option<&Value>, code: i32) -> String {
+    let Some(report) = report.filter(|r| r.get("policy").is_some()) else {
+        return if code > 1 {
+            "  Agent custody incomplete. Inspect: vivac agents reconcile, or vivac agents for configuration errors.\n".to_string()
+        } else {
+            String::new()
+        };
+    };
+    let pending = report["needs_review"].as_array().map_or(0, Vec::len);
+    let blocked = report["blocked"].as_array().map_or(0, Vec::len);
+    if report["policy"]["mode"] == "automatic"
+        || pending + blocked > 0
+        || report["applied"].as_bool().unwrap_or(false)
+    {
+        format!("  Agent custody: mode {}; changes applied {}; needs review {}; blocked {}. Inspect: vivac agents reconcile. Review: vivac agents sync.\n",
+            report["policy"]["mode"].as_str().unwrap_or("manual"), report["applied"], pending, blocked)
+    } else {
+        String::new()
+    }
+}
+
+fn hook_custody(c: &Sandbox) -> (String, i32) {
+    c.run_stdin(
+        &["session", "prompt", "--hook"],
+        r#"{"hook_event_name":"UserPromptSubmit","session_id":"custody"}"#,
+    )
+}
+
+fn standalone_custody(c: &Sandbox) -> String {
+    let (text, code) = c.run(&["agents", "reconcile"]);
+    let report: Option<Value> = serde_json::from_str(&text).ok();
+    expected_custody_line(report.as_ref(), code)
+}
+
+#[test]
+fn the_prompt_hook_prints_the_custody_line_the_standalone_read_gives() {
+    // No policy: nothing to say.
+    let c = Sandbox::new_seeded("custody-same-none");
+    let (out, code) = hook_custody(&c);
+    assert_eq!((out.as_str(), code), ("", 0));
+    assert_eq!(standalone_custody(&c), "");
+
+    // Manual, with a destination waiting for review.
+    let c = Sandbox::new_seeded("custody-same-manual");
+    let agent = imported(&c);
+    connect(&c, &agent);
+    // A native agent nobody imported is a candidate for review.
+    native(&c, ".claude/agents/other.md", "other", PROMPT);
+    let want = standalone_custody(&c);
+    assert!(want.contains("needs review 1"), "{want}");
+    let (out, code) = hook_custody(&c);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out, want);
+
+    // A line of the log that does not read.
+    c.append_raw_line("{ this is not an event");
+    let want = standalone_custody(&c);
+    assert!(want.contains("Agent custody incomplete"), "{want}");
+    let (out, code) = hook_custody(&c);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out, want);
+}

@@ -95,7 +95,7 @@ anything is written.
 
 | File | What it gets |
 |---|---|
-| `.claude/settings.json` | `SessionStart` and `SubagentStart` run `vivac session start --hook --context claude-fallback`, which delivers the opening only when the module did not; `UserPromptSubmit` runs `vivac session guard --hook` to report an unverified opening receipt without blocking work, then `vivac session prompt --hook` for custody and capture reminders; `Stop` runs `vivac session end --hook` |
+| `.claude/settings.json` | `SessionStart` and `SubagentStart` run `vivac session start --hook --context claude-fallback`, which delivers the opening only when the module did not; `UserPromptSubmit` runs `vivac session guard --hook` to report an unverified opening receipt without blocking work, then `vivac session prompt --hook` for custody, capture reminders and the norms of work your message names; `PreToolUse` on `Read`, `Write`, `Edit`, `MultiEdit` and `NotebookEdit` runs `vivac session tool --hook` for the norms of the file; `Stop` runs `vivac session end --hook` |
 | `.claude/skills/vivac-opening/` | the experimental opening module: `.claude-plugin/plugin.json`, `hooks/hooks.json`, `hooks/register.mjs`, and an ownership receipt, `.vivac-owned.json` |
 | `.mcp.json` | the server, which runs `vivac mcp` |
 | `.claude/skills/vivac-migrate/` | the skill an agent follows to bring another record into the tree — see [Migrating](MIGRATING.md) |
@@ -249,7 +249,7 @@ not exist. It never writes to `~/.agents` or to a project:
 | Where | What |
 |---|---|
 | `config.toml` | the `vivac` server, between the same marker comments project setup uses |
-| `hooks.json` | the same four hooks and commands project setup writes, merged into what is there |
+| `hooks.json` | the same five hooks and commands project setup writes, merged into what is there |
 | `skills/vivac-migrate/`, `skills/vivac-agents/`, `skills/vivac-artifacts/` | the three skills |
 
 Conflicts, merging, `--dry-run`, `--yes` and a second run work as in project
@@ -310,7 +310,8 @@ vivac setup codex
 
 The same pieces, in the three places Codex reads inside a project:
 `.codex/config.toml` gets the server, `.codex/hooks.json` gets `SessionStart`,
-`SubagentStart`, `UserPromptSubmit` and `Stop` running the session commands, and
+`SubagentStart`, `UserPromptSubmit`, `PreToolUse` on `apply_patch` and `Stop`
+running the session commands, and
 `.agents/skills/` gets the same `vivac-migrate`, `vivac-agents` and `vivac-artifacts` workflows.
 Nothing goes in your own configuration directory.
 
@@ -410,7 +411,9 @@ before every call to the model, and only the first call of a turn does
 anything: the others exit before the tree is read. That first call injects
 what `UserPromptSubmit` gives the other harnesses, and nothing when there is
 nothing to say, because whatever a hook injects stays in the conversation.
-`Stop` closes the turn as it does in Codex. Commands the agent runs carry
+`Stop` closes the turn as it does in Codex. There is no hook for files:
+Antigravity's hook before a tool can only pass text by refusing the call, and
+vivac never refuses one. Commands the agent runs carry
 `ANTIGRAVITY_CONVERSATION_ID`, so they answer for the folder the conversation
 started in, as described in [Lanes](LANES.md).
 
@@ -462,7 +465,7 @@ shares them is still set up. An `opencode.json` that is not plain JSON,
 comments included, or one with an `opencode.jsonc` beside it, is left alone,
 and setup prints the entry to add by hand.
 
-The plugin answers two OpenCode hooks:
+The plugin answers three OpenCode hooks:
 
 - **The prompt hook** runs once for each message you send. The first time the
   plugin sees a session it runs `vivac session start`, and then `vivac session
@@ -470,6 +473,9 @@ The plugin answers two OpenCode hooks:
 - **The context hook** runs before every call to the model and runs nothing
   itself. It adds the brief, and whatever the prompt command said for this
   turn, to what the model is sent.
+- **The tool hook** runs after `read`, `write` and `edit`, hands `vivac session
+  tool` the file's path, and appends the norms of that file to the tool's
+  result.
 
 What the context hook adds never enters the conversation's history:
 
@@ -479,8 +485,9 @@ What the context hook adds never enters the conversation's history:
 - a compaction runs `vivac session start` again, so the brief comes back fresh,
   as it does in Claude Code.
 
-The end of each turn runs `vivac session end`. Only the session's id and folder
-reach the binary, never what you typed.
+The end of each turn runs `vivac session end`. The prompt command also gets
+what you typed, which it reads in memory for node aliases and never writes;
+the tool command gets a file's path, and keeps it no longer.
 
 A subagent runs in a child session of its own. The plugin asks OpenCode whether
 a session has a parent, and a child neither opens a vivac session nor gets
@@ -532,6 +539,13 @@ temporary directory. Long sessions are where the seams
 fade: the brief arrives when a session opens, not in the turn where the work
 happens.
 
+It also speaks when your message names a node whose branch holds norms the
+brief does not carry, and lists them, each once per session. `PreToolUse`
+does the same for a file a tool is about to read or edit, when a norm or its
+work governs that file. Neither ever refuses: the note travels with the
+call. Which norms come through each door is in
+[Which norms reach a session](USAGE.md#which-norms-reach-a-session).
+
 The ordinary plain-text start hook, prompt and end commands stay quiet and
 exit 0 where there is no `.vivac/`. Claude's module producer instead returns
 JSON with `status: absent`, and the command fallback prints nothing. Its
@@ -545,8 +559,8 @@ continuation. `vivac mcp` also starts where there is no tree, serving no tools.
 
 ## Any other harness
 
-What the hooks call is `vivac session start`, `vivac session prompt` and
-`vivac session end`, which are commands like any other. `--hook` makes them speak to a harness instead of
+What the hooks call is `vivac session start`, `vivac session prompt`,
+`vivac session tool` and `vivac session end`, which are commands like any other. `--hook` makes them speak to a harness instead of
 a person: the brief goes out as plain text, and what kind of start it was is
 read from what the harness passes in. So each can be run by hand to see
 exactly what a hook would do. `session end` by hand writes the stop it finds

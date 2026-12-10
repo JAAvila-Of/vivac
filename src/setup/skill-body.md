@@ -96,6 +96,7 @@ Write root, pillars/constraints, rules, decisions, then findings/work. Use `add`
 and `decide`, with `--alternative` and `--against`; close records immediately.
 Only add `--arm` after the command passes and demonstrates that it checks
 the intended requirement. Report rules without commands; do not invent checks.
+A norm or work about concrete paths takes `--governs` globs: file hooks deliver norms by them.
 
 ## 5. Verify every source
 

@@ -91,6 +91,36 @@ worktree's `HEAD` instead of the checkout's.
 The benchmark is `tests/lane_sites.rs`, ignored by default:
 `cargo test --release --test lane_sites -- --ignored --nocapture`.
 
+### Hooks
+
+A hook is a read that runs on every message and before every file a tool
+touches, so it answers to the same 50 ms. Measured on **10 December 2026**,
+Windows 11 only, the same working machine. The tree has ten thousand nodes,
+3,023 open fronts, 300 open norms and 50 open nodes that declare `governs`.
+Each call is a fresh process and a fresh session, 200 calls per cell, p50 /
+p99 in milliseconds, best and worst of two passes:
+
+| | before | now |
+|---|---|---|
+| `session prompt`, a message that names nothing | 51.9 / 77.5 | 24.4 – 25.6 / 45.5 – 45.9 |
+| `session prompt`, a message that names three nodes | — | 25.7 – 27.5 / 46.0 – 51.4 |
+| `session tool`, a governed file | — | 23.2 – 25.0 / 43.1 – 47.9 |
+| `session tool`, a file nothing governs | — | 22.3 – 23.2 / 42.9 – 47.2 |
+| `brief`, for reference | — | 28.8 – 28.9 / 39.0 – 52.3 |
+| `--version`, the cost of starting | — | 9.8 – 9.9 / 30.6 – 31.7 |
+
+**The prompt hook missed the budget before this version, and nobody had
+measured it.** It read the whole log, 5.8 MB here, to find two instants of
+its lane: when the session started and when the agent last wrote to the tree.
+The index now keeps both. The hook also loaded the tree a second time for
+agent custody; it now loads it once and shares it. A message that names
+nodes costs one to three milliseconds more than one that names none.
+
+The p99 of 51.4 is one pass of the three-name case; the other came in at
+46.0. On this machine starting a process has a p99 near 31 ms by itself, so
+a hook with a median near 25 has little room left in its tail. Linux is not
+measured yet.
+
 ## Writing
 
 **A write does not grow with the tree** — the server appends against the tree

@@ -534,6 +534,13 @@ pub struct LaneState {
     /// events that name a node: a stop, a session or a branch moving is not
     /// writing.
     pub written: HashMap<u64, u64>,
+    /// The `ts` of this lane's last `session.started`, last in log order.
+    /// What the prompt hook's clock starts from, kept here so the hook does
+    /// not read the whole log to find it.
+    pub last_session_start: Option<String>,
+    /// The `ts` of this lane's last event that `Body::is_capture` counts,
+    /// last in log order: a fact it wrote about the work.
+    pub last_capture: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -698,6 +705,12 @@ impl Tree {
         // decides what counts as a change or a stop.
         let s = ensure_lane(&mut self.lanes, lane);
         s.seq_wrote = s.seq_wrote.max(seq);
+        if matches!(body, Body::SessionStarted { .. }) {
+            s.last_session_start = Some(ts.to_string());
+        }
+        if body.is_capture() {
+            s.last_capture = Some(ts.to_string());
+        }
         if matches!(body, Body::VivacCreated { .. }) {
             // The event's own lane, not the context's: a stop closes the
             // segment of the lane that made it, never another one's
@@ -1399,6 +1412,24 @@ impl Tree {
             Some(&num) => self.ancestors(num).iter().map(|n| n.num).collect(),
             None => HashSet::new(),
         }
+    }
+
+    /// The norms a session working on `num` would receive from `push` or
+    /// `focus`: the open constraints that hang directly from `num` or from any
+    /// of its ancestors, leaving out the ones whose work is closed. An open
+    /// constraint named as `num` is found the same way, through its parent.
+    /// Ordered by number.
+    pub(crate) fn branch_norms(&self, num: u64) -> Vec<&Node> {
+        let mut found: Vec<&Node> = self
+            .ancestors(num)
+            .iter()
+            .flat_map(|n| self.children(n.num))
+            .filter(|n| n.kind == Kind::Constraint && n.state.is_open())
+            .filter(|n| self.norm_place(n) == NormPlace::OpenWork)
+            .collect();
+        found.sort_by_key(|n| n.num);
+        found.dedup_by_key(|n| n.num);
+        found
     }
 
     /// How this tree scopes its norms: the last `scope.changed`, or

@@ -291,6 +291,47 @@ fn the_first_prompt_after_a_new_session_appears_carries_the_notice_and_the_secon
 }
 
 #[test]
+fn a_message_naming_work_brings_its_norms_in_the_context_the_notice_travels_in() {
+    let f = Fixture::new("names-work");
+    for args in [
+        vec!["push", "Root goal", "--why", "seed"],
+        vec!["push", "Branch", "--why", "branch", "--root"],
+        vec![
+            "add",
+            "Norm of branch",
+            "--parent",
+            "g2",
+            "--type",
+            "constraint",
+            "--why",
+            "test",
+        ],
+        vec!["focus", "g1"],
+    ] {
+        let (out, code) = run(&f.root, &f.home, &args, "");
+        assert_eq!(code, 0, "{out}");
+    }
+    f.start(Some("own"));
+    f.plant("second", &f.root, TEN_MINUTES);
+    let payload =
+        r#"{"hook_event_name":"UserPromptSubmit","session_id":"own","prompt":"look at g2"}"#;
+    let (out, code) = run(&f.root, &f.home, &["session", "prompt", "--hook"], payload);
+    assert_eq!(code, 0, "{out}");
+    let (shown, model) = turn(&out);
+    assert_eq!(shown.as_deref(), Some(SHOWN), "{out}");
+    assert!(model.lines().any(|l| l == NOTICE), "{out}");
+    assert!(
+        model.contains(
+            "vivac: norms of the work this message names:
+  c3     Norm of branch   (under g2 Branch)"
+        ),
+        "{out}"
+    );
+    // What the person is shown is only the notice.
+    assert!(!shown.unwrap().contains("Norm of branch"));
+}
+
+#[test]
 fn a_prompt_with_nothing_to_show_stays_plain_text() {
     let f = Fixture::new("plain");
     f.start(Some("own"));

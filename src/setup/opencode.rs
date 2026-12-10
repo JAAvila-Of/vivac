@@ -46,6 +46,10 @@ const ENTRY_TEXT: &str = r#""vivac": {"type": "local", "command": ["vivac", "mcp
 const PREVIOUS_PLUGINS: &[u64] = &[
     // #347, before the unreachable notice asked the model to tell the person.
     0xaea6e50c49f7b781,
+    // #354, before the prompt hook was handed the text of the message.
+    0xecb40ff818d2ab19,
+    // Before the plugin handed the files an agent reads or edits to the tool hook.
+    0xa0364b9f2ad89843,
 ];
 
 /// What a `vivac.ts` file holds, against what setup writes.

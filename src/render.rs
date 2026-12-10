@@ -3292,10 +3292,31 @@ fn hit_json(a: &Tree, n: &Node, matched: &[&'static str], terms: &[String]) -> s
 pub fn find_data(a: &Tree, query: &str) -> Result<serde_json::Value, Failure> {
     let terms = terms_of(query)?;
     let ag = &a.aggregates();
-    Ok(json!(hits_for(a, ag, &terms)
+    let hits = hits_for(a, ag, &terms);
+    let nodes: Vec<&Node> = hits.iter().map(|(n, _)| *n).collect();
+    let date = crate::clock::date_of(&crate::clock::now_rfc3339());
+    let norms = crate::brief::norms_by_branch(a, &nodes, &date);
+    Ok(json!(hits
         .iter()
-        .map(|(n, matched)| hit_json(a, n, matched, &terms))
+        .zip(norms)
+        .map(|((n, matched), norms)| {
+            let mut hit = hit_json(a, n, matched, &terms);
+            hit["norms"] = json!(norms
+                .iter()
+                .map(|norm| norm_json(a, norm))
+                .collect::<Vec<_>>());
+            hit
+        })
         .collect::<Vec<_>>()))
+}
+
+/// A norm a search lands on, and the work it hangs from.
+fn norm_json(a: &Tree, norm: &Node) -> serde_json::Value {
+    let under = norm
+        .parent
+        .and_then(|p| a.node_by_num(p))
+        .map(|p| json!({"alias": p.alias(), "title": p.title(a)}));
+    json!({"alias": norm.alias(), "title": norm.title(a), "under": under})
 }
 
 /// One hit's alias-and-title row, styled the same way `open`'s own leaves
@@ -3407,9 +3428,28 @@ pub fn find(a: &Tree, args: &Args) -> R {
             )
         );
     }
+    let shown: Vec<&Node> = hits.iter().take(20).map(|(n, _)| *n).collect();
+    let date = crate::clock::date_of(&crate::clock::now_rfc3339());
+    let norms: Vec<&Node> = crate::brief::norms_by_branch(a, &shown, &date)
+        .into_iter()
+        .flatten()
+        .collect();
+    if !norms.is_empty() {
+        outln!();
+        outln!("  {}", style::bold(out, "NORMS ON THESE BRANCHES"));
+        for norm in norms.iter().take(NORMS_SHOWN) {
+            outln!("{}", crate::brief::norm_row(a, norm));
+        }
+        if norms.len() > NORMS_SHOWN {
+            outln!("  + {} more   vivac rules", norms.len() - NORMS_SHOWN);
+        }
+    }
     outln!();
     Ok(())
 }
+
+/// How many norms the text of `find` lists under its hits.
+const NORMS_SHOWN: usize = 5;
 
 /// This project's own name, as `d146` first defined it and `t640` amends:
 /// the one saved on purpose with `--name`, when there is one, or the

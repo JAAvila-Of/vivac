@@ -458,7 +458,7 @@ fn a_fresh_project_gets_the_three_harness_pieces() {
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("vivac setup claude-code will, in"), "{out}");
     assert!(
-        out.contains("create") && out.contains("three hooks"),
+        out.contains("create") && out.contains("four hooks"),
         "{out}"
     );
     assert!(out.contains(SESSION_GUARD), "{out}");
@@ -492,6 +492,16 @@ fn a_fresh_project_gets_the_three_harness_pieces() {
     assert_eq!(
         settings["hooks"]["UserPromptSubmit"][1]["hooks"][0]["command"],
         SESSION_PROMPT
+    );
+    // The tool hook covers the tools that name the file they act on, and
+    // only those.
+    assert_eq!(
+        settings["hooks"]["PreToolUse"][0]["matcher"],
+        "Read|Write|Edit|MultiEdit|NotebookEdit"
+    );
+    assert_eq!(
+        settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
+        "vivac session tool --hook"
     );
 
     let mcp: serde_json::Value = serde_json::from_str(&read(&mcp_path(&c))).unwrap();
@@ -657,7 +667,7 @@ fn a_project_with_legacy_hooks_migrates_start_and_keeps_stop() {
         out.contains("add") && out.contains(SESSION_GUARD) && out.contains(SESSION_PROMPT),
         "{out}"
     );
-    assert!(!out.contains("already has all three hooks"), "{out}");
+    assert!(!out.contains("already has all four hooks"), "{out}");
 
     let after: serde_json::Value = serde_json::from_str(&read(&settings_path(&c))).unwrap();
     assert_eq!(
@@ -1038,7 +1048,7 @@ fn undo_after_a_fresh_setup_leaves_only_the_tree() {
     assert!(
         plan_words(&out).contains("remove")
             && plan_words(&out)
-                .contains("the three hooks setup wrote; nothing else is left, so it goes"),
+                .contains("the four hooks setup wrote; nothing else is left, so it goes"),
         "{out}"
     );
     assert!(
@@ -1306,8 +1316,8 @@ fn an_existing_settings_file_with_no_hooks_says_add_not_create() {
     std::fs::write(settings_path(&c), "{\n  \"otherKey\": 1\n}\n").unwrap();
 
     let out = c.ok(&["setup", "claude-code", "--yes"]);
-    assert!(out.contains("add") && out.contains("three hooks"), "{out}");
-    assert!(!out.contains("create, with three hooks"), "{out}");
+    assert!(out.contains("add") && out.contains("four hooks"), "{out}");
+    assert!(!out.contains("create, with four hooks"), "{out}");
 }
 
 /// C: the same for `.mcp.json` with no server of ours.

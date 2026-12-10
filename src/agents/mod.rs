@@ -687,13 +687,37 @@ fn read_ledger_with_snapshot(
         loaded = crate::index::load(&store, false)?;
         &loaded
     };
+    let ledger = checked_ledger(tree)?;
+    Ok((located, lane, ledger))
+}
+
+/// What custody replays from a tree it may act on: one whose log read cleanly.
+fn checked_ledger(tree: &crate::model::Tree) -> Result<Ledger, Failure> {
     if tree.broken_lines != 0 {
         return Err(Failure::Io(std::io::Error::other(
             "Agent custody refuses an unreadable event log.",
         )));
     }
-    let ledger = replay(tree)?;
-    Ok((located, lane, ledger))
+    replay(tree)
+}
+
+/// What [`read_ledger`] answers for a folder whose tree the caller already
+/// loaded, so a hook that needs the tree for something else reads it once.
+/// The caller opened the store strictly and read the tree with the same
+/// `index::load` the standalone read uses; everything else custody checks
+/// -- a root that is not the person's home, a log that read cleanly -- is
+/// checked here exactly as there.
+fn read_ledger_of_tree(
+    located: &Located,
+    tree: &crate::model::Tree,
+) -> Result<(String, Ledger), Failure> {
+    safe_root(&located.lane_dir)?;
+    let lane = located
+        .lane
+        .as_ref()
+        .map(|lane| lane.id.clone())
+        .unwrap_or_else(|| crate::lane::MAIN.to_string());
+    Ok((lane, checked_ledger(tree)?))
 }
 
 fn observed_state(
@@ -1023,6 +1047,15 @@ pub(crate) fn run_value(cwd: &Path, args: &Args) -> (Value, i32) {
 
 pub(crate) fn reconcile_for_hook(cwd: &Path) -> (Value, i32) {
     reconcile::hook(cwd)
+}
+
+/// [`reconcile_for_hook`] for a caller that already opened the store strictly
+/// and loaded the tree from its index.
+pub(crate) fn reconcile_for_hook_with_tree(
+    located: &Located,
+    tree: &crate::model::Tree,
+) -> (Value, i32) {
+    reconcile::hook_with_tree(located, tree)
 }
 
 pub(crate) fn reconcile_for_opening(ctx: &Ctx) -> (Value, i32) {
