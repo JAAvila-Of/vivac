@@ -221,6 +221,37 @@ Moving into a branch hands over its norms: `push` and `focus` list those of
 each node that has just joined the focus line, as `norms of this work` in text
 and `norms` in JSON. They do it in either scope.
 
+Three more doors hand over a norm of other work. Each opens on something vivac
+knows for certain, never on a guess at what a message is about:
+
+- **Naming its work.** When your message names a node by its alias, `t12` or
+  `c41`, the prompt hook adds the open norms of that node's branch that the
+  brief does not already carry. The message is read in memory for aliases
+  and never written anywhere. A closed node brings only the norms of its open
+  ancestors.
+- **Finding it.** `find` lists the norms of the branches its hits land on:
+  `NORMS ON THESE BRANCHES` in text, five at most, and a `norms` field on each
+  hit in JSON, where a norm appears on the first hit that reaches it.
+  `--everywhere` brings none, because another project's norms do not govern
+  this one.
+- **Touching its files.** A norm, or the work it hangs from, that declares
+  the files it covers with `--governs` reaches the agent when a tool reads or
+  edits one of them. It works in Claude Code (`Read`, `Write`, `Edit`,
+  `MultiEdit`, `NotebookEdit`), Codex (`apply_patch`) and OpenCode (`read`,
+  `write`, `edit`). The hook only annotates and never blocks the tool, so the
+  note arrives with the tool's result. A file the agent reads before
+  editing, which Claude Code requires, gets its norms before the edit. A
+  shell command is never read for paths. Antigravity's hook before a tool can
+  only pass text by refusing the call, so it gets no file door.
+
+The prompt and file doors hand each norm over once per session. A norm with
+no `--governs` never comes through the file door, so declare it when the norm
+is about paths:
+
+```sh
+vivac add "Keep setup output byte-stable" --type constraint --parent t12 --governs "src/setup/**"
+```
+
 Closing work ends its norms. `pop` and `done` list the open norms hanging
 directly from the node they close, which stop reaching sessions there and
 then, with the command that writes one again at the root when it turns out to
