@@ -383,7 +383,7 @@ const TOOLS: &[Tool] = &[
                 name: "governs",
                 kind: ArgKind::List,
                 required: false,
-                description: "File globs governed by this work or norm.",
+                description: "Globs of the files this work or norm covers; declare them when it is about paths.",
             },
             Arg {
                 name: "arm",
@@ -521,7 +521,7 @@ const TOOLS: &[Tool] = &[
                 name: "governs",
                 kind: ArgKind::List,
                 required: false,
-                description: "File globs governed by this work or norm.",
+                description: "Globs of the files this work or norm covers; declare them when it is about paths.",
             },
             Arg {
                 name: "arm",

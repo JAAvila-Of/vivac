@@ -410,9 +410,9 @@
       "utf8_bytes": 1573
     },
     "mcp.vivac_add.argument_descriptions": {
-      "estimated_tokens_chars_div_4": 261,
-      "unicode_chars": 1041,
-      "utf8_bytes": 1041
+      "estimated_tokens_chars_div_4": 270,
+      "unicode_chars": 1078,
+      "utf8_bytes": 1078
     },
     "mcp.vivac_add.description": {
       "estimated_tokens_chars_div_4": 104,
@@ -420,9 +420,9 @@
       "utf8_bytes": 413
     },
     "mcp.vivac_add.schema_json": {
-      "estimated_tokens_chars_div_4": 442,
-      "unicode_chars": 1765,
-      "utf8_bytes": 1765
+      "estimated_tokens_chars_div_4": 451,
+      "unicode_chars": 1802,
+      "utf8_bytes": 1802
     },
     "mcp.vivac_agents.argument_descriptions": {
       "estimated_tokens_chars_div_4": 213,
@@ -605,9 +605,9 @@
       "utf8_bytes": 344
     },
     "mcp.vivac_push.argument_descriptions": {
-      "estimated_tokens_chars_div_4": 266,
-      "unicode_chars": 1061,
-      "utf8_bytes": 1061
+      "estimated_tokens_chars_div_4": 275,
+      "unicode_chars": 1098,
+      "utf8_bytes": 1098
     },
     "mcp.vivac_push.description": {
       "estimated_tokens_chars_div_4": 81,
@@ -615,9 +615,9 @@
       "utf8_bytes": 323
     },
     "mcp.vivac_push.schema_json": {
-      "estimated_tokens_chars_div_4": 437,
-      "unicode_chars": 1745,
-      "utf8_bytes": 1745
+      "estimated_tokens_chars_div_4": 446,
+      "unicode_chars": 1782,
+      "utf8_bytes": 1782
     },
     "mcp.vivac_rules.argument_descriptions": {
       "estimated_tokens_chars_div_4": 0,
@@ -705,14 +705,14 @@
       "utf8_bytes": 120
     },
     "skills.vivac-migrate.body": {
-      "utf8_bytes": 8017,
-      "unicode_chars": 8011,
-      "estimated_tokens_chars_div_4": 2003
+      "utf8_bytes": 8102,
+      "unicode_chars": 8096,
+      "estimated_tokens_chars_div_4": 2024
     },
     "skills.vivac-migrate.complete": {
-      "utf8_bytes": 8330,
-      "unicode_chars": 8324,
-      "estimated_tokens_chars_div_4": 2081
+      "utf8_bytes": 8415,
+      "unicode_chars": 8409,
+      "estimated_tokens_chars_div_4": 2103
     },
     "skills.vivac-migrate.frontmatter": {
       "estimated_tokens_chars_div_4": 79,
