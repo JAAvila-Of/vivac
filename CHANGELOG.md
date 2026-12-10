@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.0](https://github.com/JAAvila-Of/vivac/compare/v0.23.1...v0.24.0) - 2026-12-10
+
+### Added
+
+- *(session)* bring norms of other work by name, search and file ([#390](https://github.com/JAAvila-Of/vivac/pull/390))
+- *(scope)* [**breaking**] scope norms by the work they belong to ([#389](https://github.com/JAAvila-Of/vivac/pull/389))
+- file findings as records and set dormant fronts apart ([#388](https://github.com/JAAvila-Of/vivac/pull/388))
+- [**breaking**] keep the brief and open within their budget ([#387](https://github.com/JAAvila-Of/vivac/pull/387))
+- *(custody)* sign team messages over the Linux endpoint ([#386](https://github.com/JAAvila-Of/vivac/pull/386))
+- *(custody)* accredit the Linux custody on Ubuntu 26.04 ([#385](https://github.com/JAAvila-Of/vivac/pull/385))
+- *(device-keys)* sign team messages and custody a root key ([#383](https://github.com/JAAvila-Of/vivac/pull/383))
+- *(team-core)* add the team signing codec and domain scan ([#382](https://github.com/JAAvila-Of/vivac/pull/382))
+- serve transport v2 and stop clients on a fork ([#378](https://github.com/JAAvila-Of/vivac/pull/378))
+- bind signed requests to their checkpoint digest ([#377](https://github.com/JAAvila-Of/vivac/pull/377))
+- back off after conflicts and drive acceptance remotely ([#374](https://github.com/JAAvila-Of/vivac/pull/374))
+- add the lab client and scripts for transport acceptance ([#372](https://github.com/JAAvila-Of/vivac/pull/372))
+- add the cross-platform client for the team transport ([#371](https://github.com/JAAvila-Of/vivac/pull/371))
+- *(server)* serve the team transport over TLS ([#370](https://github.com/JAAvila-Of/vivac/pull/370))
+- add transport codecs and the store properties they need ([#369](https://github.com/JAAvila-Of/vivac/pull/369))
+
+### Changed
+
+- prepare the team crates for crates.io ([#380](https://github.com/JAAvila-Of/vivac/pull/380))
+- split team authority and coordinator into a workspace ([#366](https://github.com/JAAvila-Of/vivac/pull/366))
+
+### Documentation
+
+- specify team signing in the three device custodies ([#381](https://github.com/JAAvila-Of/vivac/pull/381))
+- add the bootstrap implementation profile ([#379](https://github.com/JAAvila-Of/vivac/pull/379))
+- add the checkpoint-binding profile for signed requests ([#376](https://github.com/JAAvila-Of/vivac/pull/376))
+- add the team transport profile ([#368](https://github.com/JAAvila-Of/vivac/pull/368))
+
+### Fixed
+
+- *(setup)* name every harness in the init and relocate advice ([#384](https://github.com/JAAvila-Of/vivac/pull/384))
+- *(deps)* update serde_json to 1.0.157 for two advisories ([#373](https://github.com/JAAvila-Of/vivac/pull/373))
+
+### Performance
+
+- *(server)* admit from the verified state the owner holds ([#375](https://github.com/JAAvila-Of/vivac/pull/375))
+
 ## [0.23.1](https://github.com/JAAvila-Of/vivac/compare/v0.23.0...v0.23.1) - 2026-12-06
 
 ### Added
