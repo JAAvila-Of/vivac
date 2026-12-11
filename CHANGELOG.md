@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.1](https://github.com/JAAvila-Of/vivac/compare/v0.24.0...v0.24.1) - 2026-12-11
+
+### Documentation
+
+- *(readme)* open with how to work with vivac, folder by folder ([#394](https://github.com/JAAvila-Of/vivac/pull/394))
+
+### Fixed
+
+- *(session)* bring file norms to every lane ([#393](https://github.com/JAAvila-Of/vivac/pull/393))
+
+### Internal
+
+- *(release)* hand the binaries vivac's tag, not the first crate's ([#391](https://github.com/JAAvila-Of/vivac/pull/391))
+
 ## [0.24.0](https://github.com/JAAvila-Of/vivac/compare/v0.23.1...v0.24.0) - 2026-12-10
 
 ### Upgrading
