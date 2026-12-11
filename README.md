@@ -52,9 +52,83 @@ $ vivac why 4
 
 <div align="center">
 
-**[What you get](#what-you-get)** · **[See it](#see-it)** · **[Install](#install)** · **[First five minutes](#the-first-five-minutes)** · **[Why one map](#one-map)** · **[Bring a project in](docs/MIGRATING.md)**
+**[How to work with it](#how-to-work-with-it)** · **[What you get](#what-you-get)** · **[See it](#see-it)** · **[Install](#install)** · **[First five minutes](#the-first-five-minutes)** · **[Why one map](#one-map)** · **[Bring a project in](docs/MIGRATING.md)**
 
 </div>
+
+---
+
+## How to work with it
+
+**One tree per product. Every folder you work on it from is a lane.** The tree
+holds what was decided and why. A lane holds where you are in that work: its
+stack, its focus, its last stop. Two folders of one product share the history
+and keep their own place in it.
+
+### The loop
+
+Set a folder up once:
+
+```sh
+vivac init                  # plants the tree, or joins the one above
+vivac setup claude-code     # or codex, antigravity, opencode
+```
+
+After that, most of the work happens through the hooks, without you asking:
+
+| When | What vivac does |
+|---|---|
+| a session opens | hands the agent the brief: the focus, the norms in force, what not to touch |
+| every message | brings the norms of the nodes the message names |
+| before a file is read or edited | brings the norms whose `--governs` covers that file |
+| every write to the tree | records the branch and commit each repository of the lane is on |
+| the end of a turn | leaves a stop if the tree changed, and keeps the lane's repositories equal to what its folder holds |
+
+The agent writes at the seams of the work: a new line of work (`push`), a
+settled choice (`decide`), a norm (`add --type constraint`), a finding,
+something deferred (`park`), something finished (`pop`).
+→ [When each one runs](docs/SEAMS.md)
+
+### Norms
+
+- **A norm hangs from the work it belongs to.** It is in force while that work
+  is open, and it ends when the work closes. With `vivac scope work`, the brief
+  carries the project's norms and those of the work on the focus line, and
+  only counts the rest.
+- **Hang a norm from the root** with `--root` when it holds for the whole
+  product.
+- **A norm about files names them with `--governs`.** Write the globs the way
+  the repositories are named in the tree's own folder, for example
+  `--governs "Web/src/**"`. The same norm reaches the agent from any lane,
+  whatever that lane calls the folder.
+
+### Where you work, and what to do
+
+Every folder also needs `vivac setup` for its harness once. Claude Code, Codex
+and Antigravity can instead be set up once for your user, with `--user`
+([how](docs/SETUP.md#user-level-setup)).
+
+| Your situation | What to run | What vivac does |
+|---|---|---|
+| **One folder, one repository** | `vivac init` there | The folder is the tree and its first lane |
+| **Several branches in that folder** | nothing | The branch is recorded on each write. When it moves, the brief says so; the stack stays |
+| **A product split across repositories in one parent folder** | `vivac init` in the parent folder | Every repository two levels down is declared, each by its root commit |
+| **Another folder, under the tree's folder** | `vivac init` there | It becomes a lane of the tree above |
+| **A folder somewhere else holding clones or worktrees of some of the repositories** | `vivac init --join <name or path>` there | A lane. Files in it are matched by the name their repository has in the tree's folder, found by root commit, whatever the lane calls the folder |
+| **A folder that is a single repository** | `vivac init --join <name or path>` there | The same: the lane is the repository |
+| **A folder with no repositories**, for notes, documents or infrastructure | `vivac init --join <name or path>` there | A lane. Files are matched by their path in it |
+| **A repository cloned into a lane, or deleted from it** | nothing | The lane's repositories follow its folder at the end of each turn. A new one's norms arrive from then on |
+| **An agent creates a worktree** from a session opened elsewhere | nothing | It is a site of the session's lane, not a lane. Its files get the norms of the repository it came from, the brief lists it, and `vivac reconcile` says what changed in it |
+| **You open a session inside a worktree** | nothing | It becomes a lane of its own the first time something writes from it |
+| **Two harnesses on one folder** | `vivac setup` once for each | Each harness gets its own files. The tree is still one |
+| **Which lanes exist, and what each is on** | `vivac stack --lanes` | |
+| **The tree should live in another folder** | `vivac relocate <destination>` | The folder it leaves becomes one of its lanes |
+| **Several products** | `vivac init` in each | One tree each. `vivac find "<text>" --everywhere` searches them all, and `vivac web` shows them all |
+
+What vivac does not do: it reads no paths out of shell commands, Antigravity
+gets no file norms, and two trees for one product are never merged into one.
+
+→ [Lanes in full](docs/LANES.md) · [Every command](docs/USAGE.md)
 
 ---
 
@@ -505,16 +579,8 @@ is kept in.
 What that buys you: the brief tells you when a branch moved under you, and
 what the other lanes have done since you last wrote here.
 
-| Your situation | What to run |
-|---|---|
-| another folder, under the same tree | `vivac init` there too, then `vivac setup claude-code` |
-| a folder somewhere else entirely | `vivac init --join <name>`, then `vivac setup claude-code` |
-| the tree should live elsewhere | `vivac relocate <destination>` |
-| which lanes exist, and what each is on | `vivac stack --lanes` |
-
-Read `codex`, `antigravity` or `opencode` for `claude-code` wherever you use it, including in the same
-folder as the other: the harness decides which files a folder gets, and never
-anything about the tree.
+Which command fits which folder is in
+[How to work with it](#where-you-work-and-what-to-do).
 
 → [**`docs/LANES.md`**](docs/LANES.md) — what a lane is and is not, and the
 four ways to get it wrong.
