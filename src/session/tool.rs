@@ -6,9 +6,10 @@
 //! nothing to say, outside a tree and on any input it cannot read.
 //!
 //! **The path is never kept.** It is read from the payload's own
-//! fields, made relative to the tree's root in memory, matched against the
-//! `governs` globs and dropped. A shell command is never read for paths.
+//! fields, turned in memory into the path `governs` is written against
+//! (`canonical`), matched against the globs and dropped. A shell command is never read for paths.
 
+use super::canonical::{canonical_path, is_absolute};
 use super::norms::{read_seen, seen_path, write_seen};
 use super::{hook_lane, state_key};
 use crate::args::Args;
@@ -82,57 +83,6 @@ fn paths_in(input: &serde_json::Value, opencode: bool) -> Vec<String> {
     Vec::new()
 }
 
-fn is_absolute(path: &str) -> bool {
-    let path = path.replace('\\', "/");
-    path.starts_with('/') || path.as_bytes().get(1) == Some(&b':')
-}
-
-/// `path` as `/`-separated components, `.` and `..` resolved without touching
-/// the disk. `None` for a path that is not absolute or climbs out of its own
-/// root.
-fn components(path: &str) -> Option<Vec<String>> {
-    let path = path.replace('\\', "/");
-    let path = path.strip_prefix("//?/").unwrap_or(&path);
-    if !is_absolute(path) {
-        return None;
-    }
-    let mut parts: Vec<String> = Vec::new();
-    for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            other => parts.push(other.to_string()),
-        }
-    }
-    Some(parts)
-}
-
-/// `path` relative to `root`, or `None` when it is outside it or is the root
-/// itself. Compared without regard to case on Windows.
-fn relative_to(path: &str, root: &std::path::Path) -> Option<String> {
-    let path = components(path)?;
-    let same = |a: &str, b: &str| {
-        if cfg!(windows) {
-            a.eq_ignore_ascii_case(b)
-        } else {
-            a == b
-        }
-    };
-    let mut roots = vec![root.to_path_buf()];
-    if let Ok(canonical) = std::fs::canonicalize(root) {
-        roots.push(canonical);
-    }
-    roots.iter().find_map(|root| {
-        let root = components(&root.to_string_lossy())?;
-        if path.len() <= root.len() || !root.iter().zip(&path).all(|(a, b)| same(a, b)) {
-            return None;
-        }
-        Some(path[root.len()..].join("/"))
-    })
-}
-
 /// The open norms of the work that governs `file`: the branch norms of every
 /// open node whose `governs` covers it, and the open constraints whose own
 /// `governs` covers it, whose work is not closed.
@@ -171,6 +121,14 @@ fn note_for(cwd: &std::path::Path, a: &Args) -> Option<String> {
     let lane = hook_lane(&located);
     let mut tree = crate::index::load(&store, false).ok()?;
     tree.for_lane(&lane);
+    let declared = |lane: &str| {
+        tree.lanes
+            .get(lane)
+            .map(|s| s.repos.clone())
+            .unwrap_or_default()
+    };
+    let lane_repos = declared(&lane);
+    let main_repos = declared(crate::lane::MAIN);
 
     let now = a
         .opt("now")
@@ -185,7 +143,13 @@ fn note_for(cwd: &std::path::Path, a: &Args) -> Option<String> {
     let mut first: Option<String> = None;
     let mut norms: BTreeSet<u64> = BTreeSet::new();
     for path in paths {
-        let Some(file) = relative_to(&path, &located.root) else {
+        let Some(file) = canonical_path(
+            &path,
+            &located.lane_dir,
+            &lane_repos,
+            &main_repos,
+            &located.root,
+        ) else {
             continue;
         };
         let covered: Vec<u64> = norms_governing(&tree, &file)

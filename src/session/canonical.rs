@@ -1,0 +1,271 @@
+//! The one path a file is matched by against `governs` (`d4452`).
+//!
+//! A norm's `governs` is written against the tree's own folder, where `main`
+//! lives: `Web/src/**`. A lane is usually somewhere else, holding a clone or
+//! a worktree of some of those repositories, sometimes under another folder
+//! name, sometimes none at all. So a file is matched by the name its
+//! repository has in `main`, found by the root commit both lanes declared,
+//! and only when that is not known by where it sits in its lane, and then in
+//! the tree's folder.
+//!
+//! Nothing here asks git or reads a directory: the declarations come from
+//! the log the hook already loaded.
+
+use crate::event::Repo;
+use std::path::Path;
+
+/// The path `governs` is matched against for the absolute `path` a tool is
+/// about to touch, or `None` when it is neither in the lane's folder nor in
+/// the tree's. In this order:
+///
+/// 1. inside a repository the lane declared, whose root commit `main` also
+///    declared: `main`'s name for it, then the path inside it;
+/// 2. inside the lane's folder: the path relative to it;
+/// 3. inside the tree's folder: the path relative to it.
+pub(crate) fn canonical_path(
+    path: &str,
+    lane_dir: &Path,
+    lane_repos: &[Repo],
+    main_repos: &[Repo],
+    tree_root: &Path,
+) -> Option<String> {
+    if let Some(in_lane) = relative_to(path, lane_dir) {
+        return Some(through_repo(&in_lane, lane_repos, main_repos).unwrap_or(in_lane));
+    }
+    relative_to(path, tree_root)
+}
+
+/// `in_lane` renamed after `main`'s copy of the repository that holds it, or
+/// `None` when no declared repository holds it, it has no root commit, or
+/// `main` has none with the same one.
+fn through_repo(in_lane: &str, lane_repos: &[Repo], main_repos: &[Repo]) -> Option<String> {
+    let (repo, inside) = lane_repos
+        .iter()
+        .filter_map(|r| inside_repo(in_lane, &r.path).map(|rest| (r, rest)))
+        .max_by_key(|(r, _)| segments(&r.path))?;
+    let root = repo.root.as_deref()?;
+    // A tree's folder can hold more than one copy of a repository -- a
+    // worktree parked in `.worktrees/` beside the clone it came from. The
+    // name with the fewest segments is the one the owner writes `governs`
+    // against, and the order of text settles a tie the same way every time.
+    let main = main_repos
+        .iter()
+        .filter(|r| r.root.as_deref() == Some(root))
+        .min_by(|a, b| {
+            segments(&a.path)
+                .cmp(&segments(&b.path))
+                .then_with(|| a.path.cmp(&b.path))
+        })?;
+    Some(match (main.path.as_str(), inside.is_empty()) {
+        (".", _) => inside,
+        (name, true) => name.to_string(),
+        (name, false) => format!("{name}/{inside}"),
+    })
+}
+
+/// The part of `in_lane` inside the repository declared at `repo`, empty
+/// for the repository's own folder, or `None` when it is not inside it.
+fn inside_repo(in_lane: &str, repo: &str) -> Option<String> {
+    if repo == "." {
+        return Some(in_lane.to_string());
+    }
+    let file: Vec<&str> = in_lane.split('/').collect();
+    let repo: Vec<&str> = repo.split('/').collect();
+    if file.len() < repo.len() || !repo.iter().zip(&file).all(|(a, b)| same(a, b)) {
+        return None;
+    }
+    Some(file[repo.len()..].join("/"))
+}
+
+/// How deep a declared path is: `0` for the folder itself.
+fn segments(path: &str) -> usize {
+    if path == "." {
+        0
+    } else {
+        path.split('/').count()
+    }
+}
+
+/// Whether two path segments name the same entry. Without regard to case on
+/// Windows, where the file system does not keep them apart either.
+fn same(a: &str, b: &str) -> bool {
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
+}
+
+pub(crate) fn is_absolute(path: &str) -> bool {
+    let path = path.replace('\\', "/");
+    path.starts_with('/') || path.as_bytes().get(1) == Some(&b':')
+}
+
+/// `path` as `/`-separated components, `.` and `..` resolved without touching
+/// the disk. `None` for a path that is not absolute or climbs out of its own
+/// root.
+fn components(path: &str) -> Option<Vec<String>> {
+    let path = path.replace('\\', "/");
+    let path = path.strip_prefix("//?/").unwrap_or(&path);
+    if !is_absolute(path) {
+        return None;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            other => parts.push(other.to_string()),
+        }
+    }
+    Some(parts)
+}
+
+/// `path` relative to `root`, or `None` when it is outside it or is the root
+/// itself. Compared without regard to case on Windows.
+pub(crate) fn relative_to(path: &str, root: &Path) -> Option<String> {
+    let path = components(path)?;
+    let mut roots = vec![root.to_path_buf()];
+    if let Ok(canonical) = std::fs::canonicalize(root) {
+        roots.push(canonical);
+    }
+    roots.iter().find_map(|root| {
+        let root = components(&root.to_string_lossy())?;
+        if path.len() <= root.len() || !root.iter().zip(&path).all(|(a, b)| same(a, b)) {
+            return None;
+        }
+        Some(path[root.len()..].join("/"))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// An absolute spelling of `p` on this platform, for folders that never
+    /// have to exist.
+    fn abs(p: &str) -> String {
+        if cfg!(windows) {
+            format!("C:{p}")
+        } else {
+            p.to_string()
+        }
+    }
+
+    fn dir(p: &str) -> PathBuf {
+        PathBuf::from(abs(p))
+    }
+
+    fn repo(path: &str, root: Option<&str>) -> Repo {
+        Repo {
+            path: path.to_string(),
+            root: root.map(str::to_string),
+        }
+    }
+
+    fn canonical(file: &str, lane: &[Repo], main: &[Repo]) -> Option<String> {
+        canonical_path(
+            &abs(file),
+            &dir("/lanes/fix"),
+            lane,
+            main,
+            &dir("/work/tree"),
+        )
+    }
+
+    #[test]
+    fn a_file_in_a_declared_repo_maps_to_mains_name_for_it() {
+        let got = canonical(
+            "/lanes/fix/Web/src/a.ts",
+            &[repo("Web", Some("R"))],
+            &[repo("Web Emisores", Some("R"))],
+        );
+        assert_eq!(got.as_deref(), Some("Web Emisores/src/a.ts"));
+    }
+
+    #[test]
+    fn a_lane_that_is_the_repo_itself_maps_through_its_dot() {
+        let got = canonical(
+            "/lanes/fix/src/a.ts",
+            &[repo(".", Some("R"))],
+            &[repo("Web", Some("R"))],
+        );
+        assert_eq!(got.as_deref(), Some("Web/src/a.ts"));
+    }
+
+    #[test]
+    fn the_shortest_of_mains_duplicates_wins() {
+        let main = [
+            repo(".worktrees/x", Some("R")),
+            repo("tmp/Web", Some("R")),
+            repo("Web", Some("R")),
+        ];
+        let got = canonical("/lanes/fix/Web/src/a.ts", &[repo("Web", Some("R"))], &main);
+        assert_eq!(got.as_deref(), Some("Web/src/a.ts"));
+    }
+
+    #[test]
+    fn the_deepest_declared_repo_holds_the_file() {
+        let lane = [repo(".", Some("OUTER")), repo("vendor/lib", Some("LIB"))];
+        let main = [repo("App", Some("OUTER")), repo("Lib", Some("LIB"))];
+        let got = canonical("/lanes/fix/vendor/lib/x.rs", &lane, &main);
+        assert_eq!(got.as_deref(), Some("Lib/x.rs"));
+    }
+
+    #[test]
+    fn a_repo_main_does_not_know_falls_back_to_the_lane() {
+        let got = canonical(
+            "/lanes/fix/Web/src/a.ts",
+            &[repo("Web", Some("R2"))],
+            &[repo("Web", Some("R"))],
+        );
+        assert_eq!(got.as_deref(), Some("Web/src/a.ts"));
+    }
+
+    #[test]
+    fn a_repo_with_no_root_falls_back_to_the_lane() {
+        let got = canonical(
+            "/lanes/fix/Front/src/a.ts",
+            &[repo("Front", None)],
+            &[repo("Web", Some("R"))],
+        );
+        assert_eq!(got.as_deref(), Some("Front/src/a.ts"));
+    }
+
+    #[test]
+    fn a_file_outside_any_repo_is_lane_relative() {
+        let got = canonical(
+            "/lanes/fix/notes/a.md",
+            &[repo("Web", Some("R"))],
+            &[repo("Web", Some("R"))],
+        );
+        assert_eq!(got.as_deref(), Some("notes/a.md"));
+    }
+
+    #[test]
+    fn a_file_outside_the_lane_but_inside_the_tree_is_tree_relative() {
+        let got = canonical("/work/tree/docs/a.md", &[], &[]);
+        assert_eq!(got.as_deref(), Some("docs/a.md"));
+    }
+
+    #[test]
+    fn a_file_outside_both_has_no_path() {
+        assert_eq!(canonical("/elsewhere/a.md", &[], &[]), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_case_does_not_matter() {
+        let got = canonical_path(
+            "C:/LANES/FIX/WEB/src/a.ts",
+            &dir("/lanes/fix"),
+            &[repo("Web", Some("R"))],
+            &[repo("Web Emisores", Some("R"))],
+            &dir("/work/tree"),
+        );
+        assert_eq!(got.as_deref(), Some("Web Emisores/src/a.ts"));
+    }
+}

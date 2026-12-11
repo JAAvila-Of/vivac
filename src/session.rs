@@ -21,6 +21,7 @@ use crate::event::VivacKind;
 use crate::failure::{Failure, R};
 use crate::output::outln;
 
+mod canonical;
 mod folder;
 mod norms;
 mod opening;
