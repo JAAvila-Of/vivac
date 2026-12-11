@@ -121,6 +121,29 @@ The p99 of 51.4 is one pass of the three-name case; the other came in at
 a hook with a median near 25 has little room left in its tail. Linux is not
 measured yet.
 
+**File norms from any lane, and the end of a turn that keeps a lane's
+repositories declared**, measured on **11 December 2026**, Windows 11, the same
+machine. The tree is a copy of a working product's: 10,400 events, its main
+folder holding 13 repositories two levels down, 7 of them linked worktrees,
+and a lane in another folder holding two of them. Each call is a fresh
+process, 30 calls per cell, p50 / p99 in milliseconds:
+
+| | 0.24.0 | now |
+|---|---|---|
+| `session tool`, a governed file, from the tree's folder | 24.7 / 54.8 | 25.2 / 47.7 |
+| `session tool`, a governed file, from a lane elsewhere | 24.6 / 26.5, no norms | 26.0 / 30.4 |
+| `session end`, nothing changed, the tree's folder, p50 of 40 | 27.2 | 30.5 |
+| `session end`, nothing changed, the lane | 25.6 / 27.7 | 26.3 / 49.1 |
+
+The file hook still starts no `git` and walks no folder, and from a lane
+elsewhere it now finds the norms 0.24.0 never delivered there. The end of a
+turn walks the lane's folder, which is the 3 ms in the third row, measured
+both ways on the same copy after it had declared its repositories. The one
+call that asks `git` for root commits is not in the table: it happens once a
+day for a repository with no root commit and once for each repository that
+arrives, 25 to 90 ms per repository on this machine. macOS and Linux are not
+measured.
+
 ## Writing
 
 **A write does not grow with the tree** — the server appends against the tree
