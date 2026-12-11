@@ -377,3 +377,60 @@ fn a_folder_that_is_another_lane_is_not_declared() {
     end_turn(&t, "s1");
     assert_eq!(declarations(&t).len(), before, "{}", t.log());
 }
+
+/// The `Stop` hook, run from `lane` as if it were `now`.
+fn end_turn_at(lane: &Sandbox, session: &str, now: &str) {
+    let payload = serde_json::json!({"session_id": session, "hook_event_name": "Stop"});
+    let (out, code) = lane.run_stdin(
+        &["session", "end", "--hook", "--now", now],
+        &payload.to_string(),
+    );
+    assert_eq!(code, 0, "{out}");
+}
+
+/// The root commit `lane`'s last declaration gives the repository at `path`.
+fn declared_root(tree: &Sandbox, lane: &Sandbox, path: &str) -> Option<String> {
+    let id = lane_id(lane);
+    let last = declarations(tree)
+        .into_iter()
+        .rfind(|d| d["lane"] == id.as_str())?;
+    last["repos"]
+        .as_array()?
+        .iter()
+        .find(|r| r["path"] == path)?
+        .get("root")
+        .and_then(|r| r.as_str())
+        .map(str::to_string)
+}
+
+#[test]
+fn a_repo_with_no_commits_is_asked_again_once_a_day() {
+    let t = tree("ln-retry");
+    let b = lane(&t, "ln-retry-lane", |dir| clone_into(&t, "Web", dir, "Web"));
+    let notes = b.0.join("Notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    git(&notes, &["init", "-q"]);
+
+    let day = "2026-12-11T12:00:00Z";
+    end_turn_at(&b, "s1", day);
+    assert!(declarations(&t)
+        .last()
+        .unwrap()
+        .to_string()
+        .contains("Notes"));
+    // Asked again this day, and git still has nothing to give.
+    end_turn_at(&b, "s2", day);
+    assert_eq!(declared_root(&t, &b, "Notes"), None);
+
+    // A commit arrives, and no other session asks again the same day.
+    git(&notes, &["config", "user.email", "t@example.com"]);
+    git(&notes, &["config", "user.name", "t"]);
+    std::fs::write(notes.join("a.md"), "x").unwrap();
+    git(&notes, &["add", "."]);
+    git(&notes, &["commit", "-q", "-m", "first"]);
+    end_turn_at(&b, "s3", "2026-12-11T12:30:00Z");
+    assert_eq!(declared_root(&t, &b, "Notes"), None);
+
+    end_turn_at(&b, "s4", "2026-12-12T12:00:00Z");
+    assert_eq!(declared_root(&t, &b, "Notes"), Some(root_commit(&notes)));
+}

@@ -63,7 +63,7 @@ pub(crate) fn refreshed(
 /// A lane nobody declared is left alone. Declaring it would be `init`'s
 /// first act, and it locks the tree's `config` to versions that read
 /// lanes, which is not this hook's to decide.
-pub(super) fn refresh(ctx: &mut Ctx, located: &Located, session: &Option<String>) {
+pub(super) fn refresh(ctx: &mut Ctx, located: &Located, today: &str) {
     let lane = ctx
         .lane
         .clone()
@@ -83,17 +83,20 @@ pub(super) fn refresh(ctx: &mut Ctx, located: &Located, session: &Option<String>
         .collect();
 
     // A repository whose root commit git could not give -- no commits yet,
-    // or git missing -- is asked again once a session, not every turn.
-    let mark = retry_mark(&super::state_key(&located.root, &lane, session));
+    // or git missing -- is asked again once a day for the whole lane, not
+    // every turn and not every session: one that stays without commits
+    // would otherwise cost a `git` per session for as long as it does.
+    let mark = retry_mark(&super::state_key(&located.root, &lane, &None));
     let unrooted = declared
         .iter()
         .any(|r| r.root.is_none() && found.contains(&r.path));
-    let retry = unrooted && !mark.exists();
+    let stamp = format!("v1 {today}");
+    let retry = unrooted && std::fs::read_to_string(&mark).ok().as_deref() != Some(stamp.as_str());
     if retry {
         if let Some(dir) = mark.parent() {
             std::fs::create_dir_all(dir).ok();
         }
-        std::fs::write(&mark, "v1").ok();
+        std::fs::write(&mark, &stamp).ok();
     }
 
     // Git runs here, outside the lock: nobody else waits on it.
@@ -140,9 +143,9 @@ fn elsewhere(folder: &std::path::Path, path: &str) -> bool {
     })
 }
 
-/// The file whose presence says this session already asked git again for
-/// the lane's repositories with no root commit. Beside the turn's own
-/// state, under the same hashed key, so the folder never names a file.
+/// The file that holds the day this lane last asked git again for its
+/// repositories with no root commit. Beside the turn's own state, under
+/// the same hashed key, so the folder never names a file.
 fn retry_mark(key: &str) -> std::path::PathBuf {
     let hash = crate::setup::fnv1a64(key.as_bytes());
     std::env::temp_dir()

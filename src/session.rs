@@ -585,7 +585,7 @@ pub fn end(ctx: &mut crate::ops::Ctx, a: &Args, located: &crate::store::Located)
         close_turn(located, a);
         // `d4453`: ahead of every early return below, since a turn with
         // nothing to stop can still be the one a repository arrived in.
-        declared::refresh(ctx, located, &HookInput::read(a).session);
+        declared::refresh(ctx, located, &crate::clock::date_of(&now(a)));
     }
     // The cheap checks go first, against whatever this process already
     // loaded, so a turn with nothing to stop never asks for the lock at
