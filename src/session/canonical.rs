@@ -2,8 +2,8 @@
 //!
 //! A norm's `governs` is written against the tree's own folder, where `main`
 //! lives: `Web/src/**`. A lane is usually somewhere else, holding a clone or
-//! a worktree of some of those repositories, sometimes under another folder
-//! name, sometimes none at all. So a file is matched by the name its
+//! a worktree of some of those repositories, at times under another folder
+//! name, at times none at all. So a file is matched by the name its
 //! repository has in `main`, found by the root commit both lanes declared,
 //! and only when that is not known by where it sits in its lane, and then in
 //! the tree's folder.
@@ -46,7 +46,7 @@ fn through_repo(in_lane: &str, lane_repos: &[Repo], main_repos: &[Repo]) -> Opti
     let root = repo.root.as_deref()?;
     // A tree's folder can hold more than one copy of a repository -- a
     // worktree parked in `.worktrees/` beside the clone it came from. The
-    // name with the fewest segments is the one the owner writes `governs`
+    // shortest name, in segments, is the one the owner writes `governs`
     // against, and the order of text settles a tie the same way every time.
     let main = main_repos
         .iter()

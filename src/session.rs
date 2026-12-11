@@ -22,6 +22,7 @@ use crate::failure::{Failure, R};
 use crate::output::outln;
 
 mod canonical;
+mod declared;
 mod folder;
 mod norms;
 mod opening;
@@ -582,6 +583,9 @@ pub fn end(ctx: &mut crate::ops::Ctx, a: &Args, located: &crate::store::Located)
     // automatic stop.
     if hook {
         close_turn(located, a);
+        // `d4453`: ahead of every early return below, since a turn with
+        // nothing to stop can still be the one a repository arrived in.
+        declared::refresh(ctx, located, &HookInput::read(a).session);
     }
     // The cheap checks go first, against whatever this process already
     // loaded, so a turn with nothing to stop never asks for the lock at

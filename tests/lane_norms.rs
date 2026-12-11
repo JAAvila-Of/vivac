@@ -189,3 +189,144 @@ fn the_clone_and_main_share_a_root_commit() {
     assert_eq!(root_commit(&t.0.join("Web")), root_commit(&b.0.join("Web")));
     assert_ne!(root_commit(&t.0.join("Web")), root_commit(&t.0.join("Api")));
 }
+
+/// The `id` `lane`'s own `.vivac/lane` names.
+fn lane_id(lane: &Sandbox) -> String {
+    let text = std::fs::read_to_string(lane.0.join(".vivac").join("lane")).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    v["id"].as_str().unwrap().to_string()
+}
+
+/// Every `lane.declared` in `tree`'s log, in order.
+fn declarations(tree: &Sandbox) -> Vec<serde_json::Value> {
+    tree.log()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|e| e["payload"]["type"] == "lane.declared")
+        .map(|e| e["payload"].clone())
+        .collect()
+}
+
+/// The `Stop` hook, run from `lane`.
+fn end_turn(lane: &Sandbox, session: &str) {
+    let payload = serde_json::json!({"session_id": session, "hook_event_name": "Stop"});
+    let (out, code) = lane.run_stdin(&["session", "end", "--hook"], &payload.to_string());
+    assert_eq!(code, 0, "{out}");
+}
+
+fn clone_into(tree: &Sandbox, repo: &str, dir: &Path, name: &str) {
+    git(
+        dir,
+        &["clone", "-q", tree.0.join(repo).to_str().unwrap(), name],
+    );
+}
+
+#[test]
+fn a_repo_cloned_into_a_lane_is_declared_at_the_end_of_the_turn() {
+    let t = tree("ln-arrives");
+    t.ok(&[
+        "add",
+        "Handlers stay thin",
+        "--parent",
+        "g1",
+        "--type",
+        "constraint",
+        "--why",
+        "test",
+        "--governs",
+        "Api/src/**",
+    ]);
+    let b = lane(&t, "ln-arrives-lane", |dir| {
+        clone_into(&t, "Web", dir, "Web")
+    });
+    // Under another folder name, so only its root commit can tell it is
+    // `main`'s `Api`.
+    clone_into(&t, "Api", &b.0, "Backend");
+    let file = b.0.join("Backend").join("src").join("a.rs");
+    let before = read_note(&b, "s0", &file);
+    assert!(!before.contains("Handlers stay thin"), "{before}");
+
+    end_turn(&b, "s1");
+
+    let id = lane_id(&b);
+    let last = declarations(&t)
+        .into_iter()
+        .rfind(|d| d["lane"] == id.as_str())
+        .unwrap();
+    let repos = last["repos"].as_array().unwrap();
+    let paths: Vec<&str> = repos.iter().map(|r| r["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, vec!["Backend", "Web"], "{last}");
+    assert_eq!(repos[0]["root"], root_commit(&t.0.join("Api")).as_str());
+    let after = read_note(&b, "s2", &file);
+    assert!(after.contains("Handlers stay thin"), "{after}");
+    assert!(after.contains("governs Api/src/a.rs"), "{after}");
+}
+
+#[test]
+fn a_repo_that_vanishes_is_not_undeclared() {
+    let t = tree("ln-vanish");
+    let b = lane(&t, "ln-vanish-lane", |dir| {
+        clone_into(&t, "Web", dir, "Web")
+    });
+    let before = declarations(&t).len();
+    std::fs::remove_dir_all(b.0.join("Web")).ok();
+    end_turn(&b, "s1");
+    assert_eq!(declarations(&t).len(), before, "{}", t.log());
+}
+
+#[test]
+fn an_unchanged_lane_writes_nothing() {
+    let t = tree("ln-same");
+    let b = lane(&t, "ln-same-lane", |dir| clone_into(&t, "Web", dir, "Web"));
+    let before = declarations(&t).len();
+    end_turn(&b, "s1");
+    end_turn(&b, "s1");
+    end_turn(&t, "s2");
+    assert_eq!(declarations(&t).len(), before, "{}", t.log());
+}
+
+#[test]
+fn the_trees_own_folder_declares_a_repo_it_gained() {
+    let t = tree("ln-main");
+    repo(&t.0.join("Docs"));
+    end_turn(&t, "s1");
+    let last = declarations(&t)
+        .into_iter()
+        .rfind(|d| d["lane"] == "main")
+        .unwrap();
+    let paths: Vec<&str> = last["repos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, vec!["Api", "Docs", "Web"], "{last}");
+}
+
+#[test]
+fn an_undeclared_folder_is_never_declared_by_the_hook() {
+    let s = Sandbox::new_empty("ln-undeclared");
+    common::plant_undeclared(&s.0, "UNDECL");
+    repo(&s.0.join("Web"));
+    let config = std::fs::read_to_string(s.0.join(".vivac").join("config")).unwrap();
+    end_turn(&s, "s1");
+    assert!(!s.log().contains("lane.declared"), "{}", s.log());
+    assert_eq!(
+        std::fs::read_to_string(s.0.join(".vivac").join("config")).unwrap(),
+        config
+    );
+}
+
+#[test]
+fn a_rejected_folder_name_never_reaches_the_log() {
+    let secret = "ghp_16C7e42F292c6912E7710c838347Ae178B4a";
+    let t = tree("ln-secret");
+    let b = lane(&t, "ln-secret-lane", |dir| {
+        clone_into(&t, "Web", dir, "Web")
+    });
+    let before = declarations(&t).len();
+    repo(&b.0.join(secret));
+    end_turn(&b, "s1");
+    assert!(!t.log().contains(secret), "{}", t.log());
+    assert_eq!(declarations(&t).len(), before);
+}
