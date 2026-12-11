@@ -4234,6 +4234,7 @@ starter
 starting
 starts
 startup
+stashes
 stat
 state
 stated

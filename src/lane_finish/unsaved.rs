@@ -28,6 +28,9 @@ fn git_output(repo: &Path, args: &[&str]) -> Option<String> {
         .arg("-C")
         .arg(repo)
         .args(args)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
         .output()
         .ok()?;
     if !out.status.success() {
@@ -36,8 +39,10 @@ fn git_output(repo: &Path, args: &[&str]) -> Option<String> {
     String::from_utf8(out.stdout).ok()
 }
 
+/// What a repository holds that no other copy has. Ignored files and stashes
+/// are not reported.
 pub(crate) fn unsaved(repo: &Path) -> Unsaved {
-    let Some(status) = git_output(repo, &["status", "--porcelain"]) else {
+    let Some(status) = git_output(repo, &["status", "--porcelain", "--untracked-files=all"]) else {
         return Unsaved::Unknown;
     };
     let uncommitted = !status.trim().is_empty();
@@ -49,7 +54,14 @@ pub(crate) fn unsaved(repo: &Path) -> Unsaved {
     } else {
         let Some(count) = git_output(
             repo,
-            &["rev-list", "--count", "--branches", "--not", "--remotes"],
+            &[
+                "rev-list",
+                "--count",
+                "HEAD",
+                "--branches",
+                "--not",
+                "--remotes",
+            ],
         ) else {
             return Unsaved::Unknown;
         };
@@ -114,7 +126,19 @@ mod tests {
         git(at, &["config", "user.name", "t"]);
         std::fs::write(at.join("f.txt"), "x").unwrap();
         git(at, &["add", "."]);
-        git(at, &["commit", "-q", "-m", "first"]);
+        git(
+            at,
+            &[
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=",
+                "commit",
+                "-q",
+                "-m",
+                "first",
+            ],
+        );
     }
 
     /// A repository whose only commit is pushed to a bare remote.
@@ -160,13 +184,69 @@ mod tests {
         for n in ["a", "b"] {
             std::fs::write(repo.join(format!("{n}.txt")), n).unwrap();
             git(&repo, &["add", "."]);
-            git(&repo, &["commit", "-q", "-m", n]);
+            git(
+                &repo,
+                &[
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "core.hooksPath=",
+                    "commit",
+                    "-q",
+                    "-m",
+                    n,
+                ],
+            );
         }
         assert_eq!(
             unsaved(&repo),
             Unsaved::Work {
                 uncommitted: false,
                 unpushed: Some(2)
+            }
+        );
+    }
+
+    #[test]
+    fn commits_on_a_detached_head_are_counted() {
+        let root = temp_dir("detached");
+        let repo = pushed_repo(&root);
+        git(&repo, &["checkout", "-q", "--detach"]);
+        std::fs::write(repo.join("d.txt"), "d").unwrap();
+        git(&repo, &["add", "."]);
+        git(
+            &repo,
+            &[
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=",
+                "commit",
+                "-q",
+                "-m",
+                "d",
+            ],
+        );
+        assert_eq!(
+            unsaved(&repo),
+            Unsaved::Work {
+                uncommitted: false,
+                unpushed: Some(1)
+            }
+        );
+    }
+
+    #[test]
+    fn untracked_files_are_reported_whatever_the_user_configured() {
+        let root = temp_dir("untracked");
+        let repo = pushed_repo(&root);
+        git(&repo, &["config", "status.showUntrackedFiles", "no"]);
+        std::fs::write(repo.join("u.txt"), "u").unwrap();
+        assert_eq!(
+            unsaved(&repo),
+            Unsaved::Work {
+                uncommitted: true,
+                unpushed: Some(0)
             }
         );
     }
