@@ -229,7 +229,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_in_a_declared_repo_maps_to_mains_name_for_it() {
+    fn a_file_in_a_declared_repo_takes_the_name_main_gives_it() {
         let got = canonical(
             "/lanes/fix/Web/src/a.ts",
             &[repo("Web", Some("R"))],
@@ -249,7 +249,7 @@ mod tests {
     }
 
     #[test]
-    fn the_shortest_of_mains_duplicates_wins() {
+    fn the_shortest_duplicate_in_main_wins() {
         let main = [
             repo(".worktrees/x", Some("R")),
             repo("tmp/Web", Some("R")),

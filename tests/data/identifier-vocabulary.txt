@@ -1493,6 +1493,7 @@ function
 future
 g1
 gain
+gained
 gains
 gamma
 gap
@@ -1652,6 +1653,7 @@ hit
 hits
 hold
 holder
+holding
 holds
 hollow
 home
@@ -3279,6 +3281,7 @@ sees
 seg
 segment
 segmentation
+segments
 sei
 select
 selected
@@ -3961,6 +3964,7 @@ unresolved
 unrestorable
 unrestored
 unreviewed
+unrooted
 unsafe
 unsealed
 unset
@@ -4036,6 +4040,7 @@ validly
 value
 values
 vanished
+vanishes
 var
 variable
 variables
