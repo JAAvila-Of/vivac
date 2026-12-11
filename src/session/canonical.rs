@@ -177,19 +177,51 @@ fn components(path: &str) -> Option<Vec<String>> {
 
 /// `path` relative to `root`, or `None` when it is outside it or is the root
 /// itself. Compared without regard to case on Windows.
+///
+/// Either side may be spelled through a link the other is not: macOS hands
+/// out `/tmp` and `/var` for `/private/tmp` and `/private/var`, and a lane's
+/// folder is kept resolved. So when the spelling as given does not match,
+/// the path is resolved as far as it exists on disk -- the file a tool is
+/// about to write does not exist yet -- and compared again.
 pub(crate) fn relative_to(path: &str, root: &Path) -> Option<String> {
-    let path = components(path)?;
-    let mut roots = vec![root.to_path_buf()];
+    let mut roots = vec![components(&root.to_string_lossy())?];
     if let Ok(canonical) = std::fs::canonicalize(root) {
-        roots.push(canonical);
+        roots.extend(components(&canonical.to_string_lossy()));
     }
-    roots.iter().find_map(|root| {
-        let root = components(&root.to_string_lossy())?;
-        if path.len() <= root.len() || !root.iter().zip(&path).all(|(a, b)| same(a, b)) {
-            return None;
+    let given = components(path)?;
+    let inside = |path: &[String]| {
+        roots.iter().find_map(|root| {
+            if path.len() <= root.len() || !root.iter().zip(path).all(|(a, b)| same(a, b)) {
+                return None;
+            }
+            Some(path[root.len()..].join("/"))
+        })
+    };
+    inside(&given).or_else(|| inside(&resolved(path)?))
+}
+
+/// `path` as components, with its deepest ancestor that exists resolved by
+/// the file system and the rest appended unchanged. `None` when no part of
+/// it exists.
+fn resolved(path: &str) -> Option<Vec<String>> {
+    let normalized = path.replace('\\', "/");
+    let rooted = normalized
+        .strip_prefix("//?/")
+        .unwrap_or(&normalized)
+        .starts_with('/');
+    let mut parts = components(path)?;
+    let mut rest: Vec<String> = Vec::new();
+    while !parts.is_empty() {
+        let joined = parts.join("/");
+        let candidate = if rooted { format!("/{joined}") } else { joined };
+        if let Ok(real) = std::fs::canonicalize(&candidate) {
+            let mut out = components(&real.to_string_lossy())?;
+            out.extend(rest.into_iter().rev());
+            return Some(out);
         }
-        Some(path[root.len()..].join("/"))
-    })
+        rest.push(parts.pop()?);
+    }
+    None
 }
 
 #[cfg(test)]
@@ -306,6 +338,20 @@ mod tests {
     #[test]
     fn a_file_outside_both_has_no_path() {
         assert_eq!(canonical("/elsewhere/a.md", &[], &[]), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_spelled_through_a_link_still_matches_the_resolved_folder() {
+        let base = std::env::temp_dir().join(format!("vivac-canonical-{}", crate::id::ulid()));
+        let real = base.join("real");
+        std::fs::create_dir_all(real.join("lane")).unwrap();
+        std::os::unix::fs::symlink(&real, base.join("link")).unwrap();
+        let lane = std::fs::canonicalize(real.join("lane")).unwrap();
+        let file = base.join("link").join("lane").join("src").join("a.ts");
+        let got = relative_to(&file.to_string_lossy(), &lane);
+        assert_eq!(got.as_deref(), Some("src/a.ts"));
+        std::fs::remove_dir_all(&base).ok();
     }
 
     #[cfg(windows)]
