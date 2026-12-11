@@ -178,6 +178,10 @@ to run `init` again: at the end of each turn the agent's hooks look at the
 folder, and a repository the lane never declared is added then. That is the
 only time a hook asks git anything, once per new repository.
 
+Two kinds of folder are never added that way: one that is a lane or a tree of
+its own, and a linked worktree of a repository already in the folder. That
+worktree is a site, so its branch moving is not the lane's branch moving.
+
 Nothing is taken out that way. A repository that disappears may be on a drive
 that is not mounted, or halfway through being cloned again. It stays declared,
 the next write records it as missing, and running `vivac init` in the folder
@@ -186,6 +190,8 @@ is what declares it gone.
 The declaration is what lets a lane receive the norms that cover its files
 (`--governs`, in [Usage](USAGE.md)). Those are written against the tree's own
 folder, and a file in a lane is matched by the name its repository has there.
+A file in a site is matched as a file of the repository the site came from,
+wherever the worktree is.
 
 ### Move a tree
 
