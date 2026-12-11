@@ -40,6 +40,7 @@ mod id;
 mod import;
 mod index;
 mod lane;
+mod lane_finish;
 #[cfg(target_os = "linux")]
 #[path = "device_keys/linux_admission_storage.rs"]
 #[allow(
