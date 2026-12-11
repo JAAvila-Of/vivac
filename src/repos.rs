@@ -19,16 +19,31 @@ const MAX_DEPTH: u32 = 2;
 /// unchanged folder produce the same list and `setup` can tell "nothing
 /// changed" from "something did".
 pub fn scan(folder: &Path) -> Vec<Repo> {
+    scan_paths(folder)
+        .into_iter()
+        .map(|path| {
+            let root = root_commit(&folder.join(&path));
+            Repo { path, root }
+        })
+        .collect()
+}
+
+/// The paths [`scan`] would declare, relative to `folder`, with forward
+/// slashes and sorted, without asking git anything. Cheap enough for a
+/// hook: the end of a turn walks a lane's folder with it every time, and
+/// only asks git for a root commit when a path turns up that the lane
+/// never declared (`d4453`).
+pub fn scan_paths(folder: &Path) -> Vec<String> {
     let mut found = Vec::new();
     walk(folder, folder, 0, &mut found);
-    found.sort_by(|a, b| a.path.cmp(&b.path));
+    found.sort();
     found
 }
 
-fn walk(base: &Path, dir: &Path, depth: u32, found: &mut Vec<Repo>) {
+fn walk(base: &Path, dir: &Path, depth: u32, found: &mut Vec<String>) {
     if dir.join(".git").exists() {
-        if let Some(repo) = Repo::relative(base, dir, root_commit(dir)) {
-            found.push(repo);
+        if let Some(repo) = Repo::relative(base, dir, None) {
+            found.push(repo.path);
         }
         // Never descend into a repository already found: whatever sits
         // inside it belongs to that repository, not to this walk.
@@ -57,14 +72,16 @@ fn walk(base: &Path, dir: &Path, depth: u32, found: &mut Vec<Repo>) {
 /// recognisable without a remote URL ever being written down (`d597`).
 /// The lowest by text order, when there is more than one.
 ///
-/// `t594` §4.5.1: this is the one place `setup` runs git, since setup is
-/// nowhere near the write budget and the spec says so outright.
+/// `t594` §4.5.1 made this the one place `setup` runs git, since setup is
+/// nowhere near the write budget. `d4453` added the end of a turn, and only
+/// for a repository its lane never declared, once: nobody is waiting on the
+/// agent then, and asking costs one process per new repository.
 ///
 /// `None` for a repository whose git fails -- no commits, git itself
 /// missing, or anything else: losing the whole folder over one repository
 /// with no root commit would cost far more than a lane that carries one
 /// un-rooted repository does.
-fn root_commit(repo: &Path) -> Option<String> {
+pub fn root_commit(repo: &Path) -> Option<String> {
     let output = std::process::Command::new("git")
         .arg("-C")
         .arg(repo)
@@ -178,6 +195,20 @@ mod tests {
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].path, "broken");
         assert_eq!(found[0].root, None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn scan_paths_finds_what_scan_finds_without_asking_git() {
+        let dir = temp_dir("paths");
+        make_repo(&dir.join("x").join("y"));
+        make_repo(&dir.join("outer"));
+        make_repo(&dir.join("outer").join("inner"));
+        make_repo(&dir.join(crate::store::DIR).join("nested"));
+        let paths = scan_paths(&dir);
+        assert_eq!(paths, vec!["outer", "x/y"]);
+        let scanned: Vec<String> = scan(&dir).into_iter().map(|r| r.path).collect();
+        assert_eq!(paths, scanned);
         std::fs::remove_dir_all(&dir).ok();
     }
 
