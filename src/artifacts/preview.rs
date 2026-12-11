@@ -826,7 +826,11 @@ mod tests {
             .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();
         socket.write_all(format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{headers}\r\n{body}").as_bytes()).unwrap();
-        socket.shutdown(Shutdown::Write).unwrap();
+        // The server can answer and close before this half-close reaches
+        // it; what it sent is still there to read.
+        if let Err(error) = socket.shutdown(Shutdown::Write) {
+            assert_eq!(error.kind(), std::io::ErrorKind::NotConnected, "{error}");
+        }
         read_response(&mut socket).unwrap_or_else(|error| {
             let (_, token) = parts(url);
             let path = if !token.is_empty() && path.contains(token) {
