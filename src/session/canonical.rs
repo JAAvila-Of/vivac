@@ -12,14 +12,20 @@
 //! the log the hook already loaded.
 
 use crate::event::Repo;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// Where a file sits when it is inside a linked worktree: the worktree's
+/// own folder, and the folder of the main copy its history lives in.
+pub(crate) type SiteOf<'a> = &'a dyn Fn(&str) -> Option<(PathBuf, PathBuf)>;
 
 /// The path `governs` is matched against for the absolute `path` a tool is
 /// about to touch, or `None` when it is neither in the lane's folder nor in
 /// the tree's. In this order:
 ///
-/// 1. inside a repository the lane declared, whose root commit `main` also
-///    declared: `main`'s name for it, then the path inside it;
+/// 1. inside a linked worktree of a repository the lane declared -- a site
+///    an agent made, wherever it put it -- or inside a declared repository
+///    itself, whose root commit `main` also declared: `main`'s name for it,
+///    then the path inside it;
 /// 2. inside the lane's folder: the path relative to it;
 /// 3. inside the tree's folder: the path relative to it.
 pub(crate) fn canonical_path(
@@ -28,11 +34,57 @@ pub(crate) fn canonical_path(
     lane_repos: &[Repo],
     main_repos: &[Repo],
     tree_root: &Path,
+    site_of: SiteOf,
 ) -> Option<String> {
+    if let Some(mapped) = through_site(path, lane_dir, lane_repos, main_repos, site_of) {
+        return Some(mapped);
+    }
     if let Some(in_lane) = relative_to(path, lane_dir) {
         return Some(through_repo(&in_lane, lane_repos, main_repos).unwrap_or(in_lane));
     }
     relative_to(path, tree_root)
+}
+
+/// Step 1 for a file inside a linked worktree whose main copy is one of the
+/// lane's declared repositories. A worktree the lane declared as a
+/// repository of its own has its main copy elsewhere, and is left to
+/// [`through_repo`].
+fn through_site(
+    path: &str,
+    lane_dir: &Path,
+    lane_repos: &[Repo],
+    main_repos: &[Repo],
+    site_of: SiteOf,
+) -> Option<String> {
+    let (worktree, main_copy) = site_of(path)?;
+    let main_copy = main_copy.to_string_lossy();
+    let repo = if same_folder(&main_copy, lane_dir) {
+        ".".to_string()
+    } else {
+        relative_to(&main_copy, lane_dir)?
+    };
+    let inside = relative_to(path, &worktree)?;
+    let in_repo = if repo == "." {
+        inside
+    } else {
+        format!("{repo}/{inside}")
+    };
+    let declared = |r: &Repo| match r.path.as_str() {
+        "." => repo == ".",
+        path => inside_repo(&repo, path).is_some_and(|rest| rest.is_empty()),
+    };
+    if !lane_repos.iter().any(declared) {
+        return None;
+    }
+    through_repo(&in_repo, lane_repos, main_repos)
+}
+
+/// Whether `path` names `folder` itself.
+fn same_folder(path: &str, folder: &Path) -> bool {
+    let (Some(a), Some(b)) = (components(path), components(&folder.to_string_lossy())) else {
+        return false;
+    };
+    a.len() == b.len() && a.iter().zip(&b).all(|(x, y)| same(x, y))
 }
 
 /// `in_lane` renamed after `main`'s copy of the repository that holds it, or
@@ -143,7 +195,6 @@ pub(crate) fn relative_to(path: &str, root: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     /// An absolute spelling of `p` on this platform, for folders that never
     /// have to exist.
@@ -173,6 +224,7 @@ mod tests {
             lane,
             main,
             &dir("/work/tree"),
+            &|_| None,
         )
     }
 
@@ -265,7 +317,53 @@ mod tests {
             &[repo("Web", Some("R"))],
             &[repo("Web Emisores", Some("R"))],
             &dir("/work/tree"),
+            &|_| None,
         );
         assert_eq!(got.as_deref(), Some("Web Emisores/src/a.ts"));
+    }
+
+    #[test]
+    fn a_file_in_a_site_of_a_declared_repo_maps_through_it() {
+        let site = |p: &str| {
+            p.contains(".worktrees")
+                .then(|| (dir("/lanes/fix/.worktrees/feat"), dir("/lanes/fix/Backend")))
+        };
+        let got = canonical_path(
+            &abs("/lanes/fix/.worktrees/feat/src/a.cs"),
+            &dir("/lanes/fix"),
+            &[repo("Backend", Some("B"))],
+            &[repo("Backend v2", Some("B"))],
+            &dir("/work/tree"),
+            &site,
+        );
+        assert_eq!(got.as_deref(), Some("Backend v2/src/a.cs"));
+    }
+
+    #[test]
+    fn a_site_anywhere_maps_through_the_repo_it_came_from() {
+        let site = |_: &str| Some((dir("/tmp/agent-wt"), dir("/lanes/fix")));
+        let got = canonical_path(
+            &abs("/tmp/agent-wt/src/a.ts"),
+            &dir("/lanes/fix"),
+            &[repo(".", Some("R"))],
+            &[repo("Web", Some("R"))],
+            &dir("/work/tree"),
+            &site,
+        );
+        assert_eq!(got.as_deref(), Some("Web/src/a.ts"));
+    }
+
+    #[test]
+    fn a_site_of_a_repo_the_lane_did_not_declare_is_lane_relative() {
+        let site = |_: &str| Some((dir("/lanes/fix/wt"), dir("/elsewhere/Other")));
+        let got = canonical_path(
+            &abs("/lanes/fix/wt/src/a.ts"),
+            &dir("/lanes/fix"),
+            &[repo("Web", Some("R"))],
+            &[repo("Web", Some("R"))],
+            &dir("/work/tree"),
+            &site,
+        );
+        assert_eq!(got.as_deref(), Some("wt/src/a.ts"));
     }
 }

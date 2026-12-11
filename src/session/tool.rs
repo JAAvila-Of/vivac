@@ -129,6 +129,13 @@ fn note_for(cwd: &std::path::Path, a: &Args) -> Option<String> {
     };
     let lane_repos = declared(&lane);
     let main_repos = declared(crate::lane::MAIN);
+    // Read off files, the way every other question about a worktree is:
+    // nothing here starts git.
+    let site_of = |path: &str| {
+        let worktree = crate::anchor::linked_worktree(std::path::Path::new(path).parent()?)?;
+        let main_copy = crate::anchor::main_copy_of(&worktree)?;
+        Some((worktree, main_copy))
+    };
 
     let now = a
         .opt("now")
@@ -149,6 +156,7 @@ fn note_for(cwd: &std::path::Path, a: &Args) -> Option<String> {
             &lane_repos,
             &main_repos,
             &located.root,
+            &site_of,
         ) else {
             continue;
         };

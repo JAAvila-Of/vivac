@@ -330,3 +330,50 @@ fn a_rejected_folder_name_never_reaches_the_log() {
     assert!(!t.log().contains(secret), "{}", t.log());
     assert_eq!(declarations(&t).len(), before);
 }
+
+#[test]
+fn a_site_inside_the_trees_folder_is_not_declared_and_gets_its_repos_norms() {
+    let t = tree("ln-site");
+    let site = t.0.join(".worktrees").join("feat");
+    git(
+        &t.0.join("Web"),
+        &["worktree", "add", "-q", site.to_str().unwrap()],
+    );
+    let before = declarations(&t).len();
+    end_turn(&t, "s1");
+    assert_eq!(declarations(&t).len(), before, "{}", t.log());
+    let out = read_note(&t, "s2", &site.join("src").join("a.ts"));
+    assert!(brings_the_norm(&out), "{out}");
+    assert!(out.contains("governs Web/src/a.ts"), "{out}");
+}
+
+#[test]
+fn a_site_of_a_lanes_repo_made_outside_every_folder_gets_its_norms() {
+    let t = tree("ln-site-out");
+    let b = lane(&t, "ln-site-out-lane", |dir| {
+        clone_into(&t, "Web", dir, "Web")
+    });
+    let away = Sandbox::new_empty_in("ln-site-out-away", t.global_home());
+    std::fs::remove_dir_all(&away.0).unwrap();
+    git(
+        &b.0.join("Web"),
+        &["worktree", "add", "-q", away.0.to_str().unwrap()],
+    );
+    let out = read_note(&b, "s1", &away.0.join("src").join("a.ts"));
+    assert!(brings_the_norm(&out), "{out}");
+    assert!(out.contains("governs Web/src/a.ts"), "{out}");
+}
+
+#[test]
+fn a_folder_that_is_another_lane_is_not_declared() {
+    let t = tree("ln-nested-lane");
+    let other = t.in_folder("tmp/other");
+    git(
+        other.0.parent().unwrap(),
+        &["clone", "-q", t.0.join("Web").to_str().unwrap(), "other"],
+    );
+    other.ok(&["init", "--yes"]);
+    let before = declarations(&t).len();
+    end_turn(&t, "s1");
+    assert_eq!(declarations(&t).len(), before, "{}", t.log());
+}

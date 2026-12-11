@@ -79,6 +79,7 @@ pub(super) fn refresh(ctx: &mut Ctx, located: &Located, session: &Option<String>
     let found: Vec<String> = crate::repos::scan_paths(&folder)
         .into_iter()
         .filter(|path| crate::redact::check_field("repository path", path).is_none())
+        .filter(|path| declared.iter().any(|r| &r.path == path) || !elsewhere(&folder, path))
         .collect();
 
     // A repository whose root commit git could not give -- no commits yet,
@@ -114,6 +115,29 @@ pub(super) fn refresh(ctx: &mut Ctx, located: &Located, session: &Option<String>
     if mine {
         ctx.unlock();
     }
+}
+
+/// Whether the repository at `path` in `folder` belongs to something other
+/// than this lane, so the end of a turn must not add it: a folder that is a
+/// lane or a tree of its own, or a linked worktree of a repository in this
+/// same folder -- a site, which LANES.md keeps apart from the lane's
+/// repositories, and whose branch moving would otherwise read as this lane's.
+/// Read off files: nothing here starts git.
+fn elsewhere(folder: &std::path::Path, path: &str) -> bool {
+    if path == "." {
+        return false;
+    }
+    let repo = folder.join(path);
+    if repo.join(crate::store::DIR).exists() {
+        return true;
+    }
+    if !repo.join(".git").is_file() {
+        return false;
+    }
+    crate::anchor::main_copy_of(&repo).is_some_and(|main_copy| {
+        crate::anchor::same_folder(&main_copy, folder)
+            || super::canonical::relative_to(&main_copy.to_string_lossy(), folder).is_some()
+    })
 }
 
 /// The file whose presence says this session already asked git again for
