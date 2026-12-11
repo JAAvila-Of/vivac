@@ -225,6 +225,8 @@ pub fn collect<'a>(tree: &'a Tree, log: &[Event], since_seq: u64) -> Changed<'a>
             | Body::LaneClaimed { .. }
             | Body::WhereChanged { .. }
             | Body::ScopeChanged { .. }
+            | Body::LaneFinished { .. }
+            | Body::LaneReopened { .. }
             | Body::AgentRecorded { .. }
             | Body::AgentBound { .. }
             | Body::AgentDetached { .. }

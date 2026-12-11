@@ -86,7 +86,7 @@ fn state_suffix_styled(stream: Stream, n: &Node) -> String {
         State::Done => style::good(stream, &suffix),
         State::Suspended => style::change(stream, &suffix),
         State::Abandoned => style::gone(stream, &suffix),
-        State::Superseded => style::dim(stream, &suffix),
+        State::Superseded | State::WithLane => style::dim(stream, &suffix),
     }
 }
 

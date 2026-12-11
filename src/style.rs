@@ -367,7 +367,7 @@ pub fn mark(stream: Stream, state: State) -> String {
         State::Done => good(stream, &text),
         State::Suspended => change(stream, &text),
         State::Abandoned => gone(stream, &text),
-        State::Superseded => dim(stream, &text),
+        State::Superseded | State::WithLane => dim(stream, &text),
     }
 }
 
