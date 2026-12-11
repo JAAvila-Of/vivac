@@ -240,8 +240,25 @@ mod tests {
         log.born(OTHER, 2, Kind::Task, Some(1));
         log.born(OTHER, 3, Kind::Goal, None);
         let s = select(&log.tree(), LANE);
-        assert!(!s.close.contains(&2) && !s.close.contains(&3));
-        assert!(s.kept.iter().all(|(n, _)| *n == 1));
+        assert!(s.close.is_empty());
+        assert_eq!(s.kept, vec![(1, "lane-b".to_string())]);
+    }
+
+    #[test]
+    fn a_declared_lane_name_is_what_kept_carries() {
+        let mut log = Log(vec![]);
+        log.born(LANE, 1, Kind::Goal, None);
+        log.born(OTHER, 2, Kind::Task, Some(1));
+        log.push(
+            OTHER,
+            Body::LaneDeclared {
+                lane: OTHER.to_string(),
+                name: "docs".to_string(),
+                repos: vec![],
+            },
+        );
+        let s = select(&log.tree(), LANE);
+        assert_eq!(s.kept, vec![(1, "docs".to_string())]);
     }
 
     #[test]
@@ -275,5 +292,10 @@ mod tests {
         assert_eq!(first, code(LANE, &tree, &select(&tree, LANE)));
         assert_ne!(first, code(LANE, &tree, &one));
         assert_ne!(first, code(OTHER, &tree, &both));
+        let with_kept = Selection {
+            close: both.close.clone(),
+            kept: vec![(9, "elsewhere".to_string())],
+        };
+        assert_eq!(first, code(LANE, &tree, &with_kept));
     }
 }
