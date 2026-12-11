@@ -1,6 +1,6 @@
 [package]
 name = "vivac-team-client"
-version = "0.23.1"
+version = "0.24.0"
 edition = "2021"
 rust-version = "1.89"
 description = "Client side of the vivac team transport: pinned TLS 1.3 and the session state machine"
@@ -15,7 +15,7 @@ include = ["src/**", "README.md", "LICENSE-APACHE", "LICENSE-MIT"]
 test-hooks = []
 
 [dependencies]
-vivac-team-core = { path = "../team-core", version = "=0.23.1" }
+vivac-team-core = { path = "../team-core", version = "=0.24.0" }
 ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["fast", "zeroize"] }
 rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std"] }
 rustls-webpki = { version = "=0.103.17", default-features = false, features = ["ring", "std"] }

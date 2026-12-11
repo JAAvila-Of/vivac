@@ -1,6 +1,6 @@
 [package]
 name = "vivac-team-core"
-version = "0.23.1"
+version = "0.24.0"
 edition = "2021"
 rust-version = "1.89"
 description = "Shared team protocol of vivac: identifiers, signed request formats, registry and transport frames"
