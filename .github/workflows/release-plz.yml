@@ -99,8 +99,8 @@ jobs:
       # The tag is vivac's, picked by name. The list holds one entry per crate
       # released, in publish order, so its first entry is a dependency of
       # vivac whenever one goes out with it: v0.24.0 handed the binaries
-      # `vivac-team-core-v0.24.0`, a tag that is never created, and they were
-      # not uploaded.
+      # `vivac-team-core-v0.24.0`, a tag that is never created, and they never
+      # reached the release.
       - name: Read vivac's tag out of what release-plz reported
         id: released
         if: steps.release-plz.outputs.releases_created == 'true'
