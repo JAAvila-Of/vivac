@@ -70,7 +70,10 @@ jobs:
       pull-requests: read
       id-token: write
     outputs:
-      created: ${{ steps.release-plz.outputs.releases_created }}
+      # Whether vivac itself was released, not any crate of the workspace: the
+      # binaries and the registry listing are vivac's, and a release of a team
+      # crate alone has neither.
+      created: ${{ steps.released.outputs.tag != '' }}
       tag: ${{ steps.released.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
@@ -92,7 +95,13 @@ jobs:
       # in silence. `jq -e` is the point of this step: if the shape of that
       # JSON ever changes, this fails here and says so, rather than handing
       # the next job an empty string it will quietly do nothing with.
-      - name: Read the tag out of what release-plz reported
+      #
+      # The tag is vivac's, picked by name. The list holds one entry per crate
+      # released, in publish order, so its first entry is a dependency of
+      # vivac whenever one goes out with it: v0.24.0 handed the binaries
+      # `vivac-team-core-v0.24.0`, a tag that is never created, and they were
+      # not uploaded.
+      - name: Read vivac's tag out of what release-plz reported
         id: released
         if: steps.release-plz.outputs.releases_created == 'true'
         env:
@@ -100,7 +109,9 @@ jobs:
         run: |
           set -euo pipefail
           printf 'released: %s\n' "$RELEASES"
-          tag=$(printf '%s' "$RELEASES" | jq -er '.[0].tag')
+          printf '%s' "$RELEASES" | jq -e 'type == "array" and length > 0
+            and all(.[]; (.package_name | type) == "string" and (.tag | type) == "string")' > /dev/null
+          tag=$(printf '%s' "$RELEASES" | jq -r 'map(select(.package_name == "vivac")) | .[0].tag // ""')
           printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
 
   # The precompiled binaries, in this same run. They cannot hang off the tag:
