@@ -1,7 +1,7 @@
 //! The end of a turn keeps a lane's declared repositories current (`d4453`).
 //!
 //! `init` declares what a folder holds the day it runs, and repositories
-//! arrive later: a clone made the next morning, a second repository the
+//! arrive later: a clone made the next day, a second repository the
 //! product grew. Until they are declared, a file inside one is matched by
 //! its path in the lane instead of by its repository, and the lane says
 //! nothing about where it is. So the `Stop` hook walks the lane's folder,
@@ -11,8 +11,8 @@
 //!
 //! **It only ever adds.** A declared repository that is not there any more
 //! may be on a drive that is not mounted, or halfway through being cloned
-//! again, and the brief already says the folder lost it. Taking it out is
-//! `init`'s, run by a person.
+//! again, and the next write already records it as missing. Taking it out
+//! is `init`'s, run by a person.
 
 use crate::event::Repo;
 use crate::ops::Ctx;
@@ -58,7 +58,7 @@ pub(crate) fn refreshed(
 /// Declares the lane again when its folder holds a repository it never
 /// declared. Best effort and silent, the way the rest of the `Stop` hook
 /// is: a busy lock or a failed write leaves it for the next turn, and the
-/// turn itself never hears of it.
+/// turn itself never learns of it.
 ///
 /// A lane nobody declared is left alone. Declaring it would be `init`'s
 /// first act, and it locks the tree's `config` to versions that read
@@ -104,7 +104,7 @@ pub(super) fn refresh(ctx: &mut Ctx, located: &Located, session: &Option<String>
         return;
     };
     // Taking the lock may have reloaded the tree. If another process
-    // declared this lane meanwhile, what was just worked out no longer
+    // declared this lane in the meantime, what was just worked out no longer
     // starts from what is there, and the next turn starts again.
     let current = ctx.tree.lanes.get(&lane);
     if current.map(|s| &s.repos) == Some(&declared) {

@@ -170,6 +170,23 @@ where another local tree lives. Without a registry entry or a usable local
 reference, `init` cannot prove that no other tree exists. See
 [Setting it up](SETUP.md#checking-before-planting) for its scope and limits.
 
+### Repositories that arrive later
+
+`init` records which repositories the folder holds, each by its path and its
+root commit. Clone another one into the folder afterwards and you do not have
+to run `init` again: at the end of each turn the agent's hooks look at the
+folder, and a repository the lane never declared is added then. That is the
+only time a hook asks git anything, once per new repository.
+
+Nothing is taken out that way. A repository that disappears may be on a drive
+that is not mounted, or halfway through being cloned again. It stays declared,
+the next write records it as missing, and running `vivac init` in the folder
+is what declares it gone.
+
+The declaration is what lets a lane receive the norms that cover its files
+(`--governs`, in [Usage](USAGE.md)). Those are written against the tree's own
+folder, and a file in a lane is matched by the name its repository has there.
+
 ### Move a tree
 
 ```sh
