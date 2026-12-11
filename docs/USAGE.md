@@ -252,6 +252,13 @@ is about paths:
 vivac add "Keep setup output byte-stable" --type constraint --parent t12 --governs "src/setup/**"
 ```
 
+Write `--governs` against the tree's own folder, the way its repositories are
+named there. A lane elsewhere is matched the same way: a file in a clone or a
+worktree of one of those repositories is matched by that repository's name in
+the tree's folder, whatever the lane calls the folder, because both copies
+share a root commit. A file outside every repository the lane declared is
+matched by its path in the lane. See [Lanes](LANES.md#repositories-that-arrive-or-leave).
+
 Closing work ends its norms. `pop` and `done` list the open norms hanging
 directly from the node they close, which stop reaching sessions there and
 then, with the command that writes one again at the root when it turns out to

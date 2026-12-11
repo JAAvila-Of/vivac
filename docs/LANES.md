@@ -170,6 +170,29 @@ where another local tree lives. Without a registry entry or a usable local
 reference, `init` cannot prove that no other tree exists. See
 [Setting it up](SETUP.md#checking-before-planting) for its scope and limits.
 
+### Repositories that arrive or leave
+
+`init` records which repositories the folder holds, each by its path and its
+root commit. You do not have to run it again when that changes. At the end of
+each turn the agent's hooks look at the folder: a repository the lane never
+declared is added, and one that is no longer there is taken out. Adding one is
+the only time a hook asks git anything, once per new repository.
+
+A repository is taken out only when every folder on the way to it could be
+read. One that comes back, say a drive mounted again, is added again at the
+end of the next turn.
+
+Two kinds of folder are never declared, by `init` or by a hook: one that is a
+lane or a tree of its own, and a linked worktree of a repository already in
+the folder. That worktree is a site, so its branch moving is not the lane's
+branch moving.
+
+The declaration is what lets a lane receive the norms that cover its files
+(`--governs`, in [Usage](USAGE.md)). Those are written against the tree's own
+folder, and a file in a lane is matched by the name its repository has there.
+A file in a site is matched as a file of the repository the site came from,
+wherever the worktree is.
+
 ### Move a tree
 
 ```sh
