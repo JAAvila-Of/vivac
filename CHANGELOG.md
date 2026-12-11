@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.24.0](https://github.com/JAAvila-Of/vivac/compare/v0.23.1...v0.24.0) - 2026-12-10
 
+### Upgrading
+
+Update every vivac that works on a project, CLI, MCP server and session hooks,
+before its tree is scoped by work. On Windows, run `vivac update` in a
+terminal. A release before 0.24.0 refuses a tree that carries a scope, with
+exit 5 and "written by a newer vivac", and writes nothing. Every tree
+`vivac init` plants from now on carries one.
+
+Existing trees stay in legacy scope and read as before. To scope one by work,
+read its norms with `vivac rules`, then run `vivac scope work` in a terminal.
+A norm that hangs from a task but holds for the whole project stops reaching
+sessions outside that task: promote it first with `--root --supersedes`.
+
+Re-run `vivac setup` for each harness a project uses, to install the new skill
+and, for Claude Code, Codex and OpenCode, the hook that brings norms when a
+file is read or edited. Until then sessions work as before, without file norms.
+
+`open --json` and `vivac_open` now return an object (`fronts`, `shown`,
+`total`, `by_kind`, `dormant`) instead of a list, with ten fronts unless asked
+for all. `add --type finding` files a record, already closed; a finding that
+asks for something takes `--pending`.
+
 ### Added
 
 - *(session)* bring norms of other work by name, search and file ([#390](https://github.com/JAAvila-Of/vivac/pull/390))
