@@ -574,7 +574,11 @@ fn bundle_preview_keeps_the_selected_complete_revision_after_source_and_store_lo
             "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{headers}\r\n{body}"
         )
         .unwrap();
-        stream.shutdown(std::net::Shutdown::Write).unwrap();
+        // The server can answer and close before this half-close reaches
+        // it; what it sent is still there to read.
+        if let Err(error) = stream.shutdown(std::net::Shutdown::Write) {
+            assert_eq!(error.kind(), std::io::ErrorKind::NotConnected, "{error}");
+        }
         let mut response = String::new();
         stream.read_to_string(&mut response).unwrap();
         response
