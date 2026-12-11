@@ -541,7 +541,7 @@ pub enum Body {
     ///
     /// Written by `init`, by a linked worktree the first time it writes, by
     /// `init` again whenever the repositories or the name change, and by the
-    /// end of a turn when the folder gained a repository (`d4453`). The last
+    /// end of a turn when the folder gained or lost a repository (`d4453`). The last
     /// one wins: this is a statement about a folder as it is now, not an
     /// event that accumulates.
     #[serde(rename = "lane.declared")]

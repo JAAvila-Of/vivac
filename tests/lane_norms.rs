@@ -262,16 +262,52 @@ fn a_repo_cloned_into_a_lane_is_declared_at_the_end_of_the_turn() {
     assert!(after.contains("governs Api/src/a.rs"), "{after}");
 }
 
+/// The paths of the last `lane.declared` for `lane`, an id or `main`.
+fn declared_paths(tree: &Sandbox, lane: &str) -> Vec<String> {
+    let last = declarations(tree)
+        .into_iter()
+        .rfind(|d| d["lane"] == lane)
+        .unwrap();
+    last["repos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["path"].as_str().unwrap().to_string())
+        .collect()
+}
+
 #[test]
-fn a_repo_that_vanishes_is_not_undeclared() {
+fn a_repo_deleted_from_a_lane_is_taken_out_and_comes_back_with_it() {
     let t = tree("ln-vanish");
     let b = lane(&t, "ln-vanish-lane", |dir| {
+        clone_into(&t, "Web", dir, "Web");
+        clone_into(&t, "Api", dir, "Api");
+    });
+    let id = lane_id(&b);
+    assert_eq!(declared_paths(&t, &id), vec!["Api", "Web"]);
+
+    std::fs::remove_dir_all(b.0.join("Api")).unwrap();
+    end_turn(&b, "s1");
+    assert_eq!(declared_paths(&t, &id), vec!["Web"], "{}", t.log());
+
+    clone_into(&t, "Api", &b.0, "Api");
+    end_turn(&b, "s2");
+    assert_eq!(declared_paths(&t, &id), vec!["Api", "Web"], "{}", t.log());
+    assert_eq!(
+        declared_root(&t, &b, "Api"),
+        Some(root_commit(&t.0.join("Api")))
+    );
+}
+
+#[test]
+fn a_lane_whose_last_repo_is_deleted_declares_none() {
+    let t = tree("ln-vanish-all");
+    let b = lane(&t, "ln-vanish-all-lane", |dir| {
         clone_into(&t, "Web", dir, "Web")
     });
-    let before = declarations(&t).len();
-    std::fs::remove_dir_all(b.0.join("Web")).ok();
+    std::fs::remove_dir_all(b.0.join("Web")).unwrap();
     end_turn(&b, "s1");
-    assert_eq!(declarations(&t).len(), before, "{}", t.log());
+    assert!(declared_paths(&t, &lane_id(&b)).is_empty(), "{}", t.log());
 }
 
 #[test]
@@ -435,20 +471,6 @@ fn a_repo_with_no_commits_is_asked_again_once_a_day() {
     assert_eq!(declared_root(&t, &b, "Notes"), Some(root_commit(&notes)));
 }
 
-/// The paths of the last `lane.declared` for `lane`, an id or `main`.
-fn declared_paths(tree: &Sandbox, lane: &str) -> Vec<String> {
-    let last = declarations(tree)
-        .into_iter()
-        .rfind(|d| d["lane"] == lane)
-        .unwrap();
-    last["repos"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| r["path"].as_str().unwrap().to_string())
-        .collect()
-}
-
 /// `f4454`: `init` leaves out what the end of a turn leaves out, so the two
 /// never disagree about what a folder holds.
 #[test]
@@ -470,6 +492,48 @@ fn init_declares_neither_a_site_nor_a_nested_lane() {
     );
     other.ok(&["init", "--yes"]);
     t.ok(&["init", "--yes"]);
+    assert_eq!(
+        declared_paths(&t, "main"),
+        vec!["Api", "Web"],
+        "{}",
+        t.log()
+    );
+}
+
+/// A tree an older `init` declared with a site among its repositories, the
+/// way it could before `f4454`: the end of a turn takes the site out.
+#[test]
+fn a_site_an_older_init_declared_is_taken_out_at_the_end_of_the_turn() {
+    let t = tree("ln-old-site");
+    let site = t.0.join(".worktrees").join("feat");
+    git(
+        &t.0.join("Web"),
+        &["worktree", "add", "-q", site.to_str().unwrap()],
+    );
+    let log = t.log();
+    let seq = log
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter_map(|e| e["seq"].as_u64())
+        .max()
+        .unwrap();
+    let mut old: serde_json::Value = log
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .rfind(|e| e["payload"]["type"] == "lane.declared" && e["payload"]["lane"] == "main")
+        .unwrap();
+    old["seq"] = (seq + 1).into();
+    old["id"] = "01OLDERDECLARATION00000001".into();
+    old["payload"]["repos"].as_array_mut().unwrap().push(
+        serde_json::json!({"path": ".worktrees/feat", "root": root_commit(&t.0.join("Web"))}),
+    );
+    t.append_raw_line(&old.to_string());
+    assert_eq!(
+        declared_paths(&t, "main"),
+        vec!["Api", "Web", ".worktrees/feat"]
+    );
+
+    end_turn(&t, "s1");
     assert_eq!(
         declared_paths(&t, "main"),
         vec!["Api", "Web"],

@@ -1,18 +1,20 @@
-//! The end of a turn keeps a lane's declared repositories current (`d4453`).
+//! The end of a turn keeps a lane's declared repositories equal to what
+//! its folder holds (`d4453`).
 //!
-//! `init` declares what a folder holds the day it runs, and repositories
-//! arrive later: a clone made the next day, a second repository the
-//! product grew. Until they are declared, a file inside one is matched by
-//! its path in the lane instead of by its repository, and the lane says
-//! nothing about where it is. So the `Stop` hook walks the lane's folder,
-//! which costs a few directory reads, and only when it finds a repository
-//! the lane never declared asks git for its root commit and declares the
-//! lane again.
+//! `init` declares what a folder holds the day it runs, and the folder
+//! changes after: a clone made the next day, a second repository the
+//! product grew, one deleted because the work in it ended. Until a new one
+//! is declared, a file inside it is matched by its path in the lane instead
+//! of by its repository; until a gone one is taken out, the lane keeps
+//! recording it as missing. So the `Stop` hook walks the lane's folder,
+//! which costs a few directory reads, asks git for the root commit of a
+//! repository the lane never declared, and declares the lane again when
+//! the two differ.
 //!
-//! **It only ever adds.** A declared repository that is not there any more
-//! may be on a drive that is not mounted, or halfway through being cloned
-//! again, and the next write already records it as missing. Taking it out
-//! is `init`'s, run by a person.
+//! A repository is taken out only on a walk that read every folder it had
+//! to: one behind a folder that could not be read is not known to be gone.
+//! One taken out that comes back is declared again the next turn, at the
+//! cost of one `git`.
 
 use crate::event::Repo;
 use crate::ops::Ctx;
@@ -20,23 +22,36 @@ use crate::store::Located;
 
 /// The repositories to declare, given what the lane `declared` and the
 /// paths walking its folder `found`, or `None` when that would change
-/// nothing. Every declared repository is kept, a path that is new gets the
-/// root commit `root_of` finds for it, and with `retry_unrooted` a declared
-/// repository that is still there and has none is asked again. Sorted by
-/// path, the way `repos::scan` sorts.
+/// nothing. A declared repository keeps its root commit, a path that is new
+/// gets the one `root_of` finds for it, and with `retry_unrooted` a
+/// declared repository that is still there and has none is asked again. A
+/// declared repository missing from `found` is taken out when the walk was
+/// `whole`, and kept when it was not. Sorted by path, the way `repos::scan`
+/// sorts.
 pub(crate) fn refreshed(
     declared: &[Repo],
     found: &[String],
+    whole: bool,
     retry_unrooted: bool,
     root_of: &mut dyn FnMut(&str) -> Option<String>,
 ) -> Option<Vec<Repo>> {
     let mut changed = false;
-    let mut repos: Vec<Repo> = declared.to_vec();
-    for repo in repos.iter_mut() {
-        if retry_unrooted && repo.root.is_none() && found.contains(&repo.path) {
+    let mut repos: Vec<Repo> = Vec::new();
+    for repo in declared {
+        if !found.contains(&repo.path) {
+            if whole {
+                changed = true;
+            } else {
+                repos.push(repo.clone());
+            }
+            continue;
+        }
+        let mut repo = repo.clone();
+        if retry_unrooted && repo.root.is_none() {
             repo.root = root_of(&repo.path);
             changed |= repo.root.is_some();
         }
+        repos.push(repo);
     }
     for path in found {
         if declared.iter().any(|r| &r.path == path) {
@@ -55,7 +70,7 @@ pub(crate) fn refreshed(
     Some(repos)
 }
 
-/// Declares the lane again when its folder holds a repository it never
+/// Declares the lane again when its folder no longer holds what it
 /// declared. Best effort and silent, the way the rest of the `Stop` hook
 /// is: a busy lock or a failed write leaves it for the next turn, and the
 /// turn itself never learns of it.
@@ -76,10 +91,11 @@ pub(super) fn refresh(ctx: &mut Ctx, located: &Located, today: &str) {
     }
     let declared = state.repos.clone();
     let folder = ctx.lane_dir.clone();
-    let found: Vec<String> = crate::repos::scan_paths(&folder)
+    let walked = crate::repos::walk_folder(&folder);
+    let found: Vec<String> = walked
+        .paths
         .into_iter()
         .filter(|path| crate::redact::check_field("repository path", path).is_none())
-        .filter(|path| declared.iter().any(|r| &r.path == path) || !elsewhere(&folder, path))
         .collect();
 
     // A repository whose root commit git could not give -- no commits yet,
@@ -101,7 +117,7 @@ pub(super) fn refresh(ctx: &mut Ctx, located: &Located, today: &str) {
 
     // Git runs here, outside the lock: nobody else waits on it.
     let mut root_of = |path: &str| crate::repos::root_commit(&folder.join(path));
-    let Some(repos) = refreshed(&declared, &found, retry, &mut root_of) else {
+    let Some(repos) = refreshed(&declared, &found, walked.whole, retry, &mut root_of) else {
         return;
     };
     let Ok(mine) = ctx.lock_for_write() else {
@@ -118,29 +134,6 @@ pub(super) fn refresh(ctx: &mut Ctx, located: &Located, today: &str) {
     if mine {
         ctx.unlock();
     }
-}
-
-/// Whether the repository at `path` in `folder` belongs to something other
-/// than this lane, so the end of a turn must not add it: a folder that is a
-/// lane or a tree of its own, or a linked worktree of a repository in this
-/// same folder -- a site, which LANES.md keeps apart from the lane's
-/// repositories, and whose branch moving would otherwise read as this lane's.
-/// Read off files: nothing here starts git.
-fn elsewhere(folder: &std::path::Path, path: &str) -> bool {
-    if path == "." {
-        return false;
-    }
-    let repo = folder.join(path);
-    if repo.join(crate::store::DIR).exists() {
-        return true;
-    }
-    if !repo.join(".git").is_file() {
-        return false;
-    }
-    crate::anchor::main_copy_of(&repo).is_some_and(|main_copy| {
-        crate::anchor::same_folder(&main_copy, folder)
-            || super::canonical::relative_to(&main_copy.to_string_lossy(), folder).is_some()
-    })
 }
 
 /// The file that holds the day this lane last asked git again for its
@@ -175,6 +168,7 @@ mod tests {
             &[repo("Web", Some("R"))],
             &paths(&["Web"]),
             true,
+            true,
             &mut |_| {
                 asked += 1;
                 None
@@ -189,6 +183,7 @@ mod tests {
         let got = refreshed(
             &[repo("Web", Some("R"))],
             &paths(&["Api", "Web"]),
+            true,
             false,
             &mut |p| Some(format!("root-of-{p}")),
         );
@@ -202,10 +197,27 @@ mod tests {
     }
 
     #[test]
-    fn a_vanished_path_is_kept() {
+    fn a_vanished_path_is_taken_out_after_a_whole_walk() {
+        let got = refreshed(
+            &[repo("Api", Some("A")), repo("Web", Some("R"))],
+            &paths(&["Web"]),
+            true,
+            false,
+            &mut |_| None,
+        );
+        assert_eq!(got, Some(vec![repo("Web", Some("R"))]));
+        assert_eq!(
+            refreshed(&[repo("Web", Some("R"))], &[], true, false, &mut |_| None),
+            Some(vec![])
+        );
+    }
+
+    #[test]
+    fn a_vanished_path_is_kept_after_a_walk_that_was_not_whole() {
         let got = refreshed(
             &[repo("Web", Some("R"))],
             &paths(&["Api"]),
+            false,
             false,
             &mut |_| Some("A".to_string()),
         );
@@ -214,7 +226,7 @@ mod tests {
             Some(vec![repo("Api", Some("A")), repo("Web", Some("R"))])
         );
         assert_eq!(
-            refreshed(&[repo("Web", Some("R"))], &[], false, &mut |_| None),
+            refreshed(&[repo("Web", Some("R"))], &[], false, false, &mut |_| None),
             None
         );
     }
@@ -223,13 +235,13 @@ mod tests {
     fn an_unrooted_path_is_retried_only_when_asked() {
         let mut asked = 0;
         let declared = [repo("Web", None)];
-        let got = refreshed(&declared, &paths(&["Web"]), false, &mut |_| {
+        let got = refreshed(&declared, &paths(&["Web"]), true, false, &mut |_| {
             asked += 1;
             Some("R".to_string())
         });
         assert_eq!(got, None);
         assert_eq!(asked, 0);
-        let got = refreshed(&declared, &paths(&["Web"]), true, &mut |_| {
+        let got = refreshed(&declared, &paths(&["Web"]), true, true, &mut |_| {
             Some("R".to_string())
         });
         assert_eq!(got, Some(vec![repo("Web", Some("R"))]));
@@ -237,7 +249,13 @@ mod tests {
 
     #[test]
     fn a_retry_git_still_cannot_answer_declares_nothing() {
-        let got = refreshed(&[repo("Web", None)], &paths(&["Web"]), true, &mut |_| None);
+        let got = refreshed(
+            &[repo("Web", None)],
+            &paths(&["Web"]),
+            true,
+            true,
+            &mut |_| None,
+        );
         assert_eq!(got, None);
     }
 
@@ -246,6 +264,7 @@ mod tests {
         let got = refreshed(
             &[repo("b", Some("B"))],
             &paths(&["a", "b", "c"]),
+            true,
             false,
             &mut |p| Some(p.to_string()),
         )

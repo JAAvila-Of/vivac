@@ -183,7 +183,7 @@ fn components(path: &str) -> Option<Vec<String>> {
 /// folder is kept resolved. So when the spelling as given does not match,
 /// the path is resolved as far as it exists on disk -- the file a tool is
 /// about to write does not exist yet -- and compared again.
-pub(crate) fn relative_to(path: &str, root: &Path) -> Option<String> {
+fn relative_to(path: &str, root: &Path) -> Option<String> {
     let mut roots = vec![components(&root.to_string_lossy())?];
     if let Ok(canonical) = std::fs::canonicalize(root) {
         roots.extend(components(&canonical.to_string_lossy()));
