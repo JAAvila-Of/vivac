@@ -434,3 +434,46 @@ fn a_repo_with_no_commits_is_asked_again_once_a_day() {
     end_turn_at(&b, "s4", "2026-12-12T12:00:00Z");
     assert_eq!(declared_root(&t, &b, "Notes"), Some(root_commit(&notes)));
 }
+
+/// The paths of the last `lane.declared` for `lane`, an id or `main`.
+fn declared_paths(tree: &Sandbox, lane: &str) -> Vec<String> {
+    let last = declarations(tree)
+        .into_iter()
+        .rfind(|d| d["lane"] == lane)
+        .unwrap();
+    last["repos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["path"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// `f4454`: `init` leaves out what the end of a turn leaves out, so the two
+/// never disagree about what a folder holds.
+#[test]
+fn init_declares_neither_a_site_nor_a_nested_lane() {
+    let t = tree("ln-init-filter");
+    git(
+        &t.0.join("Web"),
+        &[
+            "worktree",
+            "add",
+            "-q",
+            t.0.join(".worktrees").join("feat").to_str().unwrap(),
+        ],
+    );
+    let other = t.in_folder("tmp/other");
+    git(
+        other.0.parent().unwrap(),
+        &["clone", "-q", t.0.join("Web").to_str().unwrap(), "other"],
+    );
+    other.ok(&["init", "--yes"]);
+    t.ok(&["init", "--yes"]);
+    assert_eq!(
+        declared_paths(&t, "main"),
+        vec!["Api", "Web"],
+        "{}",
+        t.log()
+    );
+}
