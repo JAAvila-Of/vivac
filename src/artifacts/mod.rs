@@ -2781,6 +2781,7 @@ mod tests {
                 version: 1,
                 id: crate::lane::new_id(),
                 project,
+                finished: None,
             },
         )
         .unwrap();
@@ -2957,6 +2958,7 @@ mod tests {
                     version: 1,
                     id: lane.clone(),
                     project: project_id.clone(),
+                    finished: None,
                 },
             )
             .unwrap();
@@ -3057,6 +3059,7 @@ mod tests {
                 version: 1,
                 id: lane.clone(),
                 project: project_id.clone(),
+                finished: None,
             },
         )
         .unwrap();

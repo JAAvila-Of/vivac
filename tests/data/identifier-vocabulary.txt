@@ -101,6 +101,7 @@ agent
 agents
 ages
 aggregate
+aggregated
 aggregates
 ago
 agree
@@ -727,6 +728,7 @@ contexts
 continuation
 continue
 continues
+continuing
 continuous
 contract
 contracts
@@ -1394,6 +1396,8 @@ fine
 fingerprint
 finish
 finished
+finishes
+finishing
 finite
 first
 firsthdr
@@ -2047,6 +2051,7 @@ loose
 loser
 losing
 loss
+losses
 lossy
 lost
 low
@@ -4123,6 +4128,7 @@ wants
 warm
 warmup
 warn
+warned
 warning
 warns
 was

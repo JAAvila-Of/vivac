@@ -62,6 +62,11 @@ struct Project {
     copies: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     name: Option<String>,
+    /// The lanes that were finished, each with the folder it was: moved out
+    /// of `lanes` so nothing reads them as working lanes, and kept because
+    /// this is the only place their folder is written down.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    finished_lanes: BTreeMap<String, String>,
 }
 
 /// Version 1 wrote a project as a bare path string. It is read and never
@@ -454,6 +459,8 @@ fn read_strict(path: &Path) -> Result<BTreeMap<String, Project>, Failure> {
         copies: Vec<String>,
         #[serde(default)]
         name: Option<String>,
+        #[serde(default)]
+        finished_lanes: BTreeMap<String, String>,
     }
 
     #[derive(Deserialize)]
@@ -502,6 +509,7 @@ fn read_strict(path: &Path) -> Result<BTreeMap<String, Project>, Failure> {
                     lanes: project.lanes,
                     copies: project.copies,
                     name: project.name,
+                    finished_lanes: project.finished_lanes,
                 },
             };
             (id, project)
@@ -1091,6 +1099,7 @@ fn unchanged(projects: &BTreeMap<String, Project>, project_id: &str, s: &Sightin
         let same = p
             .lanes
             .get(id)
+            .or_else(|| p.finished_lanes.get(id))
             .is_some_and(|existing| crate::anchor::same_folder(Path::new(existing), dir));
         if !same {
             return false;
@@ -1182,10 +1191,68 @@ fn apply_sighting(projects: &mut BTreeMap<String, Project>, project_id: &str, s:
         entry.repos = repos.to_vec();
     }
     if let Some((id, dir)) = s.lane {
-        entry
-            .lanes
-            .insert(id.to_string(), dir.to_string_lossy().into_owned());
+        // A finished lane keeps its mark: seeing its folder again only
+        // updates where it is.
+        let lanes = if entry.finished_lanes.contains_key(id) {
+            &mut entry.finished_lanes
+        } else {
+            &mut entry.lanes
+        };
+        lanes.insert(id.to_string(), dir.to_string_lossy().into_owned());
     }
+}
+
+/// Moves `lane_id` of `project_id` from its lanes to its finished lanes,
+/// keeping its folder. A lane the registry never saw has nothing to move.
+pub fn mark_lane_finished(
+    store_dir: &Path,
+    project_id: &str,
+    lane_id: &str,
+) -> std::io::Result<()> {
+    move_lane(store_dir, project_id, lane_id, true)
+}
+
+/// Undoes `mark_lane_finished`: the lane is a working lane again.
+// `lane reopen` is its caller, and does not exist yet.
+#[allow(dead_code)]
+pub fn mark_lane_reopened(
+    store_dir: &Path,
+    project_id: &str,
+    lane_id: &str,
+) -> std::io::Result<()> {
+    move_lane(store_dir, project_id, lane_id, false)
+}
+
+fn move_lane(
+    store_dir: &Path,
+    project_id: &str,
+    lane_id: &str,
+    finishing: bool,
+) -> std::io::Result<()> {
+    if !store_dir.is_dir() {
+        return Ok(());
+    }
+    let path = store_dir.join(FILE);
+    let _lock = crate::store::lock_with_deadline(&store_dir.join(LOCK), LOCK_WAIT)
+        .map_err(|e| std::io::Error::other(e.message()))?;
+    let Some(mut projects) = read(&path) else {
+        return Err(std::io::Error::other(
+            "the registry was written by a newer vivac and cannot be updated",
+        ));
+    };
+    let Some(entry) = projects.get_mut(project_id) else {
+        return Ok(());
+    };
+    let (from, to) = if finishing {
+        (&mut entry.lanes, &mut entry.finished_lanes)
+    } else {
+        (&mut entry.finished_lanes, &mut entry.lanes)
+    };
+    let Some(dir) = from.remove(lane_id) else {
+        return Ok(());
+    };
+    to.insert(lane_id.to_string(), dir);
+    write(store_dir, &path, &projects)
 }
 
 /// Where the tree keyed by `project_id` lives, as the registry last heard.
@@ -3326,5 +3393,45 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&store_dir).ok();
+    }
+
+    #[test]
+    fn a_finished_lane_moves_aside_keeps_its_folder_and_stays_there_when_seen_again() {
+        let registry = Owned(temp_dir("finished-lane-registry"));
+        let (root, id) = seeded_project("finished-lane-origin");
+        let root = Owned(root);
+        let lane_dir = Owned(temp_dir("finished-lane-folder"));
+        std::fs::create_dir_all(&lane_dir.0).unwrap();
+        let lane = "01j00000000000000000000000";
+        let seen = || {
+            note(
+                &registry.0,
+                &id,
+                Sighting {
+                    root: &root.0,
+                    lane: Some((lane, &lane_dir.0)),
+                    repos: None,
+                },
+            );
+        };
+        seen();
+
+        mark_lane_finished(&registry.0, &id, lane).unwrap();
+        let entry = read(&registry.0.join(FILE)).unwrap().remove(&id).unwrap();
+        assert!(!entry.lanes.contains_key(lane));
+        assert_eq!(Path::new(&entry.finished_lanes[lane]), lane_dir.0);
+
+        seen();
+        let entry = read(&registry.0.join(FILE)).unwrap().remove(&id).unwrap();
+        assert!(
+            !entry.lanes.contains_key(lane),
+            "a sighting made it a lane again"
+        );
+        assert!(entry.finished_lanes.contains_key(lane));
+
+        mark_lane_reopened(&registry.0, &id, lane).unwrap();
+        let entry = read(&registry.0.join(FILE)).unwrap().remove(&id).unwrap();
+        assert_eq!(Path::new(&entry.lanes[lane]), lane_dir.0);
+        assert!(entry.finished_lanes.is_empty());
     }
 }

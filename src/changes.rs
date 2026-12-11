@@ -148,7 +148,7 @@ pub fn collect<'a>(tree: &'a Tree, log: &[Event], since_seq: u64) -> Changed<'a>
                 forced,
                 until: _,
             } => match tree.node(node) {
-                Some(n) if *state == State::Done => result.closed.push(Closed {
+                Some(n) if state.counts_as_closed() => result.closed.push(Closed {
                     node: n,
                     outcome: outcome.clone(),
                     forced: *forced,
@@ -797,6 +797,21 @@ mod tests {
         assert_eq!(result.closed[0].node.id, "n1");
         assert_eq!(result.closed[0].outcome, "shipped");
         assert!(!result.closed[0].forced);
+    }
+
+    /// Work closed with its lane is closed, not moved: it left the open
+    /// work the same way a done node does, and its outcome names the lane.
+    #[test]
+    fn work_closed_with_its_lane_is_listed_as_closed() {
+        let events = vec![
+            node_created(1, "n1", 1, "Left behind"),
+            state_changed(2, "n1", State::WithLane, "Closed with lane b", false),
+        ];
+        let tree = fold(&events, 0);
+        let result = collect(&tree, &events, 0);
+        assert!(result.moved.is_empty());
+        assert_eq!(result.closed.len(), 1);
+        assert_eq!(result.closed[0].outcome, "Closed with lane b");
     }
 
     /// `FlagCleared` is a tail count, not a group of its own: clearing a flag

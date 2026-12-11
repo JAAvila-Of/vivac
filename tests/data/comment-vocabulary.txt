@@ -4357,6 +4357,7 @@ suggests
 suite
 suites
 sum
+summaries
 summarize
 summary
 sums
@@ -4831,6 +4832,7 @@ unwritten
 up
 update
 updated
+updates
 updating
 upgrade
 upgrading
@@ -5013,7 +5015,6 @@ winner
 wins
 wire
 wired
-wires
 wise
 with
 withheld

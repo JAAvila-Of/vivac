@@ -537,6 +537,7 @@ impl Ctx {
                     version: 1,
                     id: id.clone(),
                     project,
+                    finished: None,
                 };
                 crate::lane::write(&dir.join(crate::store::DIR), &lane_file)?;
                 self.lane = Some(id.clone());
@@ -3147,6 +3148,37 @@ fn declare_lane_bodies(
     ctx.emit(bodies)
 }
 
+/// Closes each node of `close` as closed with its lane, then records that
+/// `lane` finished and which nodes it closed, all in one append. The caller
+/// already chose `close` under the write lock (`lane_finish`).
+pub fn finish_lane(ctx: &mut Ctx, lane: &str, close: &[u64]) -> R {
+    let name = match ctx.tree.lanes.get(lane) {
+        Some(state) if !state.name.is_empty() => state.name.clone(),
+        _ => lane.to_string(),
+    };
+    let outcome = format!("Closed with lane {name}");
+    let ids: Vec<String> = close
+        .iter()
+        .filter_map(|&num| ctx.tree.node_by_num(num))
+        .map(|n| n.id.clone())
+        .collect();
+    let mut bodies: Vec<Body> = ids
+        .iter()
+        .map(|id| Body::StateChanged {
+            node: id.clone(),
+            state: State::WithLane,
+            outcome: outcome.clone(),
+            forced: false,
+            until: None,
+        })
+        .collect();
+    bodies.push(Body::LaneFinished {
+        lane: lane.to_string(),
+        closed: ids,
+    });
+    ctx.emit(bodies)
+}
+
 /// Records how the tree scopes its norms (`scope.changed`). The caller has
 /// already decided that the scope differs from the tree's current one.
 pub fn set_scope(ctx: &mut Ctx, scope: crate::event::Scope) -> R {
@@ -3352,6 +3384,7 @@ mod tests {
                 version: 1,
                 id: "b".to_string(),
                 project: String::new(),
+                finished: None,
             }),
             worktree: None,
             visited: None,

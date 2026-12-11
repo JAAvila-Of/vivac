@@ -1645,7 +1645,7 @@ impl Tree {
         Counts {
             total: d.len(),
             open_count: d.iter().filter(|n| n.state == State::Active).count(),
-            closed_count: d.iter().filter(|n| n.state == State::Done).count(),
+            closed_count: d.iter().filter(|n| n.state.counts_as_closed()).count(),
             parked_nodes: d.iter().filter(|n| n.state == State::Suspended).count(),
         }
     }
@@ -2019,7 +2019,7 @@ impl Tree {
                 let hr = ag.counts(h);
                 r.total += hr.total + 1;
                 r.open_count += hr.open_count + usize::from(child.state == State::Active);
-                r.closed_count += hr.closed_count + usize::from(child.state == State::Done);
+                r.closed_count += hr.closed_count + usize::from(child.state.counts_as_closed());
                 r.parked_nodes += hr.parked_nodes + usize::from(child.state == State::Suspended);
                 // Same chain rule as `open_blockers` (`f237`): a count only
                 // crosses `child` into `b` when `child` itself blocks. A
@@ -2206,6 +2206,37 @@ mod tests {
         assert_eq!(lane.finished, None);
         assert!(lane.finished_nodes.is_empty());
         assert_eq!(lane.seq_change, 0, "reopening is context, not work");
+    }
+
+    #[test]
+    fn work_closed_with_its_lane_counts_as_closed_in_both_counts() {
+        let mut events = vec![
+            node(1, 1, Kind::Goal, None),
+            node(2, 2, Kind::Task, Some("n1")),
+            node(3, 3, Kind::Task, Some("n1")),
+            closed(4, 3),
+        ];
+        events.push(Event {
+            seq: 5,
+            id: "e5".to_string(),
+            ts: TS.to_string(),
+            actor: "a".to_string(),
+            lane: "main".to_string(),
+            payload: Body::StateChanged {
+                node: "n2".to_string(),
+                state: State::WithLane,
+                outcome: "Closed with lane b".to_string(),
+                forced: false,
+                until: None,
+            },
+        });
+        let tree = fold(&events, 0);
+        let counts = tree.counts(1);
+        assert_eq!(counts.closed_count, 2);
+        assert_eq!(counts.open_count, 0);
+        let aggregated = tree.aggregates().counts(1);
+        assert_eq!(aggregated.closed_count, 2);
+        assert_eq!(aggregated.open_count, 0);
     }
 
     #[test]

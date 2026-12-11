@@ -105,6 +105,12 @@ impl State {
         self == State::Active
     }
 
+    /// Whether summaries and change reports count it as closed: done, or
+    /// closed with its lane. Abandoned and superseded work is neither.
+    pub fn counts_as_closed(self) -> bool {
+        matches!(self, State::Done | State::WithLane)
+    }
+
     /// The word this state goes by for this type.
     pub fn word(self, kind: Kind) -> &'static str {
         match (self, kind) {

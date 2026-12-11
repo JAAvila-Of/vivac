@@ -3940,6 +3940,7 @@ mod tests {
             version: 1,
             id: crate::lane::new_id(),
             project: project.clone(),
+            finished: None,
         };
         crate::lane::write(&lane_dir.join(DIR), &lane).unwrap();
 
@@ -3957,6 +3958,7 @@ mod tests {
             version: 1,
             id: crate::lane::new_id(),
             project: "01OUTSIDEPROJECTAAAAAAAAAA".into(),
+            finished: None,
         };
         crate::lane::write(&lane_dir.join(DIR), &lane).unwrap();
 
@@ -3997,6 +3999,7 @@ mod tests {
             version: 1,
             id: crate::lane::new_id(),
             project: "01ORPHANPROJECTAAAAAAAAAA".into(),
+            finished: None,
         };
         crate::lane::write(&lane_dir.join(DIR), &lane).unwrap();
         // The orphaned config: `Store::open` regenerates one the moment it
@@ -4042,6 +4045,7 @@ mod tests {
             version: 1,
             id: crate::lane::new_id(),
             project: "01UNKNOWNPROJECTAAAAAAAAAA".into(),
+            finished: None,
         };
         crate::lane::write(&lane_dir.join(DIR), &lane).unwrap();
         let registry_dir = locate_tmp("unknown-registry");
@@ -4065,6 +4069,7 @@ mod tests {
             version: 1,
             id: crate::lane::new_id(),
             project: "01NEARESTPROJECTAAAAAAAAAA".into(),
+            finished: None,
         };
         crate::lane::write(&lane_dir.join(DIR), &lane).unwrap();
         let deep = lane_dir.join("x").join("y");
@@ -4109,6 +4114,7 @@ mod tests {
             version: 1,
             id: crate::lane::new_id(),
             project: "01WTINSIDEPROJECTAAAAAAAAA".into(),
+            finished: None,
         };
         crate::lane::write(&worktree_dir.join(DIR), &lane).unwrap();
 
@@ -4193,6 +4199,7 @@ mod tests {
             version: 1,
             id: crate::lane::new_id(),
             project: project.clone(),
+            finished: None,
         };
         crate::lane::write(&worktree_dir.join(DIR), &lane).unwrap();
 

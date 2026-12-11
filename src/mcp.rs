@@ -2058,6 +2058,7 @@ mod resident_write_tests {
                 version: 1,
                 id: "b".to_string(),
                 project: String::new(),
+                finished: None,
             }),
             worktree: None,
             visited: None,

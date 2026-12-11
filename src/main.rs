@@ -452,6 +452,10 @@ const USAGE: &str = r#"vivac - provenance of work
                                               folder that holds it; this one
                                               stays a lane of it, with its own
                                               thread
+    vivac lane finish [<lane>] [--yes <code>]
+                                              close the open work born in a
+                                              lane; without --yes, only list
+                                              it and the code --yes takes
     vivac update                              how this vivac was installed
                                               and the command to replace
                                               it; on Windows, sets the
@@ -575,6 +579,7 @@ const COMMANDS: &[&str] = &[
     "init",
     "setup",
     "relocate",
+    "lane",
     "update",
     "import",
     "backup",
@@ -1056,6 +1061,9 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
             "user",
         ],
         "relocate" => &["lane-name"],
+        // `--yes` here is followed by the code the list printed
+        // (`Args::positional_after`), and stays a switch everywhere else.
+        "lane" => &["yes"],
         // `update` takes no flags at all: it prepares installing a new
         // vivac, not a node's own fields. Listed on its own so it reads
         // next to its own dispatch further down, rather than folded into
@@ -1438,6 +1446,15 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
     }
     if cmd == "scope" {
         return scope(&root, &located, a);
+    }
+    // Out of MCP (`d4463`): a person sees the list before anything closes.
+    if cmd == "lane" {
+        return match a.positional(0) {
+            Some("finish") => lane_finish::finish(&root, &located, a),
+            _ => Err(Failure::usage(
+                "usage: vivac lane finish [<lane>] [--yes <code>]",
+            )),
+        };
     }
     // `relocate` moves data outright rather than updating or undoing a
     // step, the shapes the rest of this dispatch is built around, so it
