@@ -170,22 +170,22 @@ where another local tree lives. Without a registry entry or a usable local
 reference, `init` cannot prove that no other tree exists. See
 [Setting it up](SETUP.md#checking-before-planting) for its scope and limits.
 
-### Repositories that arrive later
+### Repositories that arrive or leave
 
 `init` records which repositories the folder holds, each by its path and its
-root commit. Clone another one into the folder afterwards and you do not have
-to run `init` again: at the end of each turn the agent's hooks look at the
-folder, and a repository the lane never declared is added then. That is the
-only time a hook asks git anything, once per new repository.
+root commit. You do not have to run it again when that changes. At the end of
+each turn the agent's hooks look at the folder: a repository the lane never
+declared is added, and one that is no longer there is taken out. Adding one is
+the only time a hook asks git anything, once per new repository.
 
-Two kinds of folder are never added that way: one that is a lane or a tree of
-its own, and a linked worktree of a repository already in the folder. That
-worktree is a site, so its branch moving is not the lane's branch moving.
+A repository is taken out only when every folder on the way to it could be
+read. One that comes back, say a drive mounted again, is added again at the
+end of the next turn.
 
-Nothing is taken out that way. A repository that disappears may be on a drive
-that is not mounted, or halfway through being cloned again. It stays declared,
-the next write records it as missing, and running `vivac init` in the folder
-is what declares it gone.
+Two kinds of folder are never declared, by `init` or by a hook: one that is a
+lane or a tree of its own, and a linked worktree of a repository already in
+the folder. That worktree is a site, so its branch moving is not the lane's
+branch moving.
 
 The declaration is what lets a lane receive the norms that cover its files
 (`--governs`, in [Usage](USAGE.md)). Those are written against the tree's own

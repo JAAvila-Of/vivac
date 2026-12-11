@@ -257,7 +257,7 @@ named there. A lane elsewhere is matched the same way: a file in a clone or a
 worktree of one of those repositories is matched by that repository's name in
 the tree's folder, whatever the lane calls the folder, because both copies
 share a root commit. A file outside every repository the lane declared is
-matched by its path in the lane. See [Lanes](LANES.md#repositories-that-arrive-later).
+matched by its path in the lane. See [Lanes](LANES.md#repositories-that-arrive-or-leave).
 
 Closing work ends its norms. `pop` and `done` list the open norms hanging
 directly from the node they close, which stop reaching sessions there and
