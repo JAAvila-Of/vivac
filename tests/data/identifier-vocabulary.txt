@@ -592,6 +592,7 @@ clone3
 cloned
 clones
 cloning
+closable
 close
 closed
 closedir
@@ -2990,6 +2991,7 @@ remembered
 remembers
 reminder
 remote
+remotes
 removable
 removal
 removals
@@ -3905,6 +3907,7 @@ uncertain
 uncertainty
 unchanged
 unclaimed
+uncommitted
 uncompressed
 unconfirmed
 unconnected
@@ -3950,6 +3953,7 @@ unowned
 unpadded
 unprotect
 unpublished
+unpushed
 unreachable
 unreadable
 unrecognised
@@ -3966,6 +3970,7 @@ unrestored
 unreviewed
 unrooted
 unsafe
+unsaved
 unsealed
 unset
 unsigned
@@ -3999,6 +4004,7 @@ uppercase
 upstream
 upto
 upward
+upwards
 uri
 uring
 url

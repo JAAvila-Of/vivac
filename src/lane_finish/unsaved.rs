@@ -1,0 +1,213 @@
+//! What deleting a lane's folder would lose: changes git has not been told
+//! about and commits that exist on no remote. Starts `git`, so only a command
+//! calls it, never a hook.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::anchor;
+
+/// What a repository holds that no copy elsewhere has.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Unsaved {
+    Clean,
+    Work {
+        uncommitted: bool,
+        /// Commits reachable from a branch and from no remote branch; `None`
+        /// when the repository has no remote to count against.
+        unpushed: Option<usize>,
+    },
+    /// Git could not be asked, so nothing can be said about it.
+    Unknown,
+}
+
+/// Standard output of `git -C repo args`, or `None` when git did not run or
+/// refused.
+fn git_output(repo: &Path, args: &[&str]) -> Option<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8(out.stdout).ok()
+}
+
+pub(crate) fn unsaved(repo: &Path) -> Unsaved {
+    let Some(status) = git_output(repo, &["status", "--porcelain"]) else {
+        return Unsaved::Unknown;
+    };
+    let uncommitted = !status.trim().is_empty();
+    let Some(remotes) = git_output(repo, &["remote"]) else {
+        return Unsaved::Unknown;
+    };
+    let unpushed = if remotes.trim().is_empty() {
+        None
+    } else {
+        let Some(count) = git_output(
+            repo,
+            &["rev-list", "--count", "--branches", "--not", "--remotes"],
+        ) else {
+            return Unsaved::Unknown;
+        };
+        let Ok(count) = count.trim().parse::<usize>() else {
+            return Unsaved::Unknown;
+        };
+        Some(count)
+    };
+    if !uncommitted && unpushed == Some(0) {
+        Unsaved::Clean
+    } else {
+        Unsaved::Work {
+            uncommitted,
+            unpushed,
+        }
+    }
+}
+
+/// The roots of the repository's linked worktrees that still exist, read
+/// from `<commondir>/worktrees/*/gitdir`. Nothing here starts `git`.
+pub(crate) fn sites_of(repo: &Path) -> Vec<PathBuf> {
+    let Some(common) = anchor::commondir_of(repo) else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(common.join("worktrees")) else {
+        return Vec::new();
+    };
+    let mut sites: Vec<PathBuf> = entries
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            anchor::live_site(&common, &name).map(|site| site.folder)
+        })
+        .collect();
+    sites.sort();
+    sites
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("vivac-unsaved-{name}-{}", crate::id::ulid()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn git(at: &Path, args: &[&str]) {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(at)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+    }
+
+    fn real_git_repo(at: &Path) {
+        std::fs::create_dir_all(at).unwrap();
+        git(at, &["init", "-q"]);
+        git(at, &["config", "user.email", "t@example.com"]);
+        git(at, &["config", "user.name", "t"]);
+        std::fs::write(at.join("f.txt"), "x").unwrap();
+        git(at, &["add", "."]);
+        git(at, &["commit", "-q", "-m", "first"]);
+    }
+
+    /// A repository whose only commit is pushed to a bare remote.
+    fn pushed_repo(root: &Path) -> PathBuf {
+        let remote = root.join("remote.git");
+        std::fs::create_dir_all(&remote).unwrap();
+        git(&remote, &["init", "-q", "--bare"]);
+        let repo = root.join("repo");
+        real_git_repo(&repo);
+        git(
+            &repo,
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+        );
+        git(&repo, &["push", "-q", "origin", "HEAD"]);
+        repo
+    }
+
+    #[test]
+    fn a_clean_pushed_repo_is_clean() {
+        let root = temp_dir("clean");
+        let repo = pushed_repo(&root);
+        assert_eq!(unsaved(&repo), Unsaved::Clean);
+    }
+
+    #[test]
+    fn an_uncommitted_change_is_reported() {
+        let root = temp_dir("dirty");
+        let repo = pushed_repo(&root);
+        std::fs::write(repo.join("g.txt"), "new").unwrap();
+        assert_eq!(
+            unsaved(&repo),
+            Unsaved::Work {
+                uncommitted: true,
+                unpushed: Some(0)
+            }
+        );
+    }
+
+    #[test]
+    fn commits_on_no_remote_are_counted() {
+        let root = temp_dir("ahead");
+        let repo = pushed_repo(&root);
+        for n in ["a", "b"] {
+            std::fs::write(repo.join(format!("{n}.txt")), n).unwrap();
+            git(&repo, &["add", "."]);
+            git(&repo, &["commit", "-q", "-m", n]);
+        }
+        assert_eq!(
+            unsaved(&repo),
+            Unsaved::Work {
+                uncommitted: false,
+                unpushed: Some(2)
+            }
+        );
+    }
+
+    #[test]
+    fn a_repo_with_no_remote_says_so_instead_of_counting() {
+        let root = temp_dir("noremote");
+        let repo = root.join("repo");
+        real_git_repo(&repo);
+        assert_eq!(
+            unsaved(&repo),
+            Unsaved::Work {
+                uncommitted: false,
+                unpushed: None
+            }
+        );
+    }
+
+    #[test]
+    fn a_folder_git_cannot_read_is_unknown() {
+        let root = temp_dir("unreadable");
+        assert_eq!(unsaved(&root.join("missing")), Unsaved::Unknown);
+        assert_eq!(unsaved(&root), Unsaved::Unknown);
+    }
+
+    #[test]
+    fn the_sites_of_a_repo_are_found_without_git() {
+        let root = temp_dir("sites");
+        let repo = root.join("main");
+        let alive = root.join("alive");
+        let gone = root.join("gone");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(&alive).unwrap();
+        for (name, folder) in [("alive", &alive), ("gone", &gone)] {
+            let admin = repo.join(".git").join("worktrees").join(name);
+            std::fs::create_dir_all(&admin).unwrap();
+            let pointer = folder.join(".git");
+            std::fs::write(admin.join("gitdir"), format!("{}\n", pointer.display())).unwrap();
+        }
+        std::fs::write(alive.join(".git"), "gitdir: elsewhere\n").unwrap();
+
+        assert_eq!(sites_of(&repo), vec![alive]);
+    }
+}

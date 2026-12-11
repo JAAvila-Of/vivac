@@ -1686,6 +1686,7 @@ fingers
 finish
 finished
 finishes
+finishing
 finite
 fire
 fired
@@ -5011,6 +5012,7 @@ winner
 wins
 wire
 wired
+wires
 wise
 with
 withheld
