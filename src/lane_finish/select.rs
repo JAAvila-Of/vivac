@@ -20,11 +20,18 @@ fn is_live(state: State) -> bool {
     matches!(state, State::Active | State::Suspended)
 }
 
+/// The kinds of work a finished lane closes, in the order its list shows
+/// them.
+pub(crate) const KINDS: [Kind; 5] = [
+    Kind::Goal,
+    Kind::Task,
+    Kind::Question,
+    Kind::Finding,
+    Kind::Assumption,
+];
+
 fn is_closable_kind(kind: Kind) -> bool {
-    matches!(
-        kind,
-        Kind::Goal | Kind::Task | Kind::Question | Kind::Finding | Kind::Assumption
-    )
+    KINDS.contains(&kind)
 }
 
 /// What a person reads for a lane: its declared name, else the head of its id.

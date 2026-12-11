@@ -1203,13 +1203,15 @@ fn apply_sighting(projects: &mut BTreeMap<String, Project>, project_id: &str, s:
 }
 
 /// Moves `lane_id` of `project_id` from its lanes to its finished lanes,
-/// keeping its folder. A lane the registry never saw has nothing to move.
+/// keeping its folder. A lane the registry never saw is recorded there with
+/// `folder`, when the caller knows it.
 pub fn mark_lane_finished(
     store_dir: &Path,
     project_id: &str,
     lane_id: &str,
+    folder: Option<&Path>,
 ) -> std::io::Result<()> {
-    move_lane(store_dir, project_id, lane_id, true)
+    move_lane(store_dir, project_id, lane_id, true, folder)
 }
 
 /// Undoes `mark_lane_finished`: the lane is a working lane again.
@@ -1220,7 +1222,7 @@ pub fn mark_lane_reopened(
     project_id: &str,
     lane_id: &str,
 ) -> std::io::Result<()> {
-    move_lane(store_dir, project_id, lane_id, false)
+    move_lane(store_dir, project_id, lane_id, false, None)
 }
 
 fn move_lane(
@@ -1228,6 +1230,7 @@ fn move_lane(
     project_id: &str,
     lane_id: &str,
     finishing: bool,
+    folder: Option<&Path>,
 ) -> std::io::Result<()> {
     if !store_dir.is_dir() {
         return Ok(());
@@ -1248,7 +1251,10 @@ fn move_lane(
     } else {
         (&mut entry.finished_lanes, &mut entry.lanes)
     };
-    let Some(dir) = from.remove(lane_id) else {
+    let Some(dir) = from
+        .remove(lane_id)
+        .or_else(|| folder.map(|f| f.to_string_lossy().into_owned()))
+    else {
         return Ok(());
     };
     to.insert(lane_id.to_string(), dir);
@@ -3416,7 +3422,7 @@ mod tests {
         };
         seen();
 
-        mark_lane_finished(&registry.0, &id, lane).unwrap();
+        mark_lane_finished(&registry.0, &id, lane, None).unwrap();
         let entry = read(&registry.0.join(FILE)).unwrap().remove(&id).unwrap();
         assert!(!entry.lanes.contains_key(lane));
         assert_eq!(Path::new(&entry.finished_lanes[lane]), lane_dir.0);
@@ -3433,5 +3439,21 @@ mod tests {
         let entry = read(&registry.0.join(FILE)).unwrap().remove(&id).unwrap();
         assert_eq!(Path::new(&entry.lanes[lane]), lane_dir.0);
         assert!(entry.finished_lanes.is_empty());
+    }
+
+    #[test]
+    fn a_lane_the_registry_never_saw_is_marked_finished_with_its_folder() {
+        let registry = Owned(temp_dir("finished-unseen-registry"));
+        let (root, id) = seeded_project("finished-unseen-origin");
+        let root = Owned(root);
+        note(&registry.0, &id, sighting(&root.0));
+        let lane_dir = Owned(temp_dir("finished-unseen-folder"));
+        let lane = "01j00000000000000000000001";
+
+        mark_lane_finished(&registry.0, &id, lane, Some(&lane_dir.0)).unwrap();
+
+        let entry = read(&registry.0.join(FILE)).unwrap().remove(&id).unwrap();
+        assert!(!entry.lanes.contains_key(lane));
+        assert_eq!(Path::new(&entry.finished_lanes[lane]), lane_dir.0);
     }
 }

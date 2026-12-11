@@ -10,7 +10,6 @@ mod unsaved;
 use std::path::{Path, PathBuf};
 
 use crate::args::Args;
-use crate::event::Kind;
 use crate::failure::Failure;
 use crate::model::Tree;
 use crate::output::outln;
@@ -19,15 +18,6 @@ use select::Selection;
 use unsaved::Unsaved;
 
 const USAGE: &str = "usage: vivac lane finish [<lane>] [--yes <code>]";
-
-/// The kinds of work a finished lane closes, in the order the list shows them.
-const KINDS: [Kind; 5] = [
-    Kind::Goal,
-    Kind::Task,
-    Kind::Question,
-    Kind::Finding,
-    Kind::Assumption,
-];
 
 /// `vivac lane finish [<lane>] [--yes <code>]`.
 pub fn finish(root: &Path, located: &Located, a: &Args) -> Result<i32, Failure> {
@@ -55,6 +45,7 @@ pub fn finish(root: &Path, located: &Located, a: &Args) -> Result<i32, Failure> 
         Store::open(root.to_path_buf())?,
         crate::ops::Whose::Resolved(located),
     )?;
+    refuse_unjoined(&ctx)?;
     let lane = resolve(&ctx.tree, located, words.first().copied())?;
     refuse(&ctx.tree, root, &lane)?;
     let word = lane_word(&ctx.tree, &lane);
@@ -77,31 +68,65 @@ pub fn finish(root: &Path, located: &Located, a: &Args) -> Result<i32, Failure> 
         Store::open(root.to_path_buf())?,
         crate::ops::Whose::Resolved(located),
     )?;
+    refuse_unjoined(&ctx)?;
     ctx.lock_for_write()?;
     refuse(&ctx.tree, root, &lane)?;
     let selection = select::select(&ctx.tree, &lane);
     let code = select::code(&lane, &ctx.tree, &selection);
     if code != given {
-        outln!("  {given} is not the code of what lane {word} would close now. The list now:");
+        outln!("  That is not the code of what lane {word} would close now. The list now:");
         print_list(&ctx.tree, &word, &selection, &losses, false);
         outln!("  To finish it:  vivac lane finish {word} --yes {code}");
         outln!("  Nothing was closed.");
         return Ok(1);
     }
     crate::ops::finish_lane(&mut ctx, &lane, &selection.close)?;
+    // The lane is finished from here on, whatever happens to the two marks
+    // below: say so first, and then say which mark is missing.
+    print_list(&ctx.tree, &word, &selection, &losses, true);
+    outln!("  To undo it:  vivac lane reopen {word}");
     let date = ctx.tree.lanes.get(&lane).and_then(|s| s.finished.clone());
+    let mut exit = 0;
     if let Some(dir) = &folder {
-        mark_folder(dir, &lane, date)?;
+        if let Err(why) = mark_folder(dir, &lane, date) {
+            outln!(
+                "  Lane {word} is finished in the tree, but its folder's .vivac/lane could not\n  \
+                 be marked ({why}). To mark it, repair that file, then:\n    \
+                 vivac lane reopen {word}  and finish it again"
+            );
+            exit = 5;
+        }
     }
+    // Best-effort, the same as every other registry write.
     if let (Some(store_dir), Some(project)) = (
         crate::store::store_dir(),
         crate::store::first_event_id(root),
     ) {
-        crate::registry::mark_lane_finished(&store_dir, &project, &lane)?;
+        if crate::registry::mark_lane_finished(&store_dir, &project, &lane, folder.as_deref())
+            .is_err()
+        {
+            outln!(
+                "  Lane {word} is finished in the tree, but this machine's registry still lists\n  \
+                 it as a working lane. To mark it there:  vivac lane reopen {word}  and finish\n  \
+                 it again"
+            );
+        }
     }
-    print_list(&ctx.tree, &word, &selection, &losses, true);
-    outln!("  To undo it:  vivac lane reopen {word}");
-    Ok(0)
+    Ok(exit)
+}
+
+/// Refuses a linked worktree that is not a lane yet: anything written from
+/// it would first make it one, which nobody listed or asked for.
+fn refuse_unjoined(ctx: &crate::ops::Ctx) -> Result<(), Failure> {
+    if ctx.lane.is_some() {
+        return Ok(());
+    }
+    Err(Failure::Model(
+        "  This folder is a worktree that is not a lane of the tree yet, and finishing\n  \
+         from here would make it one first. Nothing was closed.\n  \
+         Run it from a lane's own folder, naming the lane:  vivac lane finish <lane>"
+            .to_string(),
+    ))
 }
 
 /// The lane `spec` names: its id, or the name a `lane.declared` gave it.
@@ -195,17 +220,18 @@ fn folder_of(root: &Path, located: &Located, lane: &str) -> Option<PathBuf> {
 }
 
 /// Writes the date the lane finished into the folder's own `.vivac/lane`,
-/// when that file names this lane.
-fn mark_folder(dir: &Path, lane: &str, date: Option<String>) -> Result<(), Failure> {
+/// when that file names this lane. The error says why, in a few words.
+fn mark_folder(dir: &Path, lane: &str, date: Option<String>) -> Result<(), String> {
     let vivac_dir = dir.join(crate::store::DIR);
-    let Some(mut file) = crate::lane::read(&vivac_dir)? else {
+    let file = crate::lane::read(&vivac_dir).map_err(|_| "it cannot be read".to_string())?;
+    let Some(mut file) = file else {
         return Ok(());
     };
     if file.id != lane {
         return Ok(());
     }
     file.finished = date;
-    crate::lane::write(&vivac_dir, &file).map_err(Failure::Io)
+    crate::lane::write(&vivac_dir, &file).map_err(|e| e.to_string())
 }
 
 /// One line of what deleting the lane's folder would lose.
@@ -232,6 +258,10 @@ fn losses_in(tree: &Tree, lane: &str, dir: &Path) -> Vec<Loss> {
             continue;
         }
         seen.push(path.clone());
+        // Deleting the folder takes a main copy's worktrees with it wherever
+        // they are; a worktree held here only shares its repository with the
+        // others, which stay where they are.
+        let holds_main = crate::anchor::commondir_of(&path).is_some_and(|c| inside(&c, dir));
         losses.push(Loss {
             name: repo.path.clone(),
             site_of: None,
@@ -241,6 +271,7 @@ fn losses_in(tree: &Tree, lane: &str, dir: &Path) -> Vec<Loss> {
             if seen
                 .iter()
                 .any(|known| crate::anchor::same_folder(known, &site))
+                || !(holds_main || inside(&site, dir))
             {
                 continue;
             }
@@ -253,6 +284,13 @@ fn losses_in(tree: &Tree, lane: &str, dir: &Path) -> Vec<Loss> {
         }
     }
     losses
+}
+
+/// Whether `path` is `dir` or lies under it.
+fn inside(path: &Path, dir: &Path) -> bool {
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    path.starts_with(dir)
 }
 
 /// A worktree's folder name, or a placeholder when the redaction guard
@@ -306,7 +344,7 @@ fn print_list(tree: &Tree, word: &str, selection: &Selection, losses: &[Loss], p
         } else {
             outln!("  Finishing lane {word} closes, as closed with its lane:");
         }
-        for kind in KINDS {
+        for kind in select::KINDS {
             let nodes: Vec<_> = selection
                 .close
                 .iter()

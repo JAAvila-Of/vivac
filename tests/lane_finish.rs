@@ -224,6 +224,10 @@ fn yes_with_a_stale_code_closes_nothing_and_shows_the_new_list() {
     assert!(out.contains("Something new"), "{out}");
     let new = code_in(&out);
     assert_ne!(new, old);
+    assert!(
+        !out.contains(&old),
+        "the typed code was echoed back:\n{out}"
+    );
     assert_eq!(t.log(), before, "a stale code wrote something");
 }
 
@@ -564,4 +568,90 @@ fn the_registry_moves_the_lane_to_finished_and_keeps_its_path() {
     let entry = registry_entry(&t);
     assert!(entry["lanes"].get(&id).is_none(), "{entry}");
     assert!(entry["finished_lanes"].get(&id).is_some(), "{entry}");
+}
+
+fn registry_bytes(t: &Sandbox) -> Vec<u8> {
+    std::fs::read(t.global_home().join("projects")).unwrap_or_default()
+}
+
+#[test]
+fn a_worktree_that_is_not_a_lane_yet_is_refused_and_writes_nothing() {
+    let t = Sandbox::new_empty("lf-pending");
+    repo(&t.0.join("Web"));
+    t.ok(&["init", "--yes"]);
+    let b = lane(&t, "lf-pending-lane", "docs", |dir| {
+        git(
+            dir,
+            &["clone", "-q", t.0.join("Web").to_str().unwrap(), "Web"],
+        );
+    });
+    b.ok(&["push", "Write the guide", "--why", "the work"]);
+    let feature = b.0.join("feature");
+    git(
+        &b.0.join("Web"),
+        &["worktree", "add", "-q", feature.to_str().unwrap()],
+    );
+    let w = b.in_folder("feature");
+    let code = code_in(&b.ok(&["lane", "finish"]));
+    let log = t.log();
+    let registry = registry_bytes(&t);
+
+    for args in [
+        vec!["lane", "finish"],
+        vec!["lane", "finish", "docs"],
+        vec!["lane", "finish", "--yes", code.as_str()],
+        vec!["lane", "finish", "docs", "--yes", code.as_str()],
+    ] {
+        let (out, exit) = w.run(&args);
+        assert_eq!(exit, 1, "{args:?}: {out}");
+        assert!(says(&out, "not a lane of the tree yet"), "{out}");
+        assert_eq!(t.log(), log, "{args:?} wrote to the log");
+        assert_eq!(registry_bytes(&t), registry, "{args:?} moved the registry");
+        assert!(
+            !feature.join(".vivac").exists(),
+            "{args:?} joined the worktree"
+        );
+    }
+}
+
+#[test]
+fn a_folder_that_cannot_be_marked_still_reports_the_finished_lane() {
+    let t = tree("lf-unmarked");
+    let b = lane(&t, "lf-unmarked-lane", "docs", |_| {});
+    b.ok(&["push", "Write the guide", "--why", "the work"]);
+    let code = code_in(&t.ok(&["lane", "finish", "docs"]));
+    std::fs::write(b.0.join(".vivac").join("lane"), "not a lane file").unwrap();
+
+    let (out, exit) = t.run(&["lane", "finish", "docs", "--yes", &code]);
+
+    assert_ne!(exit, 0, "{out}");
+    assert!(out.contains("Lane docs finished."), "{out}");
+    assert!(out.contains("To undo it:  vivac lane reopen docs"), "{out}");
+    assert!(says(&out, "is finished in the tree"), "{out}");
+    assert!(says(&out, ".vivac/lane"), "{out}");
+    assert_eq!(finished_events(&t).len(), 1);
+}
+
+#[test]
+fn a_lane_holding_a_worktree_lists_no_site_of_another_folder() {
+    let t = Sandbox::new_empty("lf-sites");
+    repo(&t.0.join("Web"));
+    t.ok(&["init", "--yes"]);
+    let b = lane(&t, "lf-sites-lane", "docs", |dir| {
+        git(
+            &t.0.join("Web"),
+            &["worktree", "add", "-q", dir.join("Front").to_str().unwrap()],
+        );
+    });
+    let elsewhere = t.0.join("ElsewhereSite");
+    git(
+        &t.0.join("Web"),
+        &["worktree", "add", "-q", elsewhere.to_str().unwrap()],
+    );
+    std::fs::write(elsewhere.join("scratch.txt"), "scratch").unwrap();
+
+    let list = b.ok(&["lane", "finish"]);
+
+    assert!(says(&list, "Front"), "{list}");
+    assert!(!list.contains("ElsewhereSite"), "{list}");
 }
