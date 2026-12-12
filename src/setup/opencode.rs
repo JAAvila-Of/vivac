@@ -229,8 +229,49 @@ pub fn run(cwd: &Path, a: &Args) -> Result<i32, Failure> {
 
 const TRAILING_PARAGRAPH: &str = "The plugin runs vivac in every session, and the server is how the agent writes to the tree. Nothing outside this directory is touched, and no file is copied.";
 
-fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
-    let here = &roots.here;
+/// Everything one setup run reads before it decides anything. Reading
+/// writes nothing, so `--refresh` asks it too.
+struct Inspection {
+    target: Paths,
+    config: super::claude_code::JsonFile,
+    plugin_raw: Option<String>,
+    skill_path: PathBuf,
+    skill_raw: Option<String>,
+    agents_skill: super::agents_skill::Skill,
+    artifacts_skill: super::agents_skill::Skill,
+    config_root: Value,
+    server: ServerState,
+    plugin: Option<PluginState>,
+    skill_file_state: super::claude_code::SkillState,
+}
+
+impl Inspection {
+    fn server_missing(&self) -> bool {
+        matches!(self.server, ServerState::Missing)
+    }
+
+    fn plugin_writes(&self) -> bool {
+        self.plugin != Some(PluginState::Current)
+    }
+
+    fn skill_missing_or_replaceable(&self) -> bool {
+        matches!(
+            self.skill_file_state,
+            super::claude_code::SkillState::Missing | super::claude_code::SkillState::Replaceable
+        )
+    }
+
+    fn nothing_to_write(&self) -> bool {
+        !self.server_missing()
+            && !self.plugin_writes()
+            && !self.skill_missing_or_replaceable()
+            && !self.agents_skill.needs_write()
+            && !self.artifacts_skill.needs_write()
+    }
+}
+
+/// Refuses with every conflict at once, before anything is decided.
+fn inspect(here: &Path) -> Result<Inspection, Failure> {
     let target = paths(here);
     let config = read_json(&target.config);
     let plugin_raw = std::fs::read_to_string(&target.plugin).ok();
@@ -290,19 +331,46 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
         msg.push_str("\n\n  Nothing written.");
         return Err(Failure::Model(msg));
     }
-
-    let server_missing = matches!(server, ServerState::Missing);
-    let plugin_writes = plugin != Some(PluginState::Current);
-    let skill_missing_or_replaceable = matches!(
+    Ok(Inspection {
+        target,
+        config,
+        plugin_raw,
+        skill_path,
+        skill_raw,
+        agents_skill,
+        artifacts_skill,
+        config_root,
+        server,
+        plugin,
         skill_file_state,
-        super::claude_code::SkillState::Missing | super::claude_code::SkillState::Replaceable
-    );
+    })
+}
 
-    let nothing_to_write = !server_missing
-        && !plugin_writes
-        && !skill_missing_or_replaceable
-        && !agents_skill.needs_write()
-        && !artifacts_skill.needs_write();
+/// What a setup run would do in `here`, written nowhere.
+pub(super) fn pending(here: &Path) -> Result<super::Pending, Failure> {
+    super::pending_of(inspect(here), Inspection::nothing_to_write)
+}
+
+fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
+    let here = &roots.here;
+    let found = inspect(here)?;
+    let nothing_to_write = found.nothing_to_write();
+    let server_missing = found.server_missing();
+    let plugin_writes = found.plugin_writes();
+    let skill_missing_or_replaceable = found.skill_missing_or_replaceable();
+    let Inspection {
+        target,
+        config,
+        plugin_raw,
+        skill_path,
+        skill_raw,
+        agents_skill,
+        artifacts_skill,
+        config_root,
+        plugin,
+        skill_file_state,
+        ..
+    } = found;
 
     let plugin_item = match plugin {
         None => PlanItem::new(
@@ -425,10 +493,37 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
     Ok(0)
 }
 
-/// `--undo`: takes off what this harness wrote and leaves the rest. Like the
-/// other harnesses' it reads `here` alone: undoing what an earlier setup
-/// wrote is always safe, whatever the tree above is doing.
-fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
+/// What `--undo` reads before it decides anything, and what of it is setup's.
+struct UndoInspection {
+    target: Paths,
+    config: super::claude_code::JsonFile,
+    plugin_raw: Option<String>,
+    skill_path: PathBuf,
+    skill_raw: Option<String>,
+    agents_skill: super::agents_skill::Skill,
+    artifacts_skill: super::agents_skill::Skill,
+    config_root: Value,
+    server_ours: bool,
+    plugin_ours: bool,
+    shared_reason: Option<String>,
+    shared: bool,
+    skill_intact: bool,
+    skill_ours: bool,
+    agents_ours: bool,
+    artifacts_ours: bool,
+}
+
+impl UndoInspection {
+    fn nothing_to_undo(&self) -> bool {
+        !self.server_ours
+            && !self.plugin_ours
+            && !self.skill_ours
+            && !self.agents_ours
+            && !self.artifacts_ours
+    }
+}
+
+fn inspect_undo(here: &Path) -> Result<UndoInspection, Failure> {
     let target = paths(here);
     let config = read_json(&target.config);
     let plugin_raw = std::fs::read_to_string(&target.plugin).ok();
@@ -467,8 +562,58 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
     let skill_ours = !shared && skill_intact;
     let agents_ours = !shared && agents_skill.ours();
     let artifacts_ours = !shared && artifacts_skill.ours();
+    Ok(UndoInspection {
+        target,
+        config,
+        plugin_raw,
+        skill_path,
+        skill_raw,
+        agents_skill,
+        artifacts_skill,
+        config_root,
+        server_ours,
+        plugin_ours,
+        shared_reason,
+        shared,
+        skill_intact,
+        skill_ours,
+        agents_ours,
+        artifacts_ours,
+    })
+}
 
-    if !server_ours && !plugin_ours && !skill_ours && !agents_ours && !artifacts_ours {
+/// Whether `--undo` would find anything of setup's in `here`: the same read
+/// `--undo` makes.
+pub(super) fn set_up_in(here: &Path) -> bool {
+    inspect_undo(here).is_ok_and(|found| !found.nothing_to_undo())
+}
+
+/// `--undo`: takes off what this harness wrote and leaves the rest. Like the
+/// other harnesses' it reads `here` alone: undoing what an earlier setup
+/// wrote is always safe, whatever the tree above is doing.
+fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
+    let found = inspect_undo(here)?;
+    let nothing_to_undo = found.nothing_to_undo();
+    let UndoInspection {
+        target,
+        config,
+        plugin_raw,
+        skill_path,
+        skill_raw,
+        agents_skill,
+        artifacts_skill,
+        config_root,
+        server_ours,
+        plugin_ours,
+        shared_reason,
+        shared,
+        skill_intact,
+        skill_ours,
+        agents_ours: _,
+        artifacts_ours: _,
+    } = found;
+
+    if nothing_to_undo {
         outln!("Nothing to undo: none of what setup writes is here.");
         return Ok(0);
     }

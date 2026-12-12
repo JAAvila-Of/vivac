@@ -89,7 +89,38 @@ fn nothing_written(conflicts: &[String]) -> Failure {
     Failure::Model(message)
 }
 
-fn apply(dir: &Path, a: &Args) -> Result<i32, Failure> {
+/// Everything one user-level run reads before it decides anything. Reading
+/// writes nothing, so `--refresh` asks it too.
+struct Inspection {
+    bundle: opening_bundle::Plan,
+    settings_path: PathBuf,
+    settings: super::claude_code::JsonFile,
+    skill_raw: Option<String>,
+    agents_skill: agents_skill::Skill,
+    artifacts_skill: agents_skill::Skill,
+    skill_file_state: SkillState,
+    settings_root: super::json::Value,
+    needs: HookNeeds,
+}
+
+impl Inspection {
+    fn skill_missing_or_replaceable(&self) -> bool {
+        matches!(
+            self.skill_file_state,
+            SkillState::Missing | SkillState::Replaceable
+        )
+    }
+
+    fn nothing_to_write(&self) -> bool {
+        !self.needs.any_to_write()
+            && !self.skill_missing_or_replaceable()
+            && !self.agents_skill.needs_write()
+            && !self.artifacts_skill.needs_write()
+            && self.bundle.outcome == opening_bundle::Outcome::Current
+    }
+}
+
+fn inspect(dir: &Path) -> Result<Inspection, Failure> {
     let bundle = opening_bundle::plan_update_in(dir, USER_LAYOUT, &USER_CATALOG, &USER_CURRENT)?;
     let settings_path = dir.join(SETTINGS_LABEL);
     let settings = read_json(&settings_path);
@@ -118,15 +149,39 @@ fn apply(dir: &Path, a: &Args) -> Result<i32, Failure> {
 
     let settings_root = settings.value.clone().unwrap();
     let needs = HookNeeds::read(&settings_root)?;
-    let skill_missing_or_replaceable = matches!(
+    Ok(Inspection {
+        bundle,
+        settings_path,
+        settings,
+        skill_raw,
+        agents_skill,
+        artifacts_skill,
         skill_file_state,
-        SkillState::Missing | SkillState::Replaceable
-    );
-    let nothing_to_write = !needs.any_to_write()
-        && !skill_missing_or_replaceable
-        && !agents_skill.needs_write()
-        && !artifacts_skill.needs_write()
-        && bundle.outcome == opening_bundle::Outcome::Current;
+        settings_root,
+        needs,
+    })
+}
+
+/// What a user-level run would do in `dir`, written nowhere.
+pub(super) fn pending(dir: &Path) -> Result<super::Pending, Failure> {
+    super::pending_of(inspect(dir), Inspection::nothing_to_write)
+}
+
+fn apply(dir: &Path, a: &Args) -> Result<i32, Failure> {
+    let found = inspect(dir)?;
+    let nothing_to_write = found.nothing_to_write();
+    let skill_missing_or_replaceable = found.skill_missing_or_replaceable();
+    let Inspection {
+        bundle,
+        settings_path,
+        settings,
+        skill_raw,
+        agents_skill,
+        artifacts_skill,
+        skill_file_state,
+        settings_root,
+        needs,
+    } = found;
 
     let mut plan_block = heading(Stream::Out, "vivac setup claude-code --user", dir);
     let mut items = vec![hooks_item(&settings, &needs)];
@@ -254,7 +309,34 @@ fn hooks_item(settings: &super::claude_code::JsonFile, needs: &HookNeeds) -> Pla
     item
 }
 
-fn undo(dir: &Path, a: &Args) -> Result<i32, Failure> {
+/// What `--undo` reads before it decides anything, and what of it is setup's.
+struct UndoInspection {
+    bundle: opening_bundle::Plan,
+    bundle_kept: bool,
+    settings_path: PathBuf,
+    settings: super::claude_code::JsonFile,
+    skill_raw: Option<String>,
+    agents_skill: agents_skill::Skill,
+    artifacts_skill: agents_skill::Skill,
+    settings_root: super::json::Value,
+    remaining: super::json::Value,
+    taken: super::claude_code::HooksTaken,
+    custom_commands: bool,
+    skill_ours: bool,
+}
+
+impl UndoInspection {
+    fn nothing_to_undo(&self) -> bool {
+        !self.taken.any()
+            && !self.skill_ours
+            && !self.agents_skill.ours()
+            && !self.artifacts_skill.ours()
+            && self.bundle.writes.is_empty()
+            && !self.bundle_kept
+    }
+}
+
+fn inspect_undo(dir: &Path) -> Result<UndoInspection, Failure> {
     let bundle = opening_bundle::plan_undo_in(dir, USER_LAYOUT, &USER_CATALOG)?;
     let bundle_kept = bundle.outcome == opening_bundle::Outcome::Kept;
     let settings_path = dir.join(SETTINGS_LABEL);
@@ -271,13 +353,45 @@ fn undo(dir: &Path, a: &Args) -> Result<i32, Failure> {
     let taken = take_off_hooks(&mut remaining);
     let custom_commands = HookNeeds::read(&settings_root).is_err();
     let skill_ours = skill_raw.as_deref().is_some_and(skill_fingerprint_intact);
+    Ok(UndoInspection {
+        bundle,
+        bundle_kept,
+        settings_path,
+        settings,
+        skill_raw,
+        agents_skill,
+        artifacts_skill,
+        settings_root,
+        remaining,
+        taken,
+        custom_commands,
+        skill_ours,
+    })
+}
 
-    let nothing_to_undo = !taken.any()
-        && !skill_ours
-        && !agents_skill.ours()
-        && !artifacts_skill.ours()
-        && bundle.writes.is_empty()
-        && !bundle_kept;
+/// Whether `--undo` would find anything of setup's in `dir`: the same read
+/// `--undo` makes.
+pub(super) fn set_up_in(dir: &Path) -> bool {
+    inspect_undo(dir).is_ok_and(|found| !found.nothing_to_undo())
+}
+
+fn undo(dir: &Path, a: &Args) -> Result<i32, Failure> {
+    let found = inspect_undo(dir)?;
+    let nothing_to_undo = found.nothing_to_undo();
+    let UndoInspection {
+        bundle,
+        bundle_kept,
+        settings_path,
+        settings,
+        skill_raw,
+        agents_skill,
+        artifacts_skill,
+        settings_root,
+        remaining,
+        taken,
+        custom_commands,
+        skill_ours,
+    } = found;
     if nothing_to_undo {
         if custom_commands {
             outln!("Warning: custom opening or guard commands are kept and may still execute.");
@@ -400,6 +514,11 @@ fn undo(dir: &Path, a: &Args) -> Result<i32, Failure> {
     Ok(0)
 }
 
+/// The one line said when the registry cannot be read, whatever was about to
+/// look through it.
+pub(super) const REGISTRY_UNREADABLE: &str =
+    "The registry of known trees could not be read, so project setups were not looked for.";
+
 /// Trees on this machine that also carry project-mode Claude Code files, and
 /// the command that takes them off. Never modifies any of them.
 fn print_project_trees() {
@@ -415,13 +534,13 @@ fn print_project_trees() {
 /// them. `harness` is the word `vivac setup` knows the harness by.
 pub(super) fn list_project_trees(sentence: &str, harness: &str, has_setup: impl Fn(&Path) -> bool) {
     let Some(store) = crate::store::store_dir() else {
-        outln!("\nThe registry of known trees could not be read, so project setups were not looked for.");
+        outln!("\n{REGISTRY_UNREADABLE}");
         return;
     };
     let folders = match crate::registry::known_folders(&store) {
         Ok(folders) => folders,
         Err(_) => {
-            outln!("\nThe registry of known trees could not be read, so project setups were not looked for.");
+            outln!("\n{REGISTRY_UNREADABLE}");
             return;
         }
     };

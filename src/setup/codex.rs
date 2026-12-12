@@ -484,7 +484,7 @@ pub(super) struct Place {
     removes_emptied_files: bool,
 }
 
-const PROJECT: Place = Place {
+pub(super) const PROJECT: Place = Place {
     config: CONFIG_LABEL,
     hooks: HOOKS_LABEL,
     skill: SKILL_LABEL,
@@ -762,6 +762,11 @@ pub(super) fn inspect(here: &Path, place: &Place) -> Result<Inspection, Failure>
         agents_skill,
         artifacts_skill,
     })
+}
+
+/// What a setup run would do in `here`, written nowhere.
+pub(super) fn pending(here: &Path, place: &Place) -> Result<super::Pending, Failure> {
+    super::pending_of(inspect(here, place), Inspection::nothing_to_write)
 }
 
 impl Inspection {
@@ -1170,6 +1175,12 @@ pub(super) fn inspect_undo(here: &Path, place: &Place) -> Result<UndoInspection,
         .as_object()
         .is_some_and(|s: &[(String, Value)]| s.is_empty());
     Ok(undo_inspection)
+}
+
+/// Whether `--undo` would find anything of setup's in `here`: the same read
+/// `--undo` makes. `shared` is true while another harness keeps the skills.
+pub(super) fn set_up_in(here: &Path, place: &Place, shared: bool) -> bool {
+    inspect_undo(here, place).is_ok_and(|found| !found.nothing_to_undo(shared))
 }
 
 impl UndoInspection {

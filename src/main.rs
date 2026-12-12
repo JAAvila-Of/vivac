@@ -447,6 +447,9 @@ const USAGE: &str = r#"vivac - provenance of work
     vivac setup opencode [--dry-run] [--yes] [--undo]
                                               write what OpenCode needs here:
                                               a plugin, the MCP server, a skill
+    vivac setup --refresh [--dry-run]         bring every setup on this
+                                              machine up to this version,
+                                              after one question
     vivac relocate <destination> [--lane-name <name>]
                                               move the tree there, run from the
                                               folder that holds it; this one
@@ -1063,6 +1066,7 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
             "lane-name",
             "name",
             "user",
+            "refresh",
         ],
         "relocate" => &["lane-name"],
         // `--yes` here is followed by the code the list printed

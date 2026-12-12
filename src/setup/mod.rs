@@ -26,6 +26,7 @@ mod init;
 pub mod json;
 mod local_sources;
 mod opencode;
+mod refresh;
 // Setup activation is withheld until native opening safety is verified.
 #[allow(dead_code)]
 mod opening_bundle;
@@ -61,6 +62,43 @@ impl Harness {
             Self::Antigravity => "antigravity",
             Self::Opencode => "opencode",
         }
+    }
+
+    /// The harness a word of [`HARNESSES`] names.
+    pub(super) fn from_word(word: &str) -> Option<Harness> {
+        match word {
+            "claude-code" => Some(Self::ClaudeCode),
+            "codex" => Some(Self::Codex),
+            "antigravity" => Some(Self::Antigravity),
+            "opencode" => Some(Self::Opencode),
+            _ => None,
+        }
+    }
+}
+
+/// What a setup run would do in one place, read without writing anything:
+/// the answer of the same read each `apply` makes before it decides.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Pending {
+    /// Everything setup writes is there as this version writes it.
+    Current,
+    /// Setup would add or replace something.
+    Writes,
+    /// Something is there that setup did not write, and it refuses.
+    Conflict,
+}
+
+/// Turns what an `apply` reads into a [`Pending`]: a refusal that names a
+/// conflict is `Conflict`, any other failure is still a failure.
+pub(super) fn pending_of<T>(
+    read: Result<T, Failure>,
+    nothing_to_write: impl FnOnce(&T) -> bool,
+) -> Result<Pending, Failure> {
+    match read {
+        Ok(found) if nothing_to_write(&found) => Ok(Pending::Current),
+        Ok(_) => Ok(Pending::Writes),
+        Err(Failure::Model(_)) => Ok(Pending::Conflict),
+        Err(other) => Err(other),
     }
 }
 
@@ -129,6 +167,9 @@ fn moved_to_init_tombstone(a: &Args, h: Harness) -> Option<Failure> {
 }
 
 pub fn dispatch(cwd: &Path, a: &Args) -> Result<i32, Failure> {
+    if a.has("refresh") {
+        return refresh::run(cwd, a);
+    }
     if a.has("dry-run") && a.has("yes") {
         return Err(Failure::usage(
             "--dry-run writes nothing, so there is nothing for --yes to confirm.\n\n  \
