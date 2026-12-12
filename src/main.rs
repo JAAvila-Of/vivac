@@ -1397,7 +1397,9 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
         // every unrelated directory gets switched off within two days, and
         // the two that matter go with it.
         if cmd == "session" && a.has("hook") {
-            if let Some(context) = a.opt("context") {
+            if a.positional(0) == Some("start") {
+                session::start_absent(&cwd, a.opt("context"));
+            } else if let Some(context) = a.opt("context") {
                 session::opening_absent(context);
             }
             return Ok(0);

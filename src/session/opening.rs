@@ -134,6 +134,11 @@ impl Request {
         Ok(Self { profile, recipient })
     }
 
+    /// Whether this opening is for a session, not for a subagent.
+    pub fn is_session(&self) -> bool {
+        matches!(self.recipient, Recipient::Session { .. })
+    }
+
     /// What the fallback's delivery mark is keyed by: the session for a
     /// session, the agent for a child.
     pub fn delivery_key(&self) -> Option<String> {

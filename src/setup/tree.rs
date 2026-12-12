@@ -238,6 +238,47 @@ pub(super) fn tree_below_refusal(paths: &[PathBuf]) -> Failure {
     ))
 }
 
+/// A project the registry, or a local repository source, ties to a folder
+/// that has no tree of its own.
+pub(crate) struct KnownProduct {
+    pub sharing: crate::registry::Sharing,
+    /// This folder's own repositories, as scanned and filtered.
+    pub repos: Vec<crate::event::Repo>,
+    /// Whether a local repository source found it rather than the registry.
+    pub local_source: bool,
+}
+
+/// Whether the repositories under `here` belong to a project this machine
+/// already tracks, through the registry or through a local origin. The one
+/// definition of that question: `refuse_second_map` refuses on it and the
+/// opening hook offers on it. Reads only; it writes nothing.
+pub(crate) fn known_product(here: &Path) -> Result<Option<KnownProduct>, Failure> {
+    let (repos, _excluded) = filtered_repos(crate::repos::scan(here));
+    let root_commits: Vec<String> = repos.iter().filter_map(|r| r.root.clone()).collect();
+    if root_commits.is_empty() {
+        return Ok(None);
+    }
+    if let Some(store_dir) = crate::store::store_dir() {
+        let best = crate::registry::sharing_repos(&store_dir, &root_commits)
+            .into_iter()
+            .find(|s| !crate::anchor::same_folder(&s.root, here));
+        if let Some(sharing) = best {
+            return Ok(Some(KnownProduct {
+                sharing,
+                repos,
+                local_source: false,
+            }));
+        }
+    }
+    Ok(
+        super::local_sources::find(here, &repos)?.map(|sharing| KnownProduct {
+            sharing,
+            repos,
+            local_source: true,
+        }),
+    )
+}
+
 /// Compares this folder's repositories with known projects and trees reached
 /// through local origins. `--new-tree` skips this product choice, including
 /// for deliberate forks. An already located tree makes this an ordinary join.
@@ -248,26 +289,42 @@ fn refuse_second_map(roots: &super::Roots, bypass_registered: bool) -> Result<()
     if bypass_registered {
         return Ok(());
     }
-    let (here_repos, _excluded) = filtered_repos(crate::repos::scan(&roots.here));
-    let root_commits: Vec<String> = here_repos.iter().filter_map(|r| r.root.clone()).collect();
-    if root_commits.is_empty() {
+    let Some(known) = known_product(&roots.here)? else {
         return Ok(());
-    }
-    if let Some(store_dir) = crate::store::store_dir() {
-        let best = crate::registry::sharing_repos(&store_dir, &root_commits)
-            .into_iter()
-            .find(|s| !crate::anchor::same_folder(&s.root, &roots.here));
-        if let Some(sharing) = best {
-            return Err(product_registered_refusal(&sharing, &here_repos));
-        }
-    }
-    if let Some(sharing) = super::local_sources::find(&roots.here, &here_repos)? {
+    };
+    let refusal = product_registered_refusal(&known.sharing, &known.repos);
+    if known.local_source {
         return Err(Failure::Model(format!(
             "  A local repository source points to an existing tree.\n\n{}",
-            product_registered_refusal(&sharing, &here_repos).message()
+            refusal.message()
         )));
     }
-    Ok(())
+    Err(refusal)
+}
+
+/// This folder's own repositories that `sharing` also holds, by the path
+/// each is declared under, sorted. `f677`: "." is what `Repo::relative`
+/// writes when the folder itself is the repository, and printed bare it
+/// disappears into the sentence's own closing period -- named here instead,
+/// the one place this list turns into words a person reads.
+pub(crate) fn shared_repo_names(
+    sharing: &crate::registry::Sharing,
+    here_repos: &[crate::event::Repo],
+) -> Vec<String> {
+    let mut repo_names: Vec<&str> = here_repos
+        .iter()
+        .filter(|r| {
+            r.root
+                .as_deref()
+                .is_some_and(|root| sharing.shared.iter().any(|s| s == root))
+        })
+        .map(|r| r.path.as_str())
+        .collect();
+    repo_names.sort_unstable();
+    repo_names
+        .iter()
+        .map(|p| if *p == "." { "this folder itself" } else { p }.to_string())
+        .collect()
 }
 
 /// §6.3: this folder's own repositories already belong to a project the
@@ -285,25 +342,7 @@ fn product_registered_refusal(
     sharing: &crate::registry::Sharing,
     here_repos: &[crate::event::Repo],
 ) -> Failure {
-    let mut repo_names: Vec<&str> = here_repos
-        .iter()
-        .filter(|r| {
-            r.root
-                .as_deref()
-                .is_some_and(|root| sharing.shared.iter().any(|s| s == root))
-        })
-        .map(|r| r.path.as_str())
-        .collect();
-    repo_names.sort_unstable();
-    // `f677`: "." is what `Repo::relative` writes when the folder itself
-    // is the repository, and printed bare it disappears into the
-    // sentence's own closing period -- named here instead, the one place
-    // this list turns into words a person reads.
-    let repo_list = repo_names
-        .iter()
-        .map(|p| if *p == "." { "this folder itself" } else { p })
-        .collect::<Vec<_>>()
-        .join(", ");
+    let repo_list = shared_repo_names(sharing, here_repos).join(", ");
     // `d723` piece B: proposes `vivac init`, which names no harness, rather
     // than `vivac setup <harness>` (`f717` dissolved) -- planting is
     // `init`'s question wherever this refusal is reached from.

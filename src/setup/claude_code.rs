@@ -1718,9 +1718,10 @@ pub(super) fn name_collision_paragraph(name: &str) -> String {
 /// `items`, in English list form: one on its own, two joined by "and",
 /// three or more comma-separated with "and" before the last.
 ///
-/// `pub(super)`: `tree::tree_below_refusal` joins a list of folder names
-/// the same way, rather than fixing the same rule a second time.
-pub(super) fn join_with_and(items: &[&str]) -> String {
+/// `pub(crate)`: `tree::tree_below_refusal` joins a list of folder names
+/// the same way, and so does the opening's offer, rather than fixing the
+/// same rule a second time.
+pub(crate) fn join_with_and(items: &[&str]) -> String {
     match items {
         [] => String::new(),
         [one] => one.to_string(),
