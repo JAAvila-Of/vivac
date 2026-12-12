@@ -59,21 +59,27 @@ fn text(known: &crate::setup::KnownProduct, name: &str) -> Option<String> {
     if named.is_empty() {
         return None;
     }
-    let repos = crate::setup::join_with_and(&named);
-    let verb = if named.len() == 1 {
-        "belongs"
-    } else {
-        "belong"
-    };
     let quoted = crate::registry::quote_if_needed(name);
+    let subject = subject(&named);
     Some(format!(
-        "vivac: this folder is not in any tree, but {repos} here {verb} to {name}, a project vivac tracks in another folder. Ask the person whether to add this folder to that tree as a lane of its own. On a yes, run:\n\n  vivac init --join {quoted} --yes\n\nand tell them the vivac tools reach this session once it restarts; until then the vivac command works. On a no, leave it: this is offered again tomorrow at the earliest."
+        "vivac: this folder is not in any tree, but {subject} to {name}, a project vivac tracks in another folder. Ask the person whether to add this folder to that tree as a lane of its own. On a yes, run:\n\n  vivac init --join {quoted} --yes\n\nand tell them the vivac tools reach this session once it restarts; until then the vivac command works. On a no, leave it: this is offered again tomorrow at the earliest."
     ))
 }
 
+/// Who belongs to the project, as the offer says it. Opening a session in
+/// the clone itself is the common case, and reads as this repository
+/// rather than as a folder named by a phrase.
+fn subject(named: &[&str]) -> String {
+    match named {
+        ["this folder itself"] => "this repository belongs".to_string(),
+        [one] => format!("{one} here belongs"),
+        _ => format!("{} here belong", crate::setup::join_with_and(named)),
+    }
+}
+
 /// The text to offer for `folder`, when there is one: a known project with
-/// a name to show (`d600`). A folder with no repositories is nothing to
-/// detect. Otherwise the detection runs at most once a day for the same
+/// a name to show (`d600`). A folder with no repositories has nothing to
+/// look for. Otherwise the detection runs at most once a day for the same
 /// folder and the same repositories, and its mark is written whatever it
 /// finds. Any failure along the way is no offer.
 fn pending(folder: &Path) -> Option<String> {
@@ -112,4 +118,20 @@ pub(super) fn start_absent(folder: &Path, context: Option<&str>) {
         }
     }
     super::opening_absent(context);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::subject;
+
+    #[test]
+    fn the_clone_itself_reads_as_this_repository() {
+        assert_eq!(subject(&["this folder itself"]), "this repository belongs");
+    }
+
+    #[test]
+    fn named_repositories_agree_with_their_count() {
+        assert_eq!(subject(&["Web"]), "Web here belongs");
+        assert_eq!(subject(&["Api", "Web"]), "Api and Web here belong");
+    }
 }

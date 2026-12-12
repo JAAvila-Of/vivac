@@ -1,7 +1,7 @@
 //! A folder with no tree whose repositories belong to a project the registry
 //! already tracks: the opening hook offers to join it, at most once a day.
 //!
-//! Every run here isolates the home, the store, the temporary folder and the
+//! Every run here keeps apart the home, the store, the temporary folder and the
 //! harness configuration folders, so nothing of the machine running the suite
 //! is read or written.
 
