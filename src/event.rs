@@ -88,18 +88,27 @@ impl Kind {
 /// cases. They are stored canonical and translated for display: if the log
 /// stored the synonym, every query would have to know all seven types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum State {
     Active,
     Done,
     Suspended,
     Abandoned,
     Superseded,
+    /// Closed because its lane finished (`lane.finished`), not because the
+    /// work was done: it is not open, and it is not `Done`.
+    WithLane,
 }
 
 impl State {
     pub fn is_open(self) -> bool {
         self == State::Active
+    }
+
+    /// Whether summaries and change reports count it as closed: done, or
+    /// closed with its lane. Abandoned and superseded work is neither.
+    pub fn counts_as_closed(self) -> bool {
+        matches!(self, State::Done | State::WithLane)
     }
 
     /// The word this state goes by for this type.
@@ -113,6 +122,7 @@ impl State {
             (State::Suspended, _) => "parked",
             (State::Abandoned, _) => "abandoned",
             (State::Superseded, _) => "superseded",
+            (State::WithLane, _) => "closed with its lane",
         }
     }
 
@@ -125,6 +135,8 @@ impl State {
             State::Suspended => '~',
             State::Abandoned => '!',
             State::Superseded => '-',
+            // `-` is Superseded's, so this one takes `=`.
+            State::WithLane => '=',
         }
     }
 }
@@ -566,6 +578,13 @@ pub enum Body {
     /// is `Scope::Legacy`; `init` writes `Work` into a log it creates.
     #[serde(rename = "scope.changed")]
     ScopeChanged { scope: Scope },
+    /// This lane is finished, and these nodes (ids, not aliases) were open
+    /// in it and closed with it. The last one wins until a `lane.reopened`.
+    #[serde(rename = "lane.finished")]
+    LaneFinished { lane: String, closed: Vec<String> },
+    /// A finished lane is worked on again.
+    #[serde(rename = "lane.reopened")]
+    LaneReopened { lane: String },
     #[serde(rename = "artifact.captured")]
     ArtifactCaptured {
         artifact: String,
@@ -813,6 +832,8 @@ impl Body {
             | Body::LaneClaimed { .. }
             | Body::WhereChanged { .. }
             | Body::ScopeChanged { .. }
+            | Body::LaneFinished { .. }
+            | Body::LaneReopened { .. }
             | Body::AgentRecorded { .. }
             | Body::AgentBound { .. }
             | Body::AgentDetached { .. }
@@ -850,6 +871,8 @@ impl Body {
         "lane.claimed",
         "where.changed",
         "scope.changed",
+        "lane.finished",
+        "lane.reopened",
         "artifact.captured",
         "artifact.bundle_captured",
         "artifact.captured_v2",
@@ -940,6 +963,8 @@ mod tests {
             Body::LaneClaimed { .. } => "lane.claimed",
             Body::WhereChanged { .. } => "where.changed",
             Body::ScopeChanged { .. } => "scope.changed",
+            Body::LaneFinished { .. } => "lane.finished",
+            Body::LaneReopened { .. } => "lane.reopened",
             Body::ArtifactCaptured { .. } => "artifact.captured",
             Body::ArtifactBundleCaptured { .. } => "artifact.bundle_captured",
             Body::ArtifactCapturedV2 { .. } => "artifact.captured_v2",
@@ -1187,6 +1212,13 @@ mod tests {
                 }],
             },
             Body::ScopeChanged { scope: Scope::Work },
+            Body::LaneFinished {
+                lane: "01M2".into(),
+                closed: vec!["n".into()],
+            },
+            Body::LaneReopened {
+                lane: "01M2".into(),
+            },
         ];
         let inspected: Vec<Body> = samples
             .iter()
@@ -1209,6 +1241,26 @@ mod tests {
             .collect();
         samples.extend(inspected);
         samples
+    }
+
+    #[test]
+    fn lane_finish_events_round_trip() {
+        for body in [
+            Body::LaneFinished {
+                lane: "01M2".into(),
+                closed: vec!["n1".into(), "n2".into()],
+            },
+            Body::LaneReopened {
+                lane: "01M2".into(),
+            },
+        ] {
+            let text = serde_json::to_string(&body).unwrap();
+            let back: Body = serde_json::from_str(&text).unwrap();
+            assert_eq!(back, body);
+            assert!(Body::KNOWN_EVENTS.contains(&tag_of(&body)));
+        }
+        let state = serde_json::to_string(&State::WithLane).unwrap();
+        assert_eq!(state, r#""with_lane""#);
     }
 
     #[test]

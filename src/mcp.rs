@@ -1922,6 +1922,39 @@ mod resident_write_tests {
         cleanup(&root);
     }
 
+    /// `d4462`: a lane finished by another process stops the resident
+    /// server's very next write, through the tree it refreshes under the
+    /// lock, and that write leaves nothing in the log.
+    #[test]
+    fn a_resident_project_refuses_its_next_write_once_its_lane_is_finished() {
+        let (root, mut project) = temp_project("finished");
+        project
+            .write(|ctx| ops::add(ctx, add("Before the finish")))
+            .unwrap();
+        let mut other =
+            crate::ops::Ctx::load(Store::open(root.clone()).unwrap(), ops::Whose::Founding)
+                .unwrap();
+        other.lock_for_write().unwrap();
+        ops::finish_lane(&mut other, crate::lane::MAIN, &[]).unwrap();
+        other.unlock();
+        let log = std::fs::read(Store::open(root.clone()).unwrap().log()).unwrap();
+
+        let refused = project
+            .write(|ctx| ops::add(ctx, add("After the finish")))
+            .unwrap_err();
+
+        assert!(
+            refused.message().starts_with("This lane was finished on "),
+            "{}",
+            refused.message()
+        );
+        assert_eq!(
+            std::fs::read(Store::open(root.clone()).unwrap().log()).unwrap(),
+            log
+        );
+        cleanup(&root);
+    }
+
     #[test]
     fn a_write_after_an_external_delivery_applies_the_tail_once() {
         let (root, mut project) = temp_project("delivery-tail");
@@ -2058,6 +2091,7 @@ mod resident_write_tests {
                 version: 1,
                 id: "b".to_string(),
                 project: String::new(),
+                finished: None,
             }),
             worktree: None,
             visited: None,

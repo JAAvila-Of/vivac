@@ -40,6 +40,7 @@ mod id;
 mod import;
 mod index;
 mod lane;
+mod lane_finish;
 #[cfg(target_os = "linux")]
 #[path = "device_keys/linux_admission_storage.rs"]
 #[allow(
@@ -451,6 +452,12 @@ const USAGE: &str = r#"vivac - provenance of work
                                               folder that holds it; this one
                                               stays a lane of it, with its own
                                               thread
+    vivac lane finish [<lane>] [--yes <code>]
+                                              close the open work born in a
+                                              lane; without --yes, only list
+                                              it and the code --yes takes
+    vivac lane reopen [<lane>]                undo that finish: the work it
+                                              closed comes back as it was
     vivac update                              how this vivac was installed
                                               and the command to replace
                                               it; on Windows, sets the
@@ -574,6 +581,7 @@ const COMMANDS: &[&str] = &[
     "init",
     "setup",
     "relocate",
+    "lane",
     "update",
     "import",
     "backup",
@@ -679,6 +687,8 @@ fn scope(root: &std::path::Path, located: &store::Located, a: &Args) -> Result<i
         return Ok(0);
     }
     if requested == event::Scope::Work {
+        // Refused before the question: a yes could not be written anyway.
+        ctx.refuse_finished()?;
         if !setup::stdin_is_terminal() {
             return Err(Failure::Model(
                 "  Moving to work scope changes which norms reach a session, and there is no terminal here.
@@ -1055,6 +1065,9 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
             "user",
         ],
         "relocate" => &["lane-name"],
+        // `--yes` here is followed by the code the list printed
+        // (`Args::positional_after`), and stays a switch everywhere else.
+        "lane" => &["yes"],
         // `update` takes no flags at all: it prepares installing a new
         // vivac, not a node's own fields. Listed on its own so it reads
         // next to its own dispatch further down, rather than folded into
@@ -1433,10 +1446,25 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
     // tree the way the commands below are, and it stays out of MCP -- an
     // agent cannot reopen what a person closed.
     if cmd == "share" {
+        // `d4462`: `on` and `off` write; asking does not.
+        if a.positional(0).is_some() {
+            ops::refuse_finished_folder(&located)?;
+        }
         return share(&root, a);
     }
     if cmd == "scope" {
         return scope(&root, &located, a);
+    }
+    // Out of MCP (`d4463`): a person sees the list before anything closes.
+    if cmd == "lane" {
+        return match a.positional(0) {
+            Some("finish") => lane_finish::finish(&root, &located, a),
+            Some("reopen") => lane_finish::reopen(&root, &located, a),
+            _ => Err(Failure::usage(
+                "usage: vivac lane finish [<lane>] [--yes <code>]\n       \
+                 vivac lane reopen [<lane>]",
+            )),
+        };
     }
     // `relocate` moves data outright rather than updating or undoing a
     // step, the shapes the rest of this dispatch is built around, so it

@@ -123,6 +123,7 @@ and Antigravity can instead be set up once for your user, with `--user`
 | **Two harnesses on one folder** | `vivac setup` once for each | Each harness gets its own files. The tree is still one |
 | **Which lanes exist, and what each is on** | `vivac stack --lanes` | |
 | **The tree should live in another folder** | `vivac relocate <destination>` | The folder it leaves becomes one of its lanes |
+| **You finished the work in a lane** | tell the agent; it runs `vivac lane finish`, shows you the list, then `--yes <code>` | Its open work closes with the lane; the list first names any norm that stops reaching sessions with it. Then the folder can go. `vivac lane reopen` undoes it |
 | **Several products** | `vivac init` in each | One tree each. `vivac find "<text>" --everywhere` searches them all, and `vivac web` shows them all |
 
 What vivac does not do: it reads no paths out of shell commands, Antigravity

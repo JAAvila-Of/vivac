@@ -148,6 +148,12 @@ pub struct Ctx {
     /// at the folder a tree moved out of, would have been refused by a
     /// check built to catch the folder with no file at all.
     lane_assumed: bool,
+    /// The day the folder's own `.vivac/lane` says its lane was finished
+    /// (`Located::finished`). `None` for a context with no folder behind
+    /// it. Half of what `finished_on` reads; the tree is the other half.
+    folder_finished: Option<String>,
+    /// Set by [`Ctx::reopening`]: the one write that passes a finished lane.
+    reopening: bool,
     capture_loading: bool,
     opening_loading: bool,
 }
@@ -202,6 +208,8 @@ impl Ctx {
             pending_lane: whose_lane.pending_lane,
             caller_declared: whose_lane.caller_declared,
             lane_assumed: whose_lane.lane_assumed,
+            folder_finished: whose_lane.folder_finished,
+            reopening: false,
             capture_loading: false,
             opening_loading: false,
         };
@@ -439,7 +447,39 @@ impl Ctx {
         {
             return Err(Failure::not_a_lane());
         }
-        Ok(())
+        if self.reopening {
+            return Ok(());
+        }
+        self.refuse_finished()
+    }
+
+    /// Lets this context take the write lock although its lane is finished.
+    /// Only `lane reopen` calls it: that write is what ends the finish, and
+    /// every other write still goes through the refusal.
+    pub(crate) fn reopening(&mut self) {
+        self.reopening = true;
+    }
+
+    /// The day this context's lane was finished, if it was: by the tree or
+    /// by its folder's mark (`lane_finished_on`). A pending worktree is no
+    /// lane yet, and never finished.
+    pub fn finished_on(&self) -> Option<&str> {
+        let lane = self.lane.as_deref()?;
+        lane_finished_on(self.folder_finished.as_deref(), &self.tree, lane)
+    }
+
+    /// A finished lane writes nothing (`d4462`): every write takes the lock
+    /// through `check_write_lane`, which ends here, and a write that keeps
+    /// something before it takes the lock -- an artifact's bytes -- calls
+    /// this first. Reading never gets here. Reopening a lane is the one write
+    /// that has to pass a finished lane, and it is to skip this call, not to
+    /// change it. [`refuse_finished_folder`] is the same refusal for a
+    /// command with no `Ctx`.
+    pub(crate) fn refuse_finished(&self) -> Result<(), Failure> {
+        match self.finished_on() {
+            Some(date) => Err(Failure::lane_finished(date)),
+            None => Ok(()),
+        }
     }
 
     /// Whether this context currently holds the write lock. Only the tests
@@ -537,6 +577,7 @@ impl Ctx {
                     version: 1,
                     id: id.clone(),
                     project,
+                    finished: None,
                 };
                 crate::lane::write(&dir.join(crate::store::DIR), &lane_file)?;
                 self.lane = Some(id.clone());
@@ -625,6 +666,8 @@ struct WhoseLane {
     visited: Option<PathBuf>,
     /// See `Ctx::lane_dir`.
     lane_dir: PathBuf,
+    /// See `Ctx::folder_finished`.
+    folder_finished: Option<String>,
 }
 
 /// `t594` §2.3, step 1: decides whose lane a folder is, once its tree is
@@ -650,7 +693,10 @@ struct WhoseLane {
 ///    already declared: still `Located`'s lane. The worktree is that
 ///    lane's own repository at that path, and nothing more.
 /// 3. It is `Some(w)`, it is not, **and `tree_has_lanes`**: `w` is another
-///    lane, pending until it writes.
+///    lane, pending until it writes -- unless `Located`'s lane is finished,
+///    by its folder's mark or by the tree (`d4462`). A worktree under a
+///    finished lane is that lane's, and writes nothing, rather than joining
+///    as a new one on its first write.
 ///
 /// `tree_has_lanes` gates case 3 on purpose (`t594`): it
 /// is the justification the task that built this already wrote down --
@@ -690,6 +736,7 @@ fn decide_whose(whose: Whose, tree: &Tree, tree_has_lanes: bool, store_root: &Pa
                 lane_assumed: true,
                 lane_dir: store_root.to_path_buf(),
                 visited: None,
+                folder_finished: None,
             };
         }
         Whose::Declared(id, lane_dir) => {
@@ -707,51 +754,41 @@ fn decide_whose(whose: Whose, tree: &Tree, tree_has_lanes: bool, store_root: &Pa
                 lane_assumed: false,
                 lane_dir,
                 visited: None,
+                folder_finished: None,
             };
         }
         Whose::Resolved(l) => l,
     };
     let lane_assumed = located.lane.is_none();
     let lane_dir = located.lane_dir.clone();
+    let folder_finished = located.finished().map(str::to_string);
     let found_lane = located
         .lane
         .as_ref()
         .map(|l| l.id.clone())
         .unwrap_or_else(|| crate::lane::MAIN.to_string());
-    let Some(w) = located.worktree.as_ref() else {
-        return WhoseLane {
-            lane: Some(found_lane),
-            pending_lane: None,
-            caller_declared: false,
-            lane_assumed,
-            lane_dir,
-            visited: None,
-        };
+    let found = |lane_dir: PathBuf, folder_finished: Option<String>| WhoseLane {
+        lane: Some(found_lane.clone()),
+        pending_lane: None,
+        caller_declared: false,
+        lane_assumed,
+        lane_dir,
+        visited: None,
+        folder_finished,
     };
+    let Some(w) = located.worktree.as_ref() else {
+        return found(lane_dir, folder_finished);
+    };
+    if lane_finished_on(folder_finished.as_deref(), tree, &found_lane).is_some() {
+        return found(lane_dir, folder_finished);
+    }
     let declared: &[crate::event::Repo] = tree
         .lanes
         .get(&found_lane)
         .map(|s| s.repos.as_slice())
         .unwrap_or(&[]);
-    if repo_at(declared, &located.lane_dir, w).is_some() {
-        return WhoseLane {
-            lane: Some(found_lane),
-            pending_lane: None,
-            caller_declared: false,
-            lane_assumed,
-            lane_dir,
-            visited: None,
-        };
-    }
-    if !tree_has_lanes {
-        return WhoseLane {
-            lane: Some(found_lane),
-            pending_lane: None,
-            caller_declared: false,
-            lane_assumed,
-            lane_dir,
-            visited: None,
-        };
+    if repo_at(declared, &located.lane_dir, w).is_some() || !tree_has_lanes {
+        return found(lane_dir, folder_finished);
     }
     // Step 4: the root commit is whatever the lane already declared for
     // the repository whose `.git` is this worktree's `commondir` -- never
@@ -780,7 +817,49 @@ fn decide_whose(whose: Whose, tree: &Tree, tree_has_lanes: bool, store_root: &Pa
         lane_assumed,
         lane_dir,
         visited: None,
+        folder_finished,
     }
+}
+
+/// [`Ctx::refuse_finished`] for a command that writes into the folder or the
+/// tree's config without a `Ctx` -- `init`, `setup`, `share` -- and so has
+/// to be refused before it shows or writes anything. The folder's mark
+/// answers first; the tree is read only without one, and read without
+/// writing to it. A tree that cannot be read is left to the command, which
+/// fails on it the way it always did.
+pub(crate) fn refuse_finished_folder(located: &crate::store::Located) -> Result<(), Failure> {
+    if let Some(date) = located.finished() {
+        return Err(Failure::lane_finished(date));
+    }
+    let lane = located
+        .lane
+        .as_ref()
+        .map_or(crate::lane::MAIN, |l| l.id.as_str());
+    let Ok(store) = Store::open_from_elsewhere(located.root.clone()) else {
+        return Ok(());
+    };
+    let Ok(tree) = crate::index::load(&store, false) else {
+        return Ok(());
+    };
+    match lane_finished_on(None, &tree, lane) {
+        Some(date) => Err(Failure::lane_finished(date)),
+        None => Ok(()),
+    }
+}
+
+/// The day `lane` was finished, if it was: by the tree's own record first,
+/// since the log is the authority, and else by its folder's mark. Either is
+/// enough on its own: a backup restore can rebuild the folder's mark without
+/// it, and the mark can fail to be written at all.
+pub(crate) fn lane_finished_on<'a>(
+    folder_finished: Option<&'a str>,
+    tree: &'a Tree,
+    lane: &str,
+) -> Option<&'a str> {
+    tree.lanes
+        .get(lane)
+        .and_then(|s| s.finished.as_deref())
+        .or(folder_finished)
 }
 
 /// The declared repository, if any, whose path resolves to `target` once
@@ -1626,17 +1705,25 @@ pub fn push(ctx: &mut Ctx, p: params::Push) -> Result<Outcome, Failure> {
 /// nothing, and nothing in a `legacy` tree, where a closed parent changes
 /// no norm's reach.
 fn expiring_norms(tree: &Tree, num: u64, closed: &outcome::Closed) -> Vec<outcome::NormRow> {
-    if tree.scope() != crate::event::Scope::Work
-        || closed.already.is_some()
-        || closed.still_standing.is_some()
-    {
+    if closed.already.is_some() || closed.still_standing.is_some() {
         return Vec::new();
     }
-    let mut found: Vec<&Node> = tree
-        .children(num)
-        .into_iter()
+    norms_closing_with(tree, &[num])
+}
+
+/// The open norms hanging directly from any node of `nums`, in a tree that
+/// scopes its norms by work: the ones that stop reaching sessions once those
+/// nodes are closed, whether they already are (`pop`, `done`) or are about to
+/// be (`lane finish`, before and after). Nothing in a `legacy` tree. Ordered
+/// by number.
+pub(crate) fn norms_closing_with(tree: &Tree, nums: &[u64]) -> Vec<outcome::NormRow> {
+    if tree.scope() != crate::event::Scope::Work {
+        return Vec::new();
+    }
+    let mut found: Vec<&Node> = nums
+        .iter()
+        .flat_map(|&num| tree.children(num))
         .filter(|n| n.kind == Kind::Constraint && n.state.is_open())
-        .filter(|n| tree.norm_place(n) == crate::model::NormPlace::ClosedWork)
         .collect();
     found.sort_by_key(|n| n.num);
     found
@@ -3147,6 +3234,128 @@ fn declare_lane_bodies(
     ctx.emit(bodies)
 }
 
+/// Closes each node of `close` as closed with its lane, then records that
+/// `lane` finished and which nodes it closed, all in one append. The caller
+/// already chose `close` under the write lock (`lane_finish`).
+pub fn finish_lane(ctx: &mut Ctx, lane: &str, close: &[u64]) -> R {
+    let name = match ctx.tree.lanes.get(lane) {
+        Some(state) if !state.name.is_empty() => state.name.clone(),
+        _ => lane.to_string(),
+    };
+    let outcome = format!("Closed with lane {name}");
+    let ids: Vec<String> = close
+        .iter()
+        .filter_map(|&num| ctx.tree.node_by_num(num))
+        .map(|n| n.id.clone())
+        .collect();
+    let mut bodies: Vec<Body> = ids
+        .iter()
+        .map(|id| Body::StateChanged {
+            node: id.clone(),
+            state: State::WithLane,
+            outcome: outcome.clone(),
+            forced: false,
+            until: None,
+        })
+        .collect();
+    bodies.push(Body::LaneFinished {
+        lane: lane.to_string(),
+        closed: ids,
+    });
+    ctx.emit(bodies)
+}
+
+/// One node `lane reopen` puts back: the state it had before its lane
+/// finished.
+pub struct Restore {
+    pub node: String,
+    pub state: State,
+    pub outcome: String,
+    pub until: Option<String>,
+}
+
+/// The nodes `lane` closed with itself that still stand closed with it, each
+/// with the state it was in before that finish: the last `state.changed` it
+/// had before the finish's own batch, with a parked node's reason and date, or
+/// `active` when it had none. A node someone moved since is not listed.
+pub fn restores(ctx: &Ctx, lane: &str) -> Result<Vec<Restore>, Failure> {
+    let Some(state) = ctx.tree.lanes.get(lane) else {
+        return Ok(Vec::new());
+    };
+    let (events, _) = ctx.store.read_all()?;
+    let finish = events
+        .iter()
+        .rposition(|e| matches!(&e.payload, Body::LaneFinished { lane: l, .. } if l == lane));
+    let Some(finish) = finish else {
+        return Ok(Vec::new());
+    };
+    // The finish wrote its own `state.changed` events right before itself.
+    let mut batch = finish;
+    while batch > 0
+        && matches!(
+            &events[batch - 1].payload,
+            Body::StateChanged { node, state: State::WithLane, .. }
+                if state.finished_nodes.contains(node)
+        )
+    {
+        batch -= 1;
+    }
+    let mut restores = Vec::new();
+    for id in &state.finished_nodes {
+        if !ctx
+            .tree
+            .node(id)
+            .is_some_and(|n| n.state == State::WithLane)
+        {
+            continue;
+        }
+        let before = events[..batch].iter().rev().find_map(|e| match &e.payload {
+            Body::StateChanged {
+                node,
+                state,
+                outcome,
+                until,
+                ..
+            } if node == id => Some((*state, outcome, until)),
+            _ => None,
+        });
+        restores.push(match before {
+            Some((State::Suspended, outcome, until)) => Restore {
+                node: id.clone(),
+                state: State::Suspended,
+                outcome: outcome.clone(),
+                until: until.clone(),
+            },
+            _ => Restore {
+                node: id.clone(),
+                state: State::Active,
+                outcome: String::new(),
+                until: None,
+            },
+        });
+    }
+    Ok(restores)
+}
+
+/// Puts back what `lane`'s finish closed (`restores`), then records that the
+/// lane is open again, all in one append.
+pub fn reopen_lane(ctx: &mut Ctx, lane: &str) -> R {
+    let mut bodies: Vec<Body> = restores(ctx, lane)?
+        .into_iter()
+        .map(|r| Body::StateChanged {
+            node: r.node,
+            state: r.state,
+            outcome: r.outcome,
+            forced: false,
+            until: r.until,
+        })
+        .collect();
+    bodies.push(Body::LaneReopened {
+        lane: lane.to_string(),
+    });
+    ctx.emit(bodies)
+}
+
 /// Records how the tree scopes its norms (`scope.changed`). The caller has
 /// already decided that the scope differs from the tree's current one.
 pub fn set_scope(ctx: &mut Ctx, scope: crate::event::Scope) -> R {
@@ -3352,6 +3561,7 @@ mod tests {
                 version: 1,
                 id: "b".to_string(),
                 project: String::new(),
+                finished: None,
             }),
             worktree: None,
             visited: None,

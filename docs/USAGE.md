@@ -293,6 +293,20 @@ the whole tree, saying a newer vivac wrote it, rather than read it without its
 scope. A tree planted with this version, or switched either way, needs this
 version or a later one on every machine that opens it.
 
+### When a lane's work is over
+
+```sh
+vivac lane finish                       the list of what would close; writes nothing
+vivac lane finish <lane> --yes <code>   close exactly that list
+vivac lane reopen <lane>                put back what that finish closed
+```
+
+The agent runs it when the person says a lane is finished: the list first,
+shown to the person, and `--yes` with the code the list printed only after
+their yes. It is never an MCP tool, because it closes many nodes at once and a
+person should see the command. What it closes, what it leaves open and what it
+warns about are in [Lanes](LANES.md#finish-a-lane).
+
 ---
 
 ## When a premise turns out false

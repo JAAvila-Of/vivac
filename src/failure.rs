@@ -207,6 +207,12 @@ impl Failure {
         )
     }
 
+    /// Any write from the folder of a finished lane (`d4462`). Exit 1, like
+    /// any other refusal the model itself makes: reading still works.
+    pub fn lane_finished(date: &str) -> Failure {
+        Failure::Model(format!("  {}", crate::brief::finished_line(date)))
+    }
+
     /// A tree resolves from here, but this folder is neither the tree's own
     /// folder nor one of its declared lanes yet (`d723` piece B): `setup`
     /// never writes to the tree on its own behalf any more, so a folder

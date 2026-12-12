@@ -541,6 +541,11 @@ pub struct LaneState {
     /// The `ts` of this lane's last event that `Body::is_capture` counts,
     /// last in log order: a fact it wrote about the work.
     pub last_capture: Option<String>,
+    /// The date (`YYYY-MM-DD`) of this lane's last `lane.finished` with no
+    /// `lane.reopened` after it; `None` otherwise.
+    pub finished: Option<String>,
+    /// The node ids that last `lane.finished` closed with the lane.
+    pub finished_nodes: Vec<String>,
 }
 
 #[derive(Debug, Default)]
@@ -753,6 +758,8 @@ impl Tree {
                 | Body::LaneClaimed { .. }
                 | Body::WhereChanged { .. }
                 | Body::ScopeChanged { .. }
+                | Body::LaneFinished { .. }
+                | Body::LaneReopened { .. }
                 | Body::AgentRecorded { .. }
                 | Body::AgentBound { .. }
                 | Body::AgentDetached { .. }
@@ -1176,6 +1183,21 @@ impl Tree {
             Body::ScopeChanged { scope } => {
                 self.scope = *scope;
             }
+            // Keyed by the lane the event names, which is the lane it
+            // finishes, not necessarily the one that signed it.
+            Body::LaneFinished {
+                lane: finished,
+                closed,
+            } => {
+                let s = ensure_lane(&mut self.lanes, finished);
+                s.finished = Some(ts.chars().take(10).collect());
+                s.finished_nodes = closed.clone();
+            }
+            Body::LaneReopened { lane: reopened } => {
+                let s = ensure_lane(&mut self.lanes, reopened);
+                s.finished = None;
+                s.finished_nodes.clear();
+            }
             Body::WhereChanged { repos } => {
                 // Touches the lane the same way `LaneDeclared` does, purely
                 // so it exists: the counters this creates it with are left
@@ -1400,7 +1422,9 @@ impl Tree {
             };
         };
         match parent.state {
-            State::Done | State::Abandoned | State::Superseded => NormPlace::ClosedWork,
+            State::Done | State::Abandoned | State::Superseded | State::WithLane => {
+                NormPlace::ClosedWork
+            }
             State::Active | State::Suspended => NormPlace::OpenWork,
         }
     }
@@ -1621,7 +1645,7 @@ impl Tree {
         Counts {
             total: d.len(),
             open_count: d.iter().filter(|n| n.state == State::Active).count(),
-            closed_count: d.iter().filter(|n| n.state == State::Done).count(),
+            closed_count: d.iter().filter(|n| n.state.counts_as_closed()).count(),
             parked_nodes: d.iter().filter(|n| n.state == State::Suspended).count(),
         }
     }
@@ -1995,7 +2019,7 @@ impl Tree {
                 let hr = ag.counts(h);
                 r.total += hr.total + 1;
                 r.open_count += hr.open_count + usize::from(child.state == State::Active);
-                r.closed_count += hr.closed_count + usize::from(child.state == State::Done);
+                r.closed_count += hr.closed_count + usize::from(child.state.counts_as_closed());
                 r.parked_nodes += hr.parked_nodes + usize::from(child.state == State::Suspended);
                 // Same chain rule as `open_blockers` (`f237`): a count only
                 // crosses `child` into `b` when `child` itself blocks. A
@@ -2123,6 +2147,104 @@ mod tests {
         assert_eq!(t.state().seg_new, 0);
         assert_eq!(t.state().seg_closed, 0);
         assert_eq!(t.state().seg_notes, 0);
+    }
+
+    fn declare_lane(t: &mut Tree, seq: u64, lane: &str) {
+        t.apply(
+            seq,
+            TS,
+            lane,
+            &Body::LaneDeclared {
+                lane: lane.to_string(),
+                name: "side".to_string(),
+                repos: vec![],
+            },
+        );
+    }
+
+    #[test]
+    fn a_lane_finished_event_marks_the_lane_finished() {
+        let mut t = Tree::default();
+        declare_lane(&mut t, 1, "b");
+        t.apply(
+            2,
+            "2026-12-11T10:00:00Z",
+            "b",
+            &Body::LaneFinished {
+                lane: "b".to_string(),
+                closed: vec!["n1".to_string(), "n2".to_string()],
+            },
+        );
+        let lane = &t.lanes["b"];
+        assert_eq!(lane.finished.as_deref(), Some("2026-12-11"));
+        assert_eq!(lane.finished_nodes, vec!["n1", "n2"]);
+        assert_eq!(lane.seq_change, 0, "finishing is context, not work");
+    }
+
+    #[test]
+    fn a_reopened_lane_is_no_longer_finished() {
+        let mut t = Tree::default();
+        declare_lane(&mut t, 1, "b");
+        t.apply(
+            2,
+            "2026-12-11T10:00:00Z",
+            "b",
+            &Body::LaneFinished {
+                lane: "b".to_string(),
+                closed: vec!["n1".to_string()],
+            },
+        );
+        t.apply(
+            3,
+            "2026-12-12T10:00:00Z",
+            "b",
+            &Body::LaneReopened {
+                lane: "b".to_string(),
+            },
+        );
+        let lane = &t.lanes["b"];
+        assert_eq!(lane.finished, None);
+        assert!(lane.finished_nodes.is_empty());
+        assert_eq!(lane.seq_change, 0, "reopening is context, not work");
+    }
+
+    #[test]
+    fn work_closed_with_its_lane_counts_as_closed_in_both_counts() {
+        let mut events = vec![
+            node(1, 1, Kind::Goal, None),
+            node(2, 2, Kind::Task, Some("n1")),
+            node(3, 3, Kind::Task, Some("n1")),
+            closed(4, 3),
+        ];
+        events.push(Event {
+            seq: 5,
+            id: "e5".to_string(),
+            ts: TS.to_string(),
+            actor: "a".to_string(),
+            lane: "main".to_string(),
+            payload: Body::StateChanged {
+                node: "n2".to_string(),
+                state: State::WithLane,
+                outcome: "Closed with lane b".to_string(),
+                forced: false,
+                until: None,
+            },
+        });
+        let tree = fold(&events, 0);
+        let counts = tree.counts(1);
+        assert_eq!(counts.closed_count, 2);
+        assert_eq!(counts.open_count, 0);
+        let aggregated = tree.aggregates().counts(1);
+        assert_eq!(aggregated.closed_count, 2);
+        assert_eq!(aggregated.open_count, 0);
+    }
+
+    #[test]
+    fn a_node_closed_with_its_lane_is_not_open() {
+        let state = State::WithLane;
+        assert!(!state.is_open());
+        assert_eq!(state.word(Kind::Task), "closed with its lane");
+        assert_eq!(state.word(Kind::Goal), "closed with its lane");
     }
 
     /// A `where.changed` naming one repository at `path`, on `branch`.

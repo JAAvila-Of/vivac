@@ -336,6 +336,9 @@ pub(super) fn resolve_for_setup(cwd: &Path) -> Result<Roots, Failure> {
     if !crate::anchor::same_folder(&located.lane_dir, cwd) {
         return Err(Failure::not_a_lane_yet());
     }
+    // `d4462`: installing writes from a finished lane's folder. `--undo`
+    // never resolves through here, and still takes it all back.
+    crate::ops::refuse_finished_folder(&located)?;
     let tree = located.root.clone();
     if let Some(refusal) = refuse_registry_as_tree(&tree) {
         return Err(refusal);
