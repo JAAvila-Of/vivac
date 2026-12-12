@@ -66,16 +66,18 @@ pub(crate) fn select(tree: &Tree, lane: &str) -> Selection {
     let mut marked: HashMap<u64, String> = HashMap::new();
 
     // Live work born in another lane holds up every ancestor it hangs from.
+    // A decision or a norm is not work: it stands, and holds nothing open.
     for node in &nodes {
         let born = node.born_lane(tree);
-        if born != lane && is_live(node.state) {
+        if born != lane && is_closable_kind(node.kind) && is_live(node.state) {
             let label = lane_label(tree, born);
             mark_upwards(tree, node.parent, &label, &mut marked);
         }
     }
-    // A node another lane has on its stack is still that lane's focus.
+    // A node another lane has on its stack is still that lane's focus,
+    // unless that lane is finished too.
     for (other, state) in &tree.lanes {
-        if other == lane {
+        if other == lane || state.finished.is_some() {
             continue;
         }
         let label = lane_label(tree, other);
@@ -238,6 +240,36 @@ mod tests {
         assert_eq!(s.close, vec![3]);
         let label = "lane-b".to_string();
         assert_eq!(s.kept, vec![(1, label.clone()), (2, label)]);
+    }
+
+    #[test]
+    fn a_standing_node_born_in_another_lane_holds_nothing_open() {
+        let mut log = Log(vec![]);
+        log.born(LANE, 1, Kind::Task, None);
+        log.born(OTHER, 2, Kind::Decision, Some(1));
+        log.born(OTHER, 3, Kind::Constraint, Some(1));
+        log.born(OTHER, 4, Kind::Rule, Some(1));
+        log.born(OTHER, 5, Kind::Pillar, Some(1));
+        let s = select(&log.tree(), LANE);
+        assert_eq!(s.close, vec![1]);
+        assert!(s.kept.is_empty());
+    }
+
+    #[test]
+    fn a_node_a_finished_lane_once_focused_holds_nothing_open() {
+        let mut log = Log(vec![]);
+        log.born(LANE, 1, Kind::Task, None);
+        log.stack(OTHER, 1);
+        log.push(
+            OTHER,
+            Body::LaneFinished {
+                lane: OTHER.to_string(),
+                closed: vec![],
+            },
+        );
+        let s = select(&log.tree(), LANE);
+        assert_eq!(s.close, vec![1]);
+        assert!(s.kept.is_empty());
     }
 
     #[test]
