@@ -1209,7 +1209,9 @@ pub(super) fn check_git(root: &Path, object: &str, temporary: &str) -> Result<()
     Ok(())
 }
 
-fn git_command(root: &Path) -> Command {
+/// `git` run in `root`, with every variable that could point it at another
+/// repository taken out of its environment.
+pub(crate) fn git_command(root: &Path) -> Command {
     let mut command = Command::new("git");
     command.current_dir(root);
     for variable in [

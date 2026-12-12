@@ -2,8 +2,10 @@
 //! about and commits that exist on no remote. Starts `git`, so only a command
 //! calls it, never a hook.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::anchor;
 
@@ -21,22 +23,63 @@ pub(crate) enum Unsaved {
     Unknown,
 }
 
-/// Standard output of `git -C repo args`, or `None` when git did not run or
-/// refused.
+/// Standard output of `git args` run in `repo`, or `None` when git did not
+/// run, refused or took longer than [`GIT_LIMIT`].
+///
+/// `--no-optional-locks`: `status` would otherwise refresh the index and take
+/// `index.lock` in a repository someone may be working in.
 fn git_output(repo: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .output()
+    output_within(
+        crate::artifacts::files::git_command(repo)
+            .arg("--no-optional-locks")
+            .args(args),
+        GIT_LIMIT,
+    )
+}
+
+/// How long one git call may take before it is stopped.
+const GIT_LIMIT: Duration = Duration::from_secs(10);
+
+/// Standard output of `command` when it succeeds within `limit`. One that
+/// is still running at `limit` is killed, and says nothing.
+fn output_within(command: &mut Command, limit: Duration) -> Option<String> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
         .ok()?;
-    if !out.status.success() {
+    let mut stdout = child.stdout.take()?;
+    // Read apart, so a full pipe never blocks the child, and never joined
+    // once the limit passes: whatever git left running may hold the pipe.
+    let (sent, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let read = stdout.read_to_end(&mut bytes).map(|_| bytes);
+        sent.send(read).ok();
+    });
+    let deadline = Instant::now() + limit;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            _ => {
+                child.kill().ok();
+                child.wait().ok();
+                return None;
+            }
+        }
+    };
+    if !status.success() {
         return None;
     }
-    String::from_utf8(out.stdout).ok()
+    let bytes = received
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .ok()?
+        .ok()?;
+    String::from_utf8(bytes).ok()
 }
 
 /// What a repository holds that no other copy has. Ignored files and stashes
@@ -262,6 +305,33 @@ mod tests {
                 uncommitted: false,
                 unpushed: None
             }
+        );
+    }
+
+    #[test]
+    fn a_call_that_outlives_its_limit_is_stopped_and_says_nothing() {
+        const SLOW: &str = "VIVAC_UNSAVED_SLOW_CHILD";
+        if std::env::var_os(SLOW).is_some() {
+            std::thread::sleep(Duration::from_secs(15));
+            return;
+        }
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "lane_finish::unsaved::tests::a_call_that_outlives_its_limit_is_stopped_and_says_nothing",
+            ])
+            .env(SLOW, "1");
+        let started = std::time::Instant::now();
+
+        assert_eq!(
+            output_within(&mut command, Duration::from_millis(500)),
+            None
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
         );
     }
 
