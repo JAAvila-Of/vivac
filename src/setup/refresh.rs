@@ -215,6 +215,11 @@ pub(super) fn run(cwd: &Path, a: &Args) -> Result<i32, Failure> {
         outln!("{}", claude_user::REGISTRY_UNREADABLE);
     }
     if found.is_empty() {
+        // With the registry unread, nothing found here proves nothing about
+        // the projects, and the line above already says so.
+        if !registry_read {
+            return Ok(0);
+        }
         outln!("vivac is not set up anywhere on this machine yet: run vivac setup <harness> in a project.");
         return Ok(0);
     }
@@ -281,16 +286,23 @@ pub(super) fn run(cwd: &Path, a: &Args) -> Result<i32, Failure> {
     }
 
     claude_code::print_plan(&body);
-    let question = format!(
-        "\nUpdate the setup in these {} places? [y/N] ",
-        to_write.len()
-    );
+    let question = if to_write.len() == 1 {
+        "\nUpdate the setup in this one place? [y/N] ".to_string()
+    } else {
+        format!(
+            "\nUpdate the setup in these {} places? [y/N] ",
+            to_write.len()
+        )
+    };
     if !super::ask(&question) {
         outln!("\nNothing was changed.");
         return Ok(0);
     }
     let written = apply_all(&to_write);
-    outln!("\nUpdated {written} of {} places.", to_write.len());
+    // With one place, its own setup has already said how it went.
+    if to_write.len() > 1 {
+        outln!("\nUpdated {written} of {} places.", to_write.len());
+    }
     Ok(i32::from(written < to_write.len()))
 }
 
