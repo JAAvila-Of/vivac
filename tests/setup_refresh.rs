@@ -347,4 +347,5 @@ fn the_help_announces_it() {
     let cwd = m.folder("anywhere");
     let out = m.ok(&cwd, &["--help"]);
     assert!(out.contains("vivac setup --refresh [--dry-run]"), "{out}");
+    assert!(out.contains("and offers the setup the"), "{out}");
 }

@@ -464,7 +464,9 @@ const USAGE: &str = r#"vivac - provenance of work
     vivac update                              how this vivac was installed
                                               and the command to replace
                                               it; on Windows, sets the
-                                              running copy aside first
+                                              running copy aside first,
+                                              and offers the setup the
+                                              new version needs
     vivac import <tree.json>                  bring in a tree from the spike
     vivac backup create <new-directory> [--lane-root <id>=<directory>] [--json]
                                               make a private local recovery copy
