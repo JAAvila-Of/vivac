@@ -1188,6 +1188,7 @@ fn other_lanes<'t>(a: &'t Tree, root: &Path) -> Vec<LaneFocus<'t>> {
     let mut rows: Vec<LaneFocus> = lanes_with_a_stack(a)
         .into_iter()
         .filter(|r| r.id != here && r.seq > own_seq)
+        .filter(|r| a.lanes.get(r.id).is_none_or(|s| s.finished.is_none()))
         .collect();
     if rows.is_empty() {
         return rows;

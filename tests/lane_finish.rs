@@ -1381,3 +1381,52 @@ fn a_folder_marked_finished_while_the_tree_is_not_reopens_cleanly() {
     let (out, code) = b.run(&["push", "More work", "--why", "after"]);
     assert_eq!(code, 0, "{out}");
 }
+
+/// The line of `stack --lanes` that names `lane_name`.
+fn stack_lanes_row(out: &str, lane_name: &str) -> String {
+    out.lines()
+        .find(|l| l.trim_start().starts_with(lane_name))
+        .unwrap_or_else(|| panic!("no row for {lane_name}: {out}"))
+        .to_string()
+}
+
+#[test]
+fn stack_lanes_shows_a_finished_lane_as_finished() {
+    let t = tree("lf-stack");
+    let kept = lane(&t, "lf-stack-kept", "kept", |_| {});
+    kept.ok(&["push", "Keep going", "--why", "the work"]);
+    let b = lane(&t, "lf-stack-done", "alpha", |_| {});
+    b.ok(&["push", "Write the guide", "--why", "the work"]);
+    let c = lane(&t, "lf-stack-gone", "beta", |_| {});
+    c.ok(&["push", "Write the notes", "--why", "the work"]);
+    finish(&b, None);
+    finish(&c, None);
+    std::fs::remove_dir_all(&c.0).unwrap();
+
+    let out = t.ok(&["stack", "--lanes"]);
+
+    for name in ["alpha", "beta"] {
+        let row = stack_lanes_row(&out, name);
+        assert!(row.contains("finished 20"), "{row}");
+        assert!(!row.contains("folder gone"), "{row}");
+    }
+    let at = |name: &str| out.find(&stack_lanes_row(&out, name)).unwrap();
+    assert!(at("kept") < at("alpha"), "{out}");
+    assert!(at("kept") < at("beta"), "{out}");
+}
+
+#[test]
+fn other_lanes_leaves_out_a_finished_lane() {
+    let t = tree("lf-other");
+    let b = lane(&t, "lf-other-lane", "docs", |_| {});
+    b.ok(&["push", "Write the guide", "--why", "the work"]);
+    assert!(
+        t.ok(&["brief"]).contains("OTHER LANES"),
+        "the lane is not listed before it finishes"
+    );
+
+    finish(&b, None);
+
+    let out = t.ok(&["brief"]);
+    assert!(!out.contains("OTHER LANES"), "{out}");
+}
