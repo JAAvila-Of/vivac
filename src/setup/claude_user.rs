@@ -267,10 +267,15 @@ fn apply(dir: &Path, a: &Args) -> Result<i32, Failure> {
     print_bundle_cleanup(&applied);
 
     outln!(
-        "\n{}\n\n{SESSION_PARAGRAPH}\n\n{} {}",
-        style::good(Stream::Out, "Written."),
-        style::bold(Stream::Out, "Undo:"),
-        style::bold(Stream::Out, "vivac setup claude-code --user --undo")
+        "\n{}",
+        super::written_paragraphs(style::good(Stream::Out, "Written."), || vec![
+            SESSION_PARAGRAPH.to_string(),
+            format!(
+                "{} {}",
+                style::bold(Stream::Out, "Undo:"),
+                style::bold(Stream::Out, "vivac setup claude-code --user --undo")
+            ),
+        ])
     );
     print_project_trees();
     Ok(0)
@@ -533,6 +538,9 @@ fn print_project_trees() {
 /// that takes its project setup off, under `sentence`. Never modifies any of
 /// them. `harness` is the word `vivac setup` knows the harness by.
 pub(super) fn list_project_trees(sentence: &str, harness: &str, has_setup: impl Fn(&Path) -> bool) {
+    if super::in_refresh() {
+        return;
+    }
     let Some(store) = crate::store::store_dir() else {
         outln!("\n{REGISTRY_UNREADABLE}");
         return;

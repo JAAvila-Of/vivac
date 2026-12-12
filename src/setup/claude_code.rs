@@ -1217,7 +1217,7 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
         );
         print!(
             "{}",
-            super::artifacts_skill::advice(super::Harness::ClaudeCode)
+            super::first_run_text(|| super::artifacts_skill::advice(super::Harness::ClaudeCode))
         );
         return Ok(0);
     }
@@ -1350,10 +1350,10 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
     print!("\n{}", written_text(&written));
     // `f790`: the migrate advice moved off `init` and onto the first
     // successful `setup` of a lane that has not brought anything in yet.
-    print!("{}", migrate_advice(roots));
+    print!("{}", super::first_run_text(|| migrate_advice(roots)));
     print!(
         "{}",
-        super::artifacts_skill::advice(super::Harness::ClaudeCode)
+        super::first_run_text(|| super::artifacts_skill::advice(super::Harness::ClaudeCode))
     );
     Ok(0)
 }
@@ -1541,20 +1541,23 @@ struct Written {
 }
 
 fn written_text(w: &Written) -> String {
-    let mut paragraphs = vec![style::good(Stream::Out, "Written.")];
-    if w.connection {
-        paragraphs.push(SESSION_PARAGRAPH.to_string());
-        if w.hand_registered_risk {
-            paragraphs.push(hand_registered_paragraph());
+    let closing = super::written_paragraphs(style::good(Stream::Out, "Written."), || {
+        let mut paragraphs = Vec::new();
+        if w.connection {
+            paragraphs.push(SESSION_PARAGRAPH.to_string());
+            if w.hand_registered_risk {
+                paragraphs.push(hand_registered_paragraph());
+            }
+        } else if w.skill {
+            paragraphs.push(SKILL_PARAGRAPH.to_string());
         }
-    } else if w.skill {
-        paragraphs.push(SKILL_PARAGRAPH.to_string());
-    }
-    paragraphs.push(FILES_PARAGRAPH.to_string());
-    if w.undoable {
-        paragraphs.push(undo_line());
-    }
-    format!("{}\n", paragraphs.join("\n\n"))
+        paragraphs.push(FILES_PARAGRAPH.to_string());
+        if w.undoable {
+            paragraphs.push(undo_line());
+        }
+        paragraphs
+    });
+    format!("{closing}\n")
 }
 
 /// `Next:` at the end of a run this lane had never captured anything

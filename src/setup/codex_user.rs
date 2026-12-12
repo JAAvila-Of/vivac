@@ -105,11 +105,16 @@ fn apply(dir: &Path, a: &Args) -> Result<i32, Failure> {
     super::commit(&g.writes())?;
 
     outln!(
-        "\n{}\n\n{APPROVAL_PARAGRAPH}\n\n{}\n\n{} {}",
-        style::good(Stream::Out, "Written."),
-        codex::hook_paragraph(),
-        style::bold(Stream::Out, "Undo:"),
-        style::bold(Stream::Out, "vivac setup codex --user --undo")
+        "\n{}",
+        super::written_paragraphs(style::good(Stream::Out, "Written."), || vec![
+            APPROVAL_PARAGRAPH.to_string(),
+            codex::hook_paragraph(),
+            format!(
+                "{} {}",
+                style::bold(Stream::Out, "Undo:"),
+                style::bold(Stream::Out, "vivac setup codex --user --undo")
+            ),
+        ])
     );
     print_project_trees();
     Ok(0)

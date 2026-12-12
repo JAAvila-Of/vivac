@@ -178,24 +178,51 @@ fn setup_words(found: &Found) -> Vec<String> {
     words
 }
 
+/// What a run of [`apply_all`] did.
+struct Applied {
+    /// How many places were written.
+    written: usize,
+    /// Whether a Codex place, project or user level, was among them.
+    codex: bool,
+}
+
+/// What a person must do once a Codex hook has changed, since Codex asks
+/// again about each one and vivac never answers for them.
+const CODEX_HOOKS_LINE: &str =
+    "\nCodex asks again about each hook that changed: run /hooks inside Codex.";
+
 /// Runs the setup of every place in `sites`, one after the other, each in
-/// its own folder. A failure is printed and the rest still run. Returns how
-/// many were written.
-fn apply_all(sites: &[&Found]) -> usize {
-    let mut written = 0;
-    for found in sites {
-        let outcome =
-            Args::parse(setup_words(found)).and_then(|args| super::dispatch(&found.folder, &args));
-        match outcome {
-            Ok(0) => written += 1,
-            Ok(_) => {}
-            Err(failure) => {
-                crate::output::flush();
-                failure.print_to_stderr();
+/// its own folder. A failure is printed and the rest still run. Each setup
+/// says only how it went, not the text meant for a first run.
+fn apply_all(sites: &[&Found]) -> Applied {
+    apply_with(sites, |found| {
+        Args::parse(setup_words(found)).and_then(|args| super::dispatch(&found.folder, &args))
+    })
+}
+
+/// [`apply_all`] with the run of one place given, so the bookkeeping around
+/// it can be checked without writing anywhere.
+fn apply_with(sites: &[&Found], run_one: impl Fn(&Found) -> Result<i32, Failure>) -> Applied {
+    super::during_refresh(|| {
+        let mut applied = Applied {
+            written: 0,
+            codex: false,
+        };
+        for found in sites {
+            match run_one(found) {
+                Ok(0) => {
+                    applied.written += 1;
+                    applied.codex |= found.harness == Harness::Codex;
+                }
+                Ok(_) => {}
+                Err(failure) => {
+                    crate::output::flush();
+                    failure.print_to_stderr();
+                }
             }
         }
-    }
-    written
+        applied
+    })
 }
 
 pub(super) fn run(cwd: &Path, a: &Args) -> Result<i32, Failure> {
@@ -298,12 +325,19 @@ pub(super) fn run(cwd: &Path, a: &Args) -> Result<i32, Failure> {
         outln!("\nNothing was changed.");
         return Ok(0);
     }
-    let written = apply_all(&to_write);
+    let applied = apply_all(&to_write);
     // With one place, its own setup has already said how it went.
     if to_write.len() > 1 {
-        outln!("\nUpdated {written} of {} places.", to_write.len());
+        outln!(
+            "\nUpdated {} of {} places.",
+            applied.written,
+            to_write.len()
+        );
     }
-    Ok(i32::from(written < to_write.len()))
+    if applied.codex {
+        outln!("{CODEX_HOOKS_LINE}");
+    }
+    Ok(i32::from(applied.written < to_write.len()))
 }
 
 #[cfg(test)]
@@ -346,6 +380,42 @@ mod tests {
         assert_eq!(
             conflict_line(&place(Harness::ClaudeCode, true)),
             "  vivac setup claude-code --user"
+        );
+    }
+
+    #[test]
+    fn a_codex_place_that_was_written_is_reported_and_a_failed_one_is_not() {
+        let codex = place(Harness::Codex, true);
+        let claude = place(Harness::ClaudeCode, false);
+        let sites = [&claude, &codex];
+        let applied = apply_with(&sites, |found| {
+            if found.harness == Harness::Codex {
+                Err(Failure::usage("refused"))
+            } else {
+                Ok(0)
+            }
+        });
+        assert_eq!(applied.written, 1);
+        assert!(!applied.codex);
+
+        let applied = apply_with(&sites, |_| Ok(0));
+        assert_eq!(applied.written, 2);
+        assert!(applied.codex);
+    }
+
+    #[test]
+    fn each_place_runs_with_the_first_run_text_left_out() {
+        let claude = place(Harness::ClaudeCode, false);
+        let seen = std::cell::RefCell::new(Vec::new());
+        apply_with(&[&claude], |_| {
+            seen.borrow_mut()
+                .push(super::super::first_run_text(|| "advice".to_string()));
+            Ok(0)
+        });
+        assert_eq!(*seen.borrow(), [String::new()]);
+        assert_eq!(
+            super::super::first_run_text(|| "advice".to_string()),
+            "advice"
         );
     }
 }

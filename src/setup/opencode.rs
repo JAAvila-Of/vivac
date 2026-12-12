@@ -429,7 +429,7 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
         );
         print!(
             "{}",
-            super::artifacts_skill::advice(super::Harness::Opencode)
+            super::first_run_text(|| super::artifacts_skill::advice(super::Harness::Opencode))
         );
         return Ok(0);
     }
@@ -485,10 +485,13 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
     tree::note_registry(roots);
 
     print!("\n{}", written_text());
-    print!("{}", super::claude_code::migrate_advice(roots));
     print!(
         "{}",
-        super::artifacts_skill::advice(super::Harness::Opencode)
+        super::first_run_text(|| super::claude_code::migrate_advice(roots))
+    );
+    print!(
+        "{}",
+        super::first_run_text(|| super::artifacts_skill::advice(super::Harness::Opencode))
     );
     Ok(0)
 }
@@ -753,15 +756,10 @@ const SESSION_PARAGRAPH: &str =
      new.";
 
 fn written_text() -> String {
-    format!(
-        "{}\n",
-        [
-            crate::style::good(Stream::Out, "Written."),
-            FILES_PARAGRAPH.to_string(),
-            SESSION_PARAGRAPH.to_string(),
-        ]
-        .join("\n\n")
-    )
+    let closing = super::written_paragraphs(crate::style::good(Stream::Out, "Written."), || {
+        vec![FILES_PARAGRAPH.to_string(), SESSION_PARAGRAPH.to_string()]
+    });
+    format!("{closing}\n")
 }
 
 #[cfg(test)]

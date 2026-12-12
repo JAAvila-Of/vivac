@@ -1023,7 +1023,10 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
                 "Nothing to write: this project is already set up."
             )
         );
-        print!("{}", super::artifacts_skill::advice(super::Harness::Codex));
+        print!(
+            "{}",
+            super::first_run_text(|| super::artifacts_skill::advice(super::Harness::Codex))
+        );
         return Ok(0);
     }
 
@@ -1052,12 +1055,18 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
 
     print!("\n{}", written_text(here));
     if let Some(paragraph) = claude_only_paragraph(here) {
-        print!("\n{paragraph}\n");
+        print!("{}", super::first_run_text(|| format!("\n{paragraph}\n")));
     }
     // `f790`: the migrate advice moved off `init` and onto the first
     // successful `setup` of a lane that has not brought anything in yet.
-    print!("{}", super::claude_code::migrate_advice(roots));
-    print!("{}", super::artifacts_skill::advice(super::Harness::Codex));
+    print!(
+        "{}",
+        super::first_run_text(|| super::claude_code::migrate_advice(roots))
+    );
+    print!(
+        "{}",
+        super::first_run_text(|| super::artifacts_skill::advice(super::Harness::Codex))
+    );
     Ok(0)
 }
 
@@ -1544,17 +1553,15 @@ const SANDBOX_PARAGRAPH: &str =
      working in this project cannot write to either.";
 
 fn written_text(here: &Path) -> String {
-    format!(
-        "{}\n",
-        [
-            crate::style::good(Stream::Out, "Written."),
+    let closing = super::written_paragraphs(crate::style::good(Stream::Out, "Written."), || {
+        vec![
             FILES_PARAGRAPH.to_string(),
             trusted_paragraph(here),
             hook_paragraph(),
             SANDBOX_PARAGRAPH.to_string(),
         ]
-        .join("\n\n")
-    )
+    });
+    format!("{closing}\n")
 }
 
 /// The instruction files Codex reads on its own, in every folder from the

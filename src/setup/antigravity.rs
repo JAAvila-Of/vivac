@@ -522,7 +522,7 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
         );
         print!(
             "{}",
-            super::artifacts_skill::advice(super::Harness::Antigravity)
+            super::first_run_text(|| super::artifacts_skill::advice(super::Harness::Antigravity))
         );
         return Ok(0);
     }
@@ -546,10 +546,13 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
     tree::note_registry(roots);
 
     print!("\n{}", written_text());
-    print!("{}", super::claude_code::migrate_advice(roots));
     print!(
         "{}",
-        super::artifacts_skill::advice(super::Harness::Antigravity)
+        super::first_run_text(|| super::claude_code::migrate_advice(roots))
+    );
+    print!(
+        "{}",
+        super::first_run_text(|| super::artifacts_skill::advice(super::Harness::Antigravity))
     );
     Ok(0)
 }
@@ -890,14 +893,12 @@ const CONTINUATION_PARAGRAPH: &str =
      new step is looked at; neither its path nor its content is ever kept.";
 
 fn written_text() -> String {
-    format!(
-        "{}\n",
-        [
-            crate::style::good(Stream::Out, "Written."),
+    let closing = super::written_paragraphs(crate::style::good(Stream::Out, "Written."), || {
+        vec![
             FILES_PARAGRAPH.to_string(),
             SESSION_PARAGRAPH.to_string(),
             CONTINUATION_PARAGRAPH.to_string(),
         ]
-        .join("\n\n")
-    )
+    });
+    format!("{closing}\n")
 }
