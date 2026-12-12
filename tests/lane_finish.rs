@@ -1401,15 +1401,40 @@ fn stack_lanes_shows_a_finished_lane_as_finished() {
     c.ok(&["push", "Write the notes", "--why", "the work"]);
     finish(&b, None);
     finish(&c, None);
+    let (id_b, id_c) = (lane_id(&b.0), lane_id(&c.0));
     std::fs::remove_dir_all(&c.0).unwrap();
 
     let out = t.ok(&["stack", "--lanes"]);
 
-    for name in ["alpha", "beta"] {
+    let day_of = |id: &str| -> String {
+        let event = events(&t)
+            .into_iter()
+            .find(|e| e["payload"]["type"] == "lane.finished" && e["payload"]["lane"] == id)
+            .unwrap();
+        event["ts"].as_str().unwrap()[..10].to_string()
+    };
+    for (name, day) in [("alpha", day_of(&id_b)), ("beta", day_of(&id_c))] {
         let row = stack_lanes_row(&out, name);
-        assert!(row.contains("finished 20"), "{row}");
+        assert!(
+            row.trim_end().ends_with(&format!("finished {day}")),
+            "{row}"
+        );
         assert!(!row.contains("folder gone"), "{row}");
     }
+    let json: serde_json::Value =
+        serde_json::from_str(&t.ok(&["stack", "--lanes", "--json"])).unwrap();
+    let finished_of = |name: &str| {
+        json["lanes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["name"] == name)
+            .unwrap_or_else(|| panic!("no lane {name}: {json}"))["finished"]
+            .clone()
+    };
+    assert_eq!(finished_of("alpha"), day_of(&id_b).as_str(), "{json}");
+    assert_eq!(finished_of("beta"), day_of(&id_c).as_str(), "{json}");
+    assert!(finished_of("kept").is_null(), "{json}");
     let at = |name: &str| out.find(&stack_lanes_row(&out, name)).unwrap();
     assert!(at("kept") < at("alpha"), "{out}");
     assert!(at("kept") < at("beta"), "{out}");

@@ -2638,9 +2638,10 @@ fn stack_lanes(a: &Tree, root: &Path, args: &Args, ag: &Aggregates) -> R {
     // one, whether or not its folder is still there.
     let finished_on = |id: &str| a.lanes.get(id).and_then(|s| s.finished.as_deref());
     rows.sort_by(|x, y| {
-        // A lane with a front sorts before one without, regardless of
-        // `seq` or name: `bool`'s own order puts `false` (has a front)
-        // ahead of `true` (does not).
+        // A finished lane sorts after every active one, then a lane with a
+        // front sorts before one without, regardless of `seq` or name:
+        // `bool`'s own order puts `false` (not finished, has a front) ahead
+        // of `true` (finished, has none).
         finished_on(x.id)
             .is_some()
             .cmp(&finished_on(y.id).is_some())
@@ -2667,6 +2668,7 @@ fn stack_lanes(a: &Tree, root: &Path, args: &Args, ag: &Aggregates) -> R {
                         None => serde_json::Value::Null,
                     },
                     "folder_gone": gone.iter().any(|g| g == r.id),
+                    "finished": finished_on(r.id),
                 }))
                 .collect::<Vec<_>>(),
         }));
