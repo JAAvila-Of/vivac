@@ -1358,7 +1358,7 @@ const CAPTURE_SEAMS: &[(&str, &str, &[&str], &str)] = &[
     // command the person sees, run in two steps and never over MCP.
     (
         "a lane is finished",
-        "vivac lane finish  list; --yes <code> after their yes",
+        "vivac lane finish  show the list; --yes <code> on yes",
         &[],
         "vivac lane finish",
     ),

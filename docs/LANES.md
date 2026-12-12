@@ -199,25 +199,31 @@ When the work in a folder is over, tell the agent the lane is finished. It runs
 the command in two steps:
 
 ```sh
-vivac lane finish                    # the list; writes nothing
+vivac lane finish                      # the list; writes nothing
 vivac lane finish <lane> --yes <code>  # closes exactly that list
 ```
 
 The first step lists what would close: the open and parked tasks, questions,
 goals, findings and assumptions born in that lane. It also lists what stays
-open because its work goes on in another lane: a node with open work below it
-that another lane started, or one on another lane's stack. Then it names what
-deleting the folder would lose, for each of the lane's repositories and their
-worktrees: changes not committed and commits on no remote. That warns and
-never blocks.
+open because its work goes on in another lane that is still working: a node
+with open work below it that the other lane started, or one on that lane's
+stack. Then it names what deleting the folder would lose, for each of the
+lane's repositories and their worktrees: changes not committed and commits on
+no remote. That warns and never blocks.
 
-The second step needs the code the list printed. If anything changed in
-between, nothing closes and the new list comes back with a new code, so what
-closes is always what you saw.
+The second step needs the code the list printed. If what would close changed
+in between, nothing closes and the new list comes back with a new code, so
+what closes is always what you saw.
 
 What closes is marked **closed with its lane**, not done: the tree says the
-work stopped there, not that it was finished. Norms and decisions born in the
-lane are never touched; they may govern the whole product.
+work stopped there, not that it was finished. Norms and decisions are never
+closed. A norm that hangs from work the finish closes stops reaching sessions,
+the same as when `pop` or `done` closes it, so the list names those norms and
+the command that keeps one for the whole product.
+
+After a `relocate`, the folder it left behind can be finished too, and it
+closes only what was born there after the move: what came before belongs to
+the product, not to that folder.
 
 A finished lane writes nothing more. Its hooks stay quiet, a session opened
 there hears one line saying the lane was finished, and every command that
@@ -330,7 +336,8 @@ and the branch. When that branch is not the one you are on now, it says so.
   because a merged provenance that guessed at its own edges would be worse than
   two honest trees.
 - **It does not delete a folder.** Finishing a lane closes its open work and
-  marks it finished; the folder and what is in it are yours to remove. A lane
+  marks it finished; the folder and what is in it are yours to remove. It
+  never closes a norm or a decision. A lane
   whose folder is gone without being finished is marked in `stack --lanes`
   and dropped from OTHER LANES, and its history stays where it was.
 - **It does not guess whether anything merged.** It reports that a branch
