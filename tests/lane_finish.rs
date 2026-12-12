@@ -1196,8 +1196,7 @@ fn reopen_undoes_exactly_that_finish() {
 
 #[test]
 fn reopen_leaves_alone_a_node_someone_changed_since() {
-    let (t, b, _) = finished_lane("lf-reopen-since");
-    let _ = b;
+    let (t, _b, _) = finished_lane("lf-reopen-since");
     let first = num_of(&t, "Write the guide");
     // Someone else, from the tree's own folder, took it up again.
     t.ok(&["focus", &first, "--reopen"]);
@@ -1208,6 +1207,11 @@ fn reopen_leaves_alone_a_node_someone_changed_since() {
 
     assert_eq!(states_of(&t, &first), before, "{out}");
     assert!(says(&out, "Lane docs reopened."), "{out}");
+    let left = out
+        .split("Left as they are")
+        .nth(1)
+        .unwrap_or_else(|| panic!("no `Left as they are` listing:\n{out}"));
+    assert!(left.contains("Write the guide"), "{out}");
 }
 
 #[test]
@@ -1289,4 +1293,91 @@ fn reopen_of_a_lane_that_is_not_finished_says_so() {
         "{out}"
     );
     assert_eq!(t.log(), log);
+}
+
+/// The last `state.changed` of the node numbered `num`, as its payload.
+fn last_state_event(tree: &Sandbox, num: &str) -> serde_json::Value {
+    let id = events(tree)
+        .into_iter()
+        .find(|e| {
+            e["payload"]["type"] == "node.created"
+                && e["payload"]["num"].as_u64().unwrap().to_string() == num
+        })
+        .map(|e| e["payload"]["node"].clone())
+        .unwrap();
+    events(tree)
+        .into_iter()
+        .rfind(|e| e["payload"]["type"] == "state.changed" && e["payload"]["node"] == id)
+        .map(|e| e["payload"].clone())
+        .unwrap()
+}
+
+#[test]
+fn reopen_restores_the_park_the_node_had_last() {
+    let t = tree("lf-reopen-repark");
+    let b = lane(&t, "lf-reopen-repark-lane", "docs", |_| {});
+    b.ok(&["add", "Which tone", "--type", "question", "--why", "open"]);
+    let question = num_of(&t, "Which tone");
+    b.ok(&["park", &question, "first reason", "--until", "2027-03-01"]);
+    b.ok(&["focus", &question, "--reopen"]);
+    b.ok(&["park", &question, "second reason", "--until", "2027-06-15"]);
+    finish(&b, None);
+
+    t.ok(&["lane", "reopen", "docs"]);
+
+    let back = last_state_event(&t, &question);
+    assert_eq!(back["state"], "suspended", "{back}");
+    assert_eq!(back["outcome"], "second reason", "{back}");
+    assert_eq!(back["until"], "2027-06-15", "{back}");
+}
+
+#[test]
+fn the_second_reopen_restores_what_the_second_finish_closed() {
+    let t = tree("lf-reopen-cycle");
+    let b = lane(&t, "lf-reopen-cycle-lane", "docs", |_| {});
+    b.ok(&["add", "Which tone", "--type", "question", "--why", "open"]);
+    let question = num_of(&t, "Which tone");
+    finish(&b, None);
+    t.ok(&["lane", "reopen", "docs"]);
+    assert_eq!(last_state_event(&t, &question)["state"], "active");
+    // Parked between the two finishes: the second reopen has to bring back
+    // this park, not the first finish's batch and not the node's birth.
+    b.ok(&["park", &question, "between", "--until", "2027-09-09"]);
+    finish(&b, None);
+    assert_eq!(last_state_event(&t, &question)["state"], "with_lane");
+
+    t.ok(&["lane", "reopen", "docs"]);
+
+    let back = last_state_event(&t, &question);
+    assert_eq!(back["state"], "suspended", "{back}");
+    assert_eq!(back["outcome"], "between", "{back}");
+    assert_eq!(back["until"], "2027-09-09", "{back}");
+}
+
+#[test]
+fn a_folder_marked_finished_while_the_tree_is_not_reopens_cleanly() {
+    let t = tree("lf-reopen-marked");
+    let b = lane(&t, "lf-reopen-marked-lane", "docs", |_| {});
+    b.ok(&["push", "Write the guide", "--why", "the work"]);
+    let mut v: serde_json::Value = serde_json::from_slice(&lane_file(&b.0)).unwrap();
+    v["version"] = serde_json::json!(2);
+    v["finished"] = serde_json::json!("2026-12-01");
+    std::fs::write(
+        b.0.join(".vivac").join("lane"),
+        serde_json::to_string_pretty(&v).unwrap(),
+    )
+    .unwrap();
+    let before = t.log().matches(r#""type":"lane.reopened""#).count();
+
+    let (out, code) = b.run(&["lane", "reopen"]);
+
+    assert_eq!(code, 0, "{out}");
+    let after = t.log().matches(r#""type":"lane.reopened""#).count();
+    assert_eq!(after, before + 1, "{out}");
+    assert!(
+        !String::from_utf8_lossy(&lane_file(&b.0)).contains("finished"),
+        "{out}"
+    );
+    let (out, code) = b.run(&["push", "More work", "--why", "after"]);
+    assert_eq!(code, 0, "{out}");
 }
