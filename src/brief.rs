@@ -1353,6 +1353,14 @@ const CAPTURE_SEAMS: &[(&str, &str, &[&str], &str)] = &[
         &["and again if that settles the node it returns to"],
         "vivac_pop",
     ),
+    // `d4463`: finishing a lane closes many nodes at once, so it is a
+    // command the person sees, run in two steps and never over MCP.
+    (
+        "a lane is finished",
+        "vivac lane finish  list; --yes <code> after their yes",
+        &[],
+        "vivac lane finish",
+    ),
 ];
 
 /// The server name `setup` registers the tools under: Claude Code names a
