@@ -655,3 +655,332 @@ fn a_lane_holding_a_worktree_lists_no_site_of_another_folder() {
     assert!(says(&list, "Front"), "{list}");
     assert!(!list.contains("ElsewhereSite"), "{list}");
 }
+
+/// A tree planted in a folder of its own that holds a repository `Web`.
+fn tree_with_web(name: &str) -> Sandbox {
+    let t = Sandbox::new_empty(name);
+    repo(&t.0.join("Web"));
+    t.ok(&["init", "--yes"]);
+    t
+}
+
+/// The three folders a lane can be, each joined to a tree of its own: a
+/// clone of the tree's `Web` elsewhere, a folder under the tree, and a
+/// linked worktree of `Web` that joins on its first write.
+fn three_lanes(prefix: &str) -> Vec<(&'static str, Sandbox, Sandbox)> {
+    let mut lanes = Vec::new();
+
+    let t = tree_with_web(&format!("{prefix}-clone"));
+    let c = Sandbox::new_empty_in(&format!("{prefix}-clone-lane"), t.global_home());
+    std::fs::remove_dir_all(&c.0).unwrap();
+    git(
+        t.0.parent().unwrap(),
+        &[
+            "clone",
+            "-q",
+            t.0.join("Web").to_str().unwrap(),
+            c.0.to_str().unwrap(),
+        ],
+    );
+    c.ok(&["init", "--yes", "--join", t.0.to_str().unwrap()]);
+    lanes.push(("a clone elsewhere", t, c));
+
+    let t = tree_with_web(&format!("{prefix}-under"));
+    let u = t.in_folder("docs");
+    u.ok(&["init", "--yes"]);
+    assert!(u.0.join(".vivac").join("lane").is_file());
+    lanes.push(("a folder under the tree", t, u));
+
+    let t = tree_with_web(&format!("{prefix}-worktree"));
+    git(
+        &t.0.join("Web"),
+        &[
+            "worktree",
+            "add",
+            "-q",
+            t.0.join("feature").to_str().unwrap(),
+        ],
+    );
+    let w = t.in_folder("feature");
+    lanes.push(("a linked worktree", t, w));
+
+    lanes
+}
+
+/// The one line a finished lane answers with, dated as its folder says.
+fn reopen_line(dir: &Path) -> String {
+    let text = std::fs::read_to_string(dir.join(".vivac").join("lane")).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let date = v["finished"].as_str().unwrap_or_else(|| panic!("{text}"));
+    format!("This lane was finished on {date}. To work in it again:  vivac lane reopen")
+}
+
+fn lane_file(dir: &Path) -> Vec<u8> {
+    std::fs::read(dir.join(".vivac").join("lane")).unwrap()
+}
+
+fn declared_count(tree: &Sandbox) -> usize {
+    tree.log().matches(r#""type":"lane.declared""#).count()
+}
+
+#[test]
+fn the_turn_that_finished_the_lane_writes_no_stop() {
+    for (kind, t, f) in three_lanes("lf-turn") {
+        let start = serde_json::json!({
+            "hook_event_name": "SessionStart",
+            "source": "startup",
+            "session_id": "s-turn",
+        });
+        let (out, code) = f.run_stdin(&["session", "start", "--hook"], &start.to_string());
+        assert_eq!(code, 0, "{kind}: {out}");
+        f.ok(&["push", "Write the guide", "--why", "the work"]);
+        finish(&f, None);
+        let log = t.log();
+        let file = lane_file(&f.0);
+        let declared = declared_count(&t);
+
+        let stop = serde_json::json!({"hook_event_name": "Stop", "session_id": "s-turn"});
+        let (out, code) = f.run_stdin(&["session", "end", "--hook"], &stop.to_string());
+
+        assert_eq!(code, 0, "{kind}: {out}");
+        assert_eq!(
+            t.log(),
+            log,
+            "{kind}: the turn wrote after the lane finished"
+        );
+        assert_eq!(lane_file(&f.0), file, "{kind}: the lane file changed");
+        assert_eq!(declared_count(&t), declared, "{kind}: a new lane appeared");
+    }
+}
+
+#[test]
+fn a_push_from_a_finished_lane_is_refused_with_the_reopen_line() {
+    for (kind, t, f) in three_lanes("lf-refused") {
+        f.ok(&["push", "Write the guide", "--why", "the work"]);
+        finish(&f, None);
+        let line = reopen_line(&f.0);
+        let log = t.log();
+        let file = lane_file(&f.0);
+
+        let (out, code) = f.run(&["push", "More work", "--why", "after"]);
+
+        assert_eq!(code, 1, "{kind}: {out}");
+        assert!(out.contains(&line), "{kind}: {out}");
+        assert_eq!(t.log(), log, "{kind}: the push wrote");
+        assert_eq!(lane_file(&f.0), file, "{kind}: the lane file changed");
+
+        // The folder's mark put back without `finished`, the way a backup
+        // restore leaves it: the tree still says the lane is finished.
+        let mut v: serde_json::Value = serde_json::from_slice(&file).unwrap();
+        v.as_object_mut().unwrap().remove("finished");
+        v["version"] = serde_json::json!(1);
+        std::fs::write(
+            f.0.join(".vivac").join("lane"),
+            serde_json::to_string_pretty(&v).unwrap(),
+        )
+        .unwrap();
+        let (out, code) = f.run(&["add", "A note to self", "--why", "after"]);
+        assert_eq!(code, 1, "{kind}, unmarked folder: {out}");
+        assert!(out.contains(&line), "{kind}, unmarked folder: {out}");
+        assert_eq!(t.log(), log, "{kind}: the unmarked folder wrote");
+    }
+}
+
+#[test]
+fn a_folder_marked_finished_does_not_write_even_if_the_tree_does_not_say_so() {
+    let t = tree("lf-marked");
+    let b = lane(&t, "lf-marked-lane", "docs", |_| {});
+    b.ok(&["push", "Write the guide", "--why", "the work"]);
+    let mut v: serde_json::Value = serde_json::from_slice(&lane_file(&b.0)).unwrap();
+    v["version"] = serde_json::json!(2);
+    v["finished"] = serde_json::json!("2026-12-01");
+    std::fs::write(
+        b.0.join(".vivac").join("lane"),
+        serde_json::to_string_pretty(&v).unwrap(),
+    )
+    .unwrap();
+    let log = t.log();
+
+    let (out, code) = b.run(&["push", "More work", "--why", "after"]);
+
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains(
+            "This lane was finished on 2026-12-01. To work in it again:  vivac lane reopen"
+        ),
+        "{out}"
+    );
+    assert_eq!(t.log(), log);
+}
+
+#[test]
+fn a_session_opened_in_a_finished_lane_hears_one_line() {
+    let t = tree("lf-hears");
+    let b = lane(&t, "lf-hears-lane", "docs", |_| {});
+    b.ok(&["push", "Write the guide", "--why", "the work"]);
+    finish(&b, None);
+    let line = reopen_line(&b.0);
+    let log = t.log();
+    let start = serde_json::json!({
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "session_id": "s-hears",
+    })
+    .to_string();
+
+    let (out, code) = b.run_stdin(&["session", "start", "--hook"], &start);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out.trim(), line);
+
+    let (out, code) = b.run_stdin(
+        &["session", "start", "--hook", "--context", "claude-module"],
+        &start,
+    );
+    assert_eq!(code, 0, "{out}");
+    let answer: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(answer["status"], "ready", "{out}");
+    assert_eq!(answer["context"].as_str().unwrap().trim(), line);
+
+    assert_eq!(t.log(), log, "opening a session wrote");
+}
+
+#[test]
+fn a_finished_worktree_does_not_join_again_on_its_first_write() {
+    // A worktree that joined as a lane of its own, then finished.
+    let t = tree_with_web("lf-rejoin");
+    git(
+        &t.0.join("Web"),
+        &[
+            "worktree",
+            "add",
+            "-q",
+            t.0.join("feature").to_str().unwrap(),
+        ],
+    );
+    let w = t.in_folder("feature");
+    w.ok(&["push", "Feature work", "--why", "the work"]);
+    finish(&w, None);
+    let log = t.log();
+    let file = lane_file(&w.0);
+
+    let (out, code) = w.run(&["push", "Feature again", "--why", "after"]);
+
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains(&reopen_line(&w.0)), "{out}");
+    assert_eq!(t.log(), log, "the finished worktree wrote");
+    assert_eq!(lane_file(&w.0), file, "the worktree got a new lane");
+
+    // A worktree inside a finished lane's folder, which was never a lane
+    // of its own: the folder's mark says finished, so it does not join.
+    let t = Sandbox::new_empty("lf-nested");
+    repo(&t.0.join("Web"));
+    t.ok(&["init", "--yes"]);
+    let b = lane(&t, "lf-nested-lane", "docs", |dir| {
+        git(
+            dir,
+            &["clone", "-q", t.0.join("Web").to_str().unwrap(), "Web"],
+        );
+    });
+    b.ok(&["push", "Write the guide", "--why", "the work"]);
+    finish(&b, None);
+    let nested = b.0.join("feature");
+    git(
+        &b.0.join("Web"),
+        &["worktree", "add", "-q", nested.to_str().unwrap()],
+    );
+    let n = b.in_folder("feature");
+    let log = t.log();
+
+    let (out, code) = n.run(&["push", "Nested work", "--why", "after"]);
+
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains(&reopen_line(&b.0)), "{out}");
+    assert_eq!(t.log(), log, "the nested worktree wrote");
+    assert!(
+        !nested.join(".vivac").exists(),
+        "the nested worktree joined as a new lane"
+    );
+}
+
+#[test]
+fn a_finished_folder_under_the_tree_still_reads() {
+    let t = tree_with_web("lf-reads");
+    let u = t.in_folder("docs");
+    u.ok(&["init", "--yes"]);
+    u.ok(&["push", "Write the guide", "--why", "the work"]);
+    let num = num_of(&t, "Write the guide");
+    finish(&u, None);
+    let log = t.log();
+
+    let why = u.ok(&["why", &num]);
+    assert!(why.contains("Write the guide"), "{why}");
+    let brief = u.ok(&["brief"]);
+    assert!(!brief.trim().is_empty(), "{brief}");
+    for read in [
+        vec!["tree"],
+        vec!["open"],
+        vec!["stack"],
+        vec!["rules"],
+        vec!["find", "guide"],
+    ] {
+        u.ok(&read);
+    }
+    assert!(u.0.join(".vivac").join("lane").is_file());
+    assert_eq!(t.log(), log, "a read wrote");
+}
+
+#[test]
+fn the_file_hook_brings_no_norms_in_a_finished_lane() {
+    let t = tree_with_web("lf-file-norms");
+    t.ok(&["push", "Root goal", "--why", "seed"]);
+    t.ok(&[
+        "push",
+        "Build the screens",
+        "--why",
+        "the work",
+        "--governs",
+        "Web/src/**",
+    ]);
+    let parent = num_of(&t, "Build the screens");
+    t.ok(&[
+        "add",
+        "Screens keep their own styles",
+        "--parent",
+        &parent,
+        "--type",
+        "constraint",
+        "--why",
+        "test",
+    ]);
+    t.ok(&["push", "Elsewhere", "--why", "other", "--root"]);
+    let b = lane(&t, "lf-file-norms-lane", "docs", |dir| {
+        git(
+            dir,
+            &["clone", "-q", t.0.join("Web").to_str().unwrap(), "Web"],
+        );
+    });
+    let read = |session: &str| {
+        let payload = serde_json::json!({
+            "session_id": session,
+            "cwd": b.0.display().to_string(),
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Read",
+            "tool_input": {
+                "file_path": b.0.join("Web").join("src").join("a.ts").display().to_string()
+            },
+            "tool_use_id": "toolu_1",
+        });
+        let (out, code) = b.run_stdin(&["session", "tool", "--hook"], &payload.to_string());
+        assert_eq!(code, 0, "{out}");
+        out
+    };
+    let before = read("s-before");
+    assert!(before.contains("Screens keep their own styles"), "{before}");
+    finish(&b, None);
+    let log = t.log();
+
+    let after = read("s-after");
+
+    assert!(after.trim().is_empty(), "{after}");
+    assert_eq!(t.log(), log);
+}

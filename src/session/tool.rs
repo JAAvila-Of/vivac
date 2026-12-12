@@ -121,6 +121,10 @@ fn note_for(cwd: &std::path::Path, a: &Args) -> Option<String> {
     let lane = hook_lane(&located);
     let mut tree = crate::index::load(&store, false).ok()?;
     tree.for_lane(&lane);
+    // `d4462`: a finished lane's hooks say nothing.
+    if crate::ops::lane_finished_on(located.finished(), &tree, &lane).is_some() {
+        return None;
+    }
     let declared = |lane: &str| {
         tree.lanes
             .get(lane)

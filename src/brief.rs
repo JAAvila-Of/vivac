@@ -611,6 +611,12 @@ fn no_focus_block(a: &Tree) -> Vec<String> {
     v
 }
 
+/// The whole brief of a session opened in a finished lane, and the refusal
+/// of every write from its folder: one line, the day and the way back.
+pub fn finished_line(date: &str) -> String {
+    format!("This lane was finished on {date}. To work in it again:  vivac lane reopen")
+}
+
 pub fn brief(a: &Tree, root: &Path, lane_dir: &Path, args: &Args, project: &str) -> R {
     let text = to_text(a, root, lane_dir, args, project, false)?;
     print!("{}", style_text(&text));

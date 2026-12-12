@@ -1627,6 +1627,7 @@ heals
 healthy
 heap
 heard
+hears
 heaviest
 heavy
 height

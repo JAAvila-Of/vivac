@@ -148,6 +148,10 @@ pub struct Ctx {
     /// at the folder a tree moved out of, would have been refused by a
     /// check built to catch the folder with no file at all.
     lane_assumed: bool,
+    /// The day the folder's own `.vivac/lane` says its lane was finished
+    /// (`Located::finished`). `None` for a context with no folder behind
+    /// it. Half of what `finished_on` reads; the tree is the other half.
+    folder_finished: Option<String>,
     capture_loading: bool,
     opening_loading: bool,
 }
@@ -202,6 +206,7 @@ impl Ctx {
             pending_lane: whose_lane.pending_lane,
             caller_declared: whose_lane.caller_declared,
             lane_assumed: whose_lane.lane_assumed,
+            folder_finished: whose_lane.folder_finished,
             capture_loading: false,
             opening_loading: false,
         };
@@ -439,7 +444,26 @@ impl Ctx {
         {
             return Err(Failure::not_a_lane());
         }
-        Ok(())
+        self.refuse_finished()
+    }
+
+    /// The day this context's lane was finished, if it was: by the tree or
+    /// by its folder's mark (`lane_finished_on`). A pending worktree is no
+    /// lane yet, and never finished.
+    pub fn finished_on(&self) -> Option<&str> {
+        let lane = self.lane.as_deref()?;
+        lane_finished_on(self.folder_finished.as_deref(), &self.tree, lane)
+    }
+
+    /// A finished lane writes nothing (`d4462`): every write takes the lock
+    /// through `check_write_lane`, and this is the one place it is refused.
+    /// Reading never gets here. Reopening a lane is the one write that has
+    /// to pass a finished lane, and it is to skip this call, not to change it.
+    fn refuse_finished(&self) -> Result<(), Failure> {
+        match self.finished_on() {
+            Some(date) => Err(Failure::lane_finished(date)),
+            None => Ok(()),
+        }
     }
 
     /// Whether this context currently holds the write lock. Only the tests
@@ -626,6 +650,8 @@ struct WhoseLane {
     visited: Option<PathBuf>,
     /// See `Ctx::lane_dir`.
     lane_dir: PathBuf,
+    /// See `Ctx::folder_finished`.
+    folder_finished: Option<String>,
 }
 
 /// `t594` §2.3, step 1: decides whose lane a folder is, once its tree is
@@ -651,7 +677,10 @@ struct WhoseLane {
 ///    already declared: still `Located`'s lane. The worktree is that
 ///    lane's own repository at that path, and nothing more.
 /// 3. It is `Some(w)`, it is not, **and `tree_has_lanes`**: `w` is another
-///    lane, pending until it writes.
+///    lane, pending until it writes -- unless `Located`'s lane is finished,
+///    by its folder's mark or by the tree (`d4462`). A worktree under a
+///    finished lane is that lane's, and writes nothing, rather than joining
+///    as a new one on its first write.
 ///
 /// `tree_has_lanes` gates case 3 on purpose (`t594`): it
 /// is the justification the task that built this already wrote down --
@@ -691,6 +720,7 @@ fn decide_whose(whose: Whose, tree: &Tree, tree_has_lanes: bool, store_root: &Pa
                 lane_assumed: true,
                 lane_dir: store_root.to_path_buf(),
                 visited: None,
+                folder_finished: None,
             };
         }
         Whose::Declared(id, lane_dir) => {
@@ -708,51 +738,41 @@ fn decide_whose(whose: Whose, tree: &Tree, tree_has_lanes: bool, store_root: &Pa
                 lane_assumed: false,
                 lane_dir,
                 visited: None,
+                folder_finished: None,
             };
         }
         Whose::Resolved(l) => l,
     };
     let lane_assumed = located.lane.is_none();
     let lane_dir = located.lane_dir.clone();
+    let folder_finished = located.finished().map(str::to_string);
     let found_lane = located
         .lane
         .as_ref()
         .map(|l| l.id.clone())
         .unwrap_or_else(|| crate::lane::MAIN.to_string());
-    let Some(w) = located.worktree.as_ref() else {
-        return WhoseLane {
-            lane: Some(found_lane),
-            pending_lane: None,
-            caller_declared: false,
-            lane_assumed,
-            lane_dir,
-            visited: None,
-        };
+    let found = |lane_dir: PathBuf, folder_finished: Option<String>| WhoseLane {
+        lane: Some(found_lane.clone()),
+        pending_lane: None,
+        caller_declared: false,
+        lane_assumed,
+        lane_dir,
+        visited: None,
+        folder_finished,
     };
+    let Some(w) = located.worktree.as_ref() else {
+        return found(lane_dir, folder_finished);
+    };
+    if lane_finished_on(folder_finished.as_deref(), tree, &found_lane).is_some() {
+        return found(lane_dir, folder_finished);
+    }
     let declared: &[crate::event::Repo] = tree
         .lanes
         .get(&found_lane)
         .map(|s| s.repos.as_slice())
         .unwrap_or(&[]);
-    if repo_at(declared, &located.lane_dir, w).is_some() {
-        return WhoseLane {
-            lane: Some(found_lane),
-            pending_lane: None,
-            caller_declared: false,
-            lane_assumed,
-            lane_dir,
-            visited: None,
-        };
-    }
-    if !tree_has_lanes {
-        return WhoseLane {
-            lane: Some(found_lane),
-            pending_lane: None,
-            caller_declared: false,
-            lane_assumed,
-            lane_dir,
-            visited: None,
-        };
+    if repo_at(declared, &located.lane_dir, w).is_some() || !tree_has_lanes {
+        return found(lane_dir, folder_finished);
     }
     // Step 4: the root commit is whatever the lane already declared for
     // the repository whose `.git` is this worktree's `commondir` -- never
@@ -781,7 +801,23 @@ fn decide_whose(whose: Whose, tree: &Tree, tree_has_lanes: bool, store_root: &Pa
         lane_assumed,
         lane_dir,
         visited: None,
+        folder_finished,
     }
+}
+
+/// The day `lane` was finished, if it was: by the tree's own record first,
+/// since the log is the authority, and else by its folder's mark. Either is
+/// enough on its own: a backup restore can rebuild the folder's mark without
+/// it, and the mark can fail to be written at all.
+pub(crate) fn lane_finished_on<'a>(
+    folder_finished: Option<&'a str>,
+    tree: &'a Tree,
+    lane: &str,
+) -> Option<&'a str> {
+    tree.lanes
+        .get(lane)
+        .and_then(|s| s.finished.as_deref())
+        .or(folder_finished)
 }
 
 /// The declared repository, if any, whose path resolves to `target` once

@@ -283,6 +283,12 @@ pub fn start(ctx: &mut crate::ops::Ctx, a: &Args, project: &str) -> R {
         }
         return opened;
     }
+    // `d4462`: a session opened in a finished lane is told one line, and
+    // nothing is written. The opening contexts get it in `build_opening`.
+    if let Some(date) = ctx.finished_on() {
+        outln!("  {}", crate::brief::finished_line(date));
+        return Ok(());
+    }
     // In hook mode the brief goes straight to stdout, in plain text: Claude
     // Code's own hook reference says plain-text stdout on `SessionStart`
     // becomes context the agent can see and act on (`f403`, `f404`), so there
@@ -455,6 +461,14 @@ fn build_opening(
     notice_session: Option<&str>,
     fallback: bool,
 ) -> Result<Opened, Failure> {
+    // `d4462`: the whole opening of a finished lane is one line, and the
+    // session is not recorded.
+    if let Some(date) = ctx.finished_on() {
+        return Ok(Opened::Ready(format!(
+            "  {}\n",
+            crate::brief::finished_line(date)
+        )));
+    }
     let Some(PreparedOpening {
         mut text,
         shown_focus,
@@ -578,6 +592,11 @@ pub fn end(ctx: &mut crate::ops::Ctx, a: &Args, located: &crate::store::Located)
         return dry_run(ctx, a, located);
     }
     let hook = a.has("hook");
+    // `d4462`: a finished lane's turn writes nothing, the turn that ran
+    // `lane finish` included. By hand, the lock below refuses it instead.
+    if hook && ctx.finished_on().is_some() {
+        return Ok(());
+    }
     // `d787`'s turn clock closes here, ahead of every check below: the
     // turn happened whether or not this session leaves anything worth an
     // automatic stop.
@@ -1133,14 +1152,17 @@ pub fn prompt(cwd: &std::path::Path, a: &Args) {
     if a.opt("context") == Some(opening::OPENCODE_CONTEXT) {
         return opencode_prompt(cwd, a);
     }
+    // The tree is loaded once for everything this call answers from it.
+    let (strict, plain) = load_once(cwd);
+    if finished(&strict, &plain) {
+        return;
+    }
     if a.has("hook") {
         let session = HookInput::read(a).session;
         if let Some(shown) = shown_notice(session.as_deref(), cwd) {
-            return shown_prompt(cwd, a, session.as_deref(), shown);
+            return shown_prompt(cwd, a, session.as_deref(), shown, (strict, plain));
         }
     }
-    // The tree is loaded once for everything this call answers from it.
-    let strict = load_strict(cwd);
     if a.has("hook") {
         let session = HookInput::read(a).session;
         let text = reconciliation_text_with(cwd, strict.as_ref());
@@ -1153,7 +1175,7 @@ pub fn prompt(cwd: &std::path::Path, a: &Args) {
     }
     // What the message names comes after the nudge, and is all there is of it
     // when the message names nothing: that case prints what it always did.
-    let loaded = strict.or_else(|| load_plain(cwd));
+    let loaded = strict.or(plain);
     let nudge = prompt_text_for(loaded.as_ref(), a);
     let named = norms::prompt_norms(loaded.as_ref(), a, &HookInput::read(a).session);
     if let Some(text) = &nudge {
@@ -1167,14 +1189,19 @@ pub fn prompt(cwd: &std::path::Path, a: &Args) {
 /// [`prompt`] in Claude Code and Codex on a turn with something to show
 /// the person: one JSON answer, whose `systemMessage` they see and whose
 /// `additionalContext` carries to the model what the plain text would have.
-fn shown_prompt(cwd: &std::path::Path, a: &Args, session: Option<&str>, shown: String) {
-    let strict = load_strict(cwd);
+fn shown_prompt(
+    cwd: &std::path::Path,
+    a: &Args,
+    session: Option<&str>,
+    shown: String,
+    (strict, plain): (Option<Loaded>, Option<Loaded>),
+) {
     let mut text = reconciliation_text_with(cwd, strict.as_ref());
     if let Some(notice) = collision_notice(session, cwd, true, false) {
         text.push_str(&notice);
         text.push('\n');
     }
-    let loaded = strict.or_else(|| load_plain(cwd));
+    let loaded = strict.or(plain);
     if let Some(nudge) = prompt_text_for(loaded.as_ref(), a) {
         text.push_str(&nudge);
     }
@@ -1248,13 +1275,16 @@ fn opencode_prompt(cwd: &std::path::Path, a: &Args) {
 /// at all otherwise: custody, the lane's other session and the nudge, each
 /// told once. Empty when there is nothing to say.
 fn turn_text(cwd: &std::path::Path, a: &Args) -> String {
-    let strict = load_strict(cwd);
+    let (strict, plain) = load_once(cwd);
+    if finished(&strict, &plain) {
+        return String::new();
+    }
     let mut text = reconciliation_text_with(cwd, strict.as_ref());
     if let Some(notice) = collision_notice(HookInput::read(a).session.as_deref(), cwd, true, true) {
         text.push_str(&notice);
         text.push('\n');
     }
-    let loaded = strict.or_else(|| load_plain(cwd));
+    let loaded = strict.or(plain);
     if let Some(nudge) = prompt_text_for(loaded.as_ref(), a) {
         text.push_str(&nudge);
     }
@@ -1331,6 +1361,26 @@ fn load_plain(cwd: &std::path::Path) -> Option<Loaded> {
     let located = crate::store::locate(cwd).ok()??;
     let store = crate::store::Store::open(located.root.clone()).ok()?;
     load_with(located, &store)
+}
+
+/// [`load_strict`], and [`load_plain`] only where the strict open refused:
+/// the one load a prompt answers from, read before anything is said.
+fn load_once(cwd: &std::path::Path) -> (Option<Loaded>, Option<Loaded>) {
+    let strict = load_strict(cwd);
+    let plain = if strict.is_none() {
+        load_plain(cwd)
+    } else {
+        None
+    };
+    (strict, plain)
+}
+
+/// Whether the lane the prompt answers for is finished (`d4462`): then it
+/// says nothing at all, like every other hook of a finished lane.
+fn finished(strict: &Option<Loaded>, plain: &Option<Loaded>) -> bool {
+    strict.as_ref().or(plain.as_ref()).is_some_and(|l| {
+        crate::ops::lane_finished_on(l.located.finished(), &l.tree, &l.lane).is_some()
+    })
 }
 
 fn load_with(located: crate::store::Located, store: &crate::store::Store) -> Option<Loaded> {

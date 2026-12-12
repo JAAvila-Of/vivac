@@ -843,6 +843,15 @@ pub struct Located {
     pub visited: Option<PathBuf>,
 }
 
+impl Located {
+    /// The day this folder's own `.vivac/lane` says its lane was finished.
+    /// Only the folder's half: the tree's own record is the other, and
+    /// either one is enough for a finished lane to stop writing.
+    pub fn finished(&self) -> Option<&str> {
+        self.lane.as_ref().and_then(|l| l.finished.as_deref())
+    }
+}
+
 /// Resolves `from_dir` to the tree it belongs to and the lane it is.
 ///
 /// Walks up looking for a `.vivac/`, the same walk `find_root` always did,
