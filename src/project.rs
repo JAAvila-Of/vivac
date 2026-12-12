@@ -1264,6 +1264,7 @@ mod tests {
                 version: 1,
                 id: "01mLANE".to_string(),
                 project: String::new(),
+                finished: None,
             }),
             worktree: None,
             visited: None,

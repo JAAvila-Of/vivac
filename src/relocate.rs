@@ -794,6 +794,7 @@ fn write_origin_bookkeeping(
             version: 1,
             id: stays_lane.to_string(),
             project: first_event_id,
+            finished: None,
         },
     )?;
     std::fs::rename(
@@ -913,6 +914,7 @@ fn write_claim_and_declaration(
             version: 1,
             id: own_id.clone(),
             project: first_event_id.to_string(),
+            finished: None,
         },
     )?;
 

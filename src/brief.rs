@@ -611,6 +611,12 @@ fn no_focus_block(a: &Tree) -> Vec<String> {
     v
 }
 
+/// The whole brief of a session opened in a finished lane, and the refusal
+/// of every write from its folder: one line, the day and the way back.
+pub fn finished_line(date: &str) -> String {
+    format!("This lane was finished on {date}. To work in it again:  vivac lane reopen")
+}
+
 pub fn brief(a: &Tree, root: &Path, lane_dir: &Path, args: &Args, project: &str) -> R {
     let text = to_text(a, root, lane_dir, args, project, false)?;
     print!("{}", style_text(&text));
@@ -1074,7 +1080,8 @@ pub(crate) struct LaneFocus<'t> {
 }
 
 /// Every lane with something on its own stack to name (`t594` §5.3 and
-/// §5.5 alike).
+/// §5.5 alike). A finished lane is left out: its stack is the work it
+/// closed, and no lane works there any more.
 ///
 /// `[]` covers a tree with one lane that has never written here itself,
 /// and every lane whose only events were declaring itself or moving a
@@ -1085,6 +1092,7 @@ pub(crate) struct LaneFocus<'t> {
 pub(crate) fn lanes_with_a_stack(a: &Tree) -> Vec<LaneFocus<'_>> {
     a.lanes
         .iter()
+        .filter(|(_, s)| s.finished.is_none())
         .filter_map(|(id, s)| {
             let focus = a.node_by_num(*s.stack.last()?)?;
             Some(LaneFocus {
@@ -1345,6 +1353,14 @@ const CAPTURE_SEAMS: &[(&str, &str, &[&str], &str)] = &[
         "vivac_pop  outcome",
         &["and again if that settles the node it returns to"],
         "vivac_pop",
+    ),
+    // `d4463`: finishing a lane closes many nodes at once, so it is a
+    // command the person sees, run in two steps and never over MCP.
+    (
+        "a lane is finished",
+        "vivac lane finish  show the list; --yes <code> on yes",
+        &[],
+        "vivac lane finish",
     ),
 ];
 
@@ -2040,6 +2056,61 @@ fn emit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A lane finished from its own folder signs the finish itself, so it is
+    /// the last to write: it still names neither the focus nor a lane.
+    #[test]
+    fn a_finished_lane_is_no_lane_with_a_stack_and_never_the_last_writer() {
+        use crate::event::{Body, Event, Kind};
+        let mut events = Vec::new();
+        let mut push = |lane: &str, payload: Body| {
+            let seq = events.len() as u64 + 1;
+            events.push(Event {
+                seq,
+                id: format!("e{seq}"),
+                ts: "2026-12-11T10:00:00Z".to_string(),
+                actor: "a".to_string(),
+                lane: lane.to_string(),
+                payload,
+            });
+        };
+        for (lane, num) in [("lane-a", 1), ("lane-b", 2)] {
+            push(
+                lane,
+                Body::NodeCreated {
+                    node: format!("n{num}"),
+                    num,
+                    kind: Kind::Task,
+                    title: format!("node {num}"),
+                    why: "needed".to_string(),
+                    parent: None,
+                    blocks: false,
+                    refs: vec![],
+                    governs: vec![],
+                    arms: vec![],
+                    against: None,
+                },
+            );
+            push(
+                lane,
+                Body::Pushed {
+                    node: format!("n{num}"),
+                },
+            );
+        }
+        push(
+            "lane-b",
+            Body::LaneFinished {
+                lane: "lane-b".to_string(),
+                closed: vec!["n2".to_string()],
+            },
+        );
+        let tree = crate::model::fold(&events, 0);
+
+        let lanes: Vec<&str> = lanes_with_a_stack(&tree).iter().map(|l| l.id).collect();
+        assert_eq!(lanes, vec!["lane-a"]);
+        assert_eq!(last_writer(&tree).map(|l| l.id), Some("lane-a"));
+    }
 
     /// `d923`: the unit is the coarsest one that still tells stops apart,
     /// and under a minute there is no age at all.

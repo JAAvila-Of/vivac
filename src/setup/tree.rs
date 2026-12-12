@@ -754,6 +754,7 @@ fn write_lane_inner(roots: &super::Roots, plan: &LanePlan) -> Result<(), Failure
             version: 1,
             id: plan.lane_id.clone(),
             project,
+            finished: None,
         };
         crate::lane::write(&roots.here.join(crate::store::DIR), &lane)?;
     }

@@ -86,7 +86,7 @@ fn state_suffix_styled(stream: Stream, n: &Node) -> String {
         State::Done => style::good(stream, &suffix),
         State::Suspended => style::change(stream, &suffix),
         State::Abandoned => style::gone(stream, &suffix),
-        State::Superseded => style::dim(stream, &suffix),
+        State::Superseded | State::WithLane => style::dim(stream, &suffix),
     }
 }
 
@@ -2634,13 +2634,18 @@ pub fn stack(a: &Tree, root: &Path, args: &Args) -> R {
 /// all.
 fn stack_lanes(a: &Tree, root: &Path, args: &Args, ag: &Aggregates) -> R {
     let mut rows = crate::brief::all_lanes(a);
+    // A finished lane reads `finished <date>` and sorts after every active
+    // one, whether or not its folder is still there.
+    let finished_on = |id: &str| a.lanes.get(id).and_then(|s| s.finished.as_deref());
     rows.sort_by(|x, y| {
-        // A lane with a front sorts before one without, regardless of
-        // `seq` or name: `bool`'s own order puts `false` (has a front)
-        // ahead of `true` (does not).
-        x.focus
-            .is_none()
-            .cmp(&y.focus.is_none())
+        // A finished lane sorts after every active one, then a lane with a
+        // front sorts before one without, regardless of `seq` or name:
+        // `bool`'s own order puts `false` (not finished, has a front) ahead
+        // of `true` (finished, has none).
+        finished_on(x.id)
+            .is_some()
+            .cmp(&finished_on(y.id).is_some())
+            .then_with(|| x.focus.is_none().cmp(&y.focus.is_none()))
             .then_with(|| match (x.focus, y.focus) {
                 (Some(_), Some(_)) => y.seq.cmp(&x.seq).then_with(|| x.id.cmp(y.id)),
                 _ => x.name.cmp(y.name),
@@ -2663,6 +2668,7 @@ fn stack_lanes(a: &Tree, root: &Path, args: &Args, ag: &Aggregates) -> R {
                         None => serde_json::Value::Null,
                     },
                     "folder_gone": gone.iter().any(|g| g == r.id),
+                    "finished": finished_on(r.id),
                 }))
                 .collect::<Vec<_>>(),
         }));
@@ -2680,7 +2686,9 @@ fn stack_lanes(a: &Tree, root: &Path, args: &Args, ag: &Aggregates) -> R {
     // stays fixed still gains the alias's own kind colour, and the two
     // tails that are not a lane's own data.
     for r in &rows {
-        let tail = if gone.iter().any(|g| g == r.id) {
+        let tail = if let Some(date) = finished_on(r.id) {
+            style::dim(out, &format!("  finished {date}"))
+        } else if gone.iter().any(|g| g == r.id) {
             style::dim(out, "  (folder gone)")
         } else {
             String::new()

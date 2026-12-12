@@ -132,7 +132,11 @@ const MAGIC: u64 = u64::from_le_bytes(*b"vivacIDX");
 // start and its last capture, written last, as a presence byte and a string
 // each: what the prompt hook's clock reads instead of the whole log. A
 // version-25 lane record ends where they begin, so it is refused.
-const FORMAT_VERSION: u32 = 26;
+// Version 27 widens each lane record with whether the lane is finished, the
+// date it finished, and the ids of the nodes that finished with it, written
+// last. A version-26 lane record ends where they begin, so it is refused
+// rather than read as a lane nobody finished.
+const FORMAT_VERSION: u32 = 27;
 const ULID_LEN: usize = 26;
 const SPAN_LEN: usize = 8;
 const FLAG_RECORD_LEN: usize = 1 + SPAN_LEN;
@@ -1013,6 +1017,7 @@ fn state_to_u8(s: State) -> u8 {
         State::Suspended => 2,
         State::Abandoned => 3,
         State::Superseded => 4,
+        State::WithLane => 5,
     }
 }
 
@@ -1023,6 +1028,7 @@ fn u8_to_state(b: u8) -> Option<State> {
         2 => State::Suspended,
         3 => State::Abandoned,
         4 => State::Superseded,
+        5 => State::WithLane,
         _ => return None,
     })
 }
@@ -1537,6 +1543,12 @@ fn write_lane(buf: &mut Vec<u8>, key: &str, s: &LaneState) {
         write_bool(buf, instant.is_some());
         write_str(buf, instant.as_deref().unwrap_or(""));
     }
+    write_bool(buf, s.finished.is_some());
+    write_str(buf, s.finished.as_deref().unwrap_or(""));
+    write_u32(buf, s.finished_nodes.len() as u32);
+    for node in &s.finished_nodes {
+        write_str(buf, node);
+    }
 }
 
 fn parse_lanes(bytes: &[u8], header: &Header) -> Option<BTreeMap<String, LaneState>> {
@@ -1586,6 +1598,14 @@ fn parse_lanes(bytes: &[u8], header: &Header) -> Option<BTreeMap<String, LaneSta
             *instant = present.then_some(text);
         }
         let [last_session_start, last_capture] = instants;
+        let finished_present = c.bool_()?;
+        let finished_text = c.str()?;
+        let finished = finished_present.then_some(finished_text);
+        let finished_count = c.u32()?;
+        let mut finished_nodes = Vec::with_capacity(finished_count as usize);
+        for _ in 0..finished_count {
+            finished_nodes.push(c.str()?);
+        }
         out.insert(
             key,
             LaneState {
@@ -1612,6 +1632,8 @@ fn parse_lanes(bytes: &[u8], header: &Header) -> Option<BTreeMap<String, LaneSta
                 written,
                 last_session_start,
                 last_capture,
+                finished,
+                finished_nodes,
             },
         );
     }
@@ -3854,6 +3876,25 @@ mod tests {
             .lanes
             .values()
             .any(|s| s.last_session_start.is_some() && s.last_capture.is_some()));
+    }
+
+    #[test]
+    fn a_finished_lane_round_trips_through_encode() {
+        let mut tree = Tree::default();
+        tree.apply(
+            1,
+            "2026-12-11T10:00:00Z",
+            "b",
+            &Body::LaneFinished {
+                lane: "b".to_string(),
+                closed: vec!["n1".to_string(), "n2".to_string()],
+            },
+        );
+        let bytes = encode(&tree, 0, 0, 0, None);
+        let header = Header::parse(&bytes).unwrap();
+        let loaded = build_tree(&bytes, &header).unwrap();
+        assert_eq!(loaded.lanes["b"].finished.as_deref(), Some("2026-12-11"));
+        assert_eq!(loaded.lanes["b"].finished_nodes, vec!["n1", "n2"]);
     }
 
     #[test]

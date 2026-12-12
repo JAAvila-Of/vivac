@@ -952,6 +952,7 @@ fn restore_checked(
                 version: 1,
                 id: lane.clone(),
                 project: identity.clone(),
+                finished: None,
             })
             .map_err(|_| refused("cannot encode lane identity."))?;
             write_bytes(stage, &relative, &marker)?;
@@ -1405,6 +1406,7 @@ mod tests {
                 version: 1,
                 id: "main".into(),
                 project: identity.into(),
+                finished: None,
             }),
             worktree: None,
             visited: None,

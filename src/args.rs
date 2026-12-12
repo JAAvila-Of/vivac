@@ -62,6 +62,9 @@ pub struct Args {
     /// forgotten one into a silent write -- but the refusal can then say
     /// how a value that starts with `--` is passed.
     emptied: Vec<(String, String)>,
+    /// Each switch paired with the index of the positional typed right
+    /// after it, when the next word is one. See `positional_after`.
+    followed: Vec<(String, usize)>,
 }
 
 impl Args {
@@ -82,6 +85,9 @@ impl Args {
                         )));
                     }
                     a.opts.entry(k.to_string()).or_default();
+                    if v.get(i + 1).is_some_and(|n| !n.starts_with("--")) {
+                        a.followed.push((k.to_string(), a.positionals.len()));
+                    }
                 } else {
                     let val = inline.or_else(|| {
                         v.get(i + 1).filter(|n| !n.starts_with("--")).map(|n| {
@@ -157,6 +163,18 @@ impl Args {
                 k.split_once('=').map_or(k, |(k, _)| k) == unknown
             })
             .map(|(flag, word)| (flag.as_str(), word.as_str()))
+    }
+
+    /// The index of the positional typed right after `--switch`, if one was.
+    /// The switch still takes no value -- the word stays a positional, as
+    /// `SWITCHES` requires -- but a command that reads it as the switch's own
+    /// word can ask where it is: `lane finish --yes <code>`.
+    pub fn positional_after(&self, switch: &str) -> Option<usize> {
+        self.followed
+            .iter()
+            .rev()
+            .find(|(k, _)| k == switch)
+            .map(|&(_, at)| at)
     }
 
     /// Positionals beyond the ones the command takes.
@@ -316,6 +334,18 @@ mod tests {
         assert!(a.has("yes"));
         assert_eq!(a.opt("yes"), None);
         assert_eq!(a.positional(0), Some("claude-code"));
+    }
+
+    /// `lane finish --yes <code>`: the code stays a positional, and the
+    /// command can still tell which one followed `--yes`.
+    #[test]
+    fn the_word_after_a_switch_can_be_found_and_stays_a_positional() {
+        let a = p("finish docs --yes 0123abcd");
+        assert_eq!(a.opt("yes"), None);
+        assert_eq!(a.positional_after("yes"), Some(2));
+        assert_eq!(a.positional(2), Some("0123abcd"));
+        assert_eq!(p("finish --yes").positional_after("yes"), None);
+        assert_eq!(p("finish --yes --json").positional_after("yes"), None);
     }
 
     /// `f632`, the same shape as `f556` above: `--new-tree` never takes a

@@ -31,11 +31,19 @@ pub const MAIN: &str = "main";
 
 const VERSION: u32 = 1;
 
+/// The version of a lane file that says its lane was finished. Written
+/// only then, so a vivac that does not know finished lanes refuses that
+/// folder rather than writing from it.
+const FINISHED_VERSION: u32 = 2;
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Lane {
     pub version: u32,
     pub id: String,
     pub project: String,
+    /// The date the lane was finished, while it stays finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished: Option<String>,
 }
 
 /// A fresh id for a lane. As opaque as any other id this crate mints.
@@ -119,7 +127,7 @@ fn unreadable_lane(error: impl std::fmt::Display) -> Failure {
 /// `store.rs`.
 fn check_lane_version(version: Option<&serde_json::Value>) -> Result<(), Failure> {
     if let Some(other) = version.and_then(|v| v.as_u64()) {
-        if other != VERSION as u64 {
+        if other != VERSION as u64 && other != FINISHED_VERSION as u64 {
             return Err(Failure::newer_vivac(format!(
                 "This tree was written by a newer vivac: .vivac/lane has version {other}, \
                  which this version does not know. Update vivac to read it. A session or \
@@ -178,8 +186,21 @@ fn write_in_place(vivac_dir: &Path, lane: &Lane) -> std::io::Result<()> {
 /// `vivac_dir/lane`, replaced whole: a temporary sibling *file*, named with
 /// a ULID so two writers never collide, then a rename over the real one. A
 /// process that dies between the two leaves the old file exactly as it was.
+///
+/// The version written follows `finished`, whatever `lane.version` says.
 fn write_lane_file(vivac_dir: &Path, lane: &Lane) -> std::io::Result<()> {
-    let mut bytes = serde_json::to_string_pretty(lane)?.into_bytes();
+    let version = if lane.finished.is_some() {
+        FINISHED_VERSION
+    } else {
+        VERSION
+    };
+    let lane = Lane {
+        version,
+        id: lane.id.clone(),
+        project: lane.project.clone(),
+        finished: lane.finished.clone(),
+    };
+    let mut bytes = serde_json::to_string_pretty(&lane)?.into_bytes();
     bytes.push(b'\n');
     let tmp = vivac_dir.join(format!("{FILE}.{}.tmp", crate::id::ulid()));
     crate::store::replace_whole(&vivac_dir.join(FILE), &tmp, &bytes)
@@ -203,6 +224,7 @@ mod tests {
             version: 1,
             id: "01M2AAAAAAAAAAAAAAAAAAAAAA".into(),
             project: "01M1BBBBBBBBBBBBBBBBBBBBBB".into(),
+            finished: None,
         };
         write(&dir, &l).unwrap();
         let back = read(&dir).unwrap().unwrap();
@@ -223,12 +245,37 @@ mod tests {
         let dir = temp_vivac("newer");
         std::fs::write(
             dir.join(FILE),
-            br#"{"version":2,"id":"01M2","project":"01M1"}"#,
+            br#"{"version":3,"id":"01M2","project":"01M1"}"#,
         )
         .unwrap();
         let e = read(&dir).unwrap_err();
         assert_eq!(e.code(), 5);
         assert!(e.message().contains("newer vivac"), "{}", e.message());
+        std::fs::remove_dir_all(dir.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn a_finished_lane_is_written_as_version_two_and_read_back() {
+        let dir = temp_vivac("finished");
+        let mut l = Lane {
+            version: 1,
+            id: "01A".into(),
+            project: "01P".into(),
+            finished: Some("2026-12-11".into()),
+        };
+        write(&dir, &l).unwrap();
+        let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["version"], 2, "{text}");
+        let back = read(&dir).unwrap().unwrap();
+        assert_eq!(back.finished.as_deref(), Some("2026-12-11"));
+
+        l.finished = None;
+        write(&dir, &l).unwrap();
+        let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["version"], 1, "{text}");
+        assert!(v.get("finished").is_none(), "{text}");
         std::fs::remove_dir_all(dir.parent().unwrap()).ok();
     }
 
@@ -241,12 +288,14 @@ mod tests {
             version: 1,
             id: "01A".into(),
             project: "01P".into(),
+            finished: None,
         };
         write(&dir, &first).unwrap();
         let second = Lane {
             version: 1,
             id: "01B".into(),
             project: "01P".into(),
+            finished: None,
         };
         write(&dir, &second).unwrap();
         assert_eq!(read(&dir).unwrap().unwrap().id, "01B");
@@ -271,6 +320,7 @@ mod tests {
                 version: 1,
                 id: "01A".into(),
                 project: "01P".into(),
+                finished: None,
             },
         )
         .unwrap();
@@ -294,6 +344,7 @@ mod tests {
                 version: 1,
                 id: "01A".into(),
                 project: "01P".into(),
+                finished: None,
             },
         )
         .unwrap();
@@ -374,6 +425,7 @@ mod tests {
                     version: 1,
                     id: "01A".into(),
                     project: "01P".into(),
+                    finished: None,
                 };
                 write(&dir, &lane).unwrap();
                 stop.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -401,6 +453,7 @@ mod tests {
             version: 1,
             id: "01A".into(),
             project: "01P".into(),
+            finished: None,
         };
         write(&dir, &l).unwrap();
         assert_eq!(read(&dir).unwrap().unwrap().id, "01A");
@@ -426,6 +479,7 @@ mod tests {
             version: 1,
             id: "01A".into(),
             project: "01P".into(),
+            finished: None,
         };
         write(&dir, &l).unwrap();
         assert_eq!(read(&dir).unwrap().unwrap().id, "01A");

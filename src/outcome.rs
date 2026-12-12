@@ -547,21 +547,48 @@ fn norms_lines(out: &mut Vec<String>, norms: &[NormRow]) {
     }
 }
 
-fn expiring_norms_lines(out: &mut Vec<String>, norms: &[NormRow], form: Form) {
+/// The CLI's lines for norms that stop reaching sessions, the block `pop` and
+/// `done` print, laid out for `lane finish`'s own list: before the finish
+/// they only would (`closed` false), after it they do.
+pub(crate) fn expiring_norms_text(norms: &[NormRow], closed: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    expiring_norms_lines(&mut out, norms, Form::Cli, "  ", "      ", closed);
+    out
+}
+
+/// Where `pop` and `done` have always put the block, under the line of what
+/// closed.
+const POP_MARGIN: &str = "        ";
+const POP_ROW_MARGIN: &str = "          ";
+
+/// `margin` is where the heading and the closing command start, and
+/// `row_margin` where each norm does.
+fn expiring_norms_lines(
+    out: &mut Vec<String>,
+    norms: &[NormRow],
+    form: Form,
+    margin: &str,
+    row_margin: &str,
+    closed: bool,
+) {
     let Some(first) = norms.first() else {
         return;
     };
-    out.push("        norms of this work, which stop reaching sessions now:".to_string());
+    out.push(if closed {
+        format!("{margin}norms of this work, which stop reaching sessions now:")
+    } else {
+        format!("{margin}norms of this work, which would stop reaching sessions:")
+    });
     for n in norms {
-        out.push(format!("          {:<6} {}", n.alias, n.title));
+        out.push(format!("{row_margin}{:<6} {}", n.alias, n.title));
     }
     out.push(match form {
         Form::Cli => format!(
-            "        one that holds for the whole project:  vivac add \"<title>\" --type constraint --root --supersedes {}",
+            "{margin}one that holds for the whole project:  vivac add \"<title>\" --type constraint --root --supersedes {}",
             first.alias
         ),
         Form::Tools => format!(
-            "        one that holds for the whole project:  vivac_add  title, type: constraint, root: true, supersedes: {}",
+            "{margin}one that holds for the whole project:  vivac_add  title, type: constraint, root: true, supersedes: {}",
             first.alias
         ),
     });
@@ -678,7 +705,14 @@ fn text_in(o: &Outcome, form: Form) -> String {
         } => {
             closed_lines(&mut lines, closed);
             left_open_lines(&mut lines, left_open, form);
-            expiring_norms_lines(&mut lines, expiring_norms, form);
+            expiring_norms_lines(
+                &mut lines,
+                expiring_norms,
+                form,
+                POP_MARGIN,
+                POP_ROW_MARGIN,
+                true,
+            );
             match parent {
                 Some(p) => {
                     lines.push(format!("  back to {}  {}", p.alias, p.title));
@@ -699,7 +733,14 @@ fn text_in(o: &Outcome, form: Form) -> String {
         } => {
             closed_lines(&mut lines, closed);
             left_open_lines(&mut lines, left_open, form);
-            expiring_norms_lines(&mut lines, expiring_norms, form);
+            expiring_norms_lines(
+                &mut lines,
+                expiring_norms,
+                form,
+                POP_MARGIN,
+                POP_ROW_MARGIN,
+                true,
+            );
             asks_for_next_lines(&mut lines, asks_for_next, form);
         }
         Outcome::Added {

@@ -1055,6 +1055,7 @@ fn current_capture_policy(ctx: &Ctx) -> Result<CapturePolicy, Failure> {
 fn artifact_policy(ctx: &Ctx, args: &Args) -> Result<Value, Failure> {
     let mut current = Store::open_strict(ctx.store.root.clone())?;
     let changed = if let Some(value) = args.opt("allow-insecure-artifacts") {
+        ctx.refuse_finished()?;
         let enabled = match value {
             "true" | "1" => true,
             "false" | "0" => false,
@@ -1187,6 +1188,8 @@ fn with_inspection(body: Body, inspection: Option<Inspection>) -> Body {
 }
 
 fn prepare_capture(ctx: &Ctx, args: &Args) -> Result<CapturePlan, Failure> {
+    // Ahead of the bytes, which are kept before the lock is taken.
+    ctx.refuse_finished()?;
     // Resident contexts must not retain permission after the person disables it.
     let policy = current_capture_policy(ctx)?;
     let description = normalize_description(required(args, "description")?)?;
@@ -2781,6 +2784,7 @@ mod tests {
                 version: 1,
                 id: crate::lane::new_id(),
                 project,
+                finished: None,
             },
         )
         .unwrap();
@@ -2957,6 +2961,7 @@ mod tests {
                     version: 1,
                     id: lane.clone(),
                     project: project_id.clone(),
+                    finished: None,
                 },
             )
             .unwrap();
@@ -3057,6 +3062,7 @@ mod tests {
                 version: 1,
                 id: lane.clone(),
                 project: project_id.clone(),
+                finished: None,
             },
         )
         .unwrap();
