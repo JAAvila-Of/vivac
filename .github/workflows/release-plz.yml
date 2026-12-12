@@ -62,38 +62,42 @@ jobs:
           command: release-pr
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      # The probe launcher is a workspace of its own and depends on team-core by
-      # path, so its lock names team-core's version. release-plz raises that
-      # version and updates only the root lock, and `linux-custody-probe` builds
-      # the launcher with `--locked`: three release pull requests in a row came
-      # up red until somebody fixed the lock by hand.
+      # The probe launcher and the key writer that builds on it are each a
+      # workspace of its own and reach team-core by path, so each lock names
+      # team-core's version. release-plz raises that version and updates only
+      # the root lock, and CI builds both with `--locked`: three release pull
+      # requests in a row came up red until somebody fixed the launcher's lock
+      # by hand.
       #
-      # `cargo update -p` moves that one line and keeps every other pin, and the
-      # commit goes through the contents API, so no credential is written to
-      # disk. Whoever changes the version on the release branch by hand runs the
-      # same `cargo update` and commits it with the change.
-      - name: Follow team-core in the probe launcher's lock
+      # `cargo update -p` moves that one line and keeps every other pin, and
+      # each commit goes through the contents API, so no credential is written
+      # to disk. Whoever changes the version on the release branch by hand runs
+      # the same `cargo update` and commits it with the change.
+      - name: Follow team-core in the probes' locks
         if: steps.release-pr.outputs.prs_created == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR: ${{ steps.release-pr.outputs.pr }}
-          LAUNCHER: tools/native-key-store-probe/review/rust-launcher
+          PROBES: tools/native-key-store-probe/review
         run: |
           set -euo pipefail
           branch=$(jq -er '.head_branch' <<< "$PR")
           git fetch --no-tags origin "refs/heads/$branch"
           git checkout --detach FETCH_HEAD
-          cargo update --manifest-path "$LAUNCHER/Cargo.toml" -p vivac-team-core
-          if git diff --quiet -- "$LAUNCHER/Cargo.lock"; then
-            exit 0
-          fi
           version=$(cargo pkgid --manifest-path crates/team-core/Cargo.toml)
           version=${version##*@}
-          gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/$LAUNCHER/Cargo.lock" \
-            -f message="build(probe): follow team-core to $version in the launcher lock" \
-            -f content="$(base64 -w0 "$LAUNCHER/Cargo.lock")" \
-            -f sha="$(git rev-parse "FETCH_HEAD:$LAUNCHER/Cargo.lock")" \
-            -f branch="$branch"
+          for probe in launcher:rust-launcher writer:openssh-writer; do
+            lock="$PROBES/${probe#*:}/Cargo.lock"
+            cargo update --manifest-path "$PROBES/${probe#*:}/Cargo.toml" -p vivac-team-core
+            if git diff --quiet -- "$lock"; then
+              continue
+            fi
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/$lock" \
+              -f message="build(probe): follow team-core to $version in the ${probe%%:*} lock" \
+              -f content="$(base64 -w0 "$lock")" \
+              -f sha="$(git rev-parse "FETCH_HEAD:$lock")" \
+              -f branch="$branch"
+          done
 
   release:
     if: github.ref == 'refs/heads/main'
