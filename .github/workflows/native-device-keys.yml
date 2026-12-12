@@ -208,7 +208,7 @@ jobs:
           mkdir -m 0700 "$RUNNER_TEMP/lifecycle-reports"
           docker run --rm --read-only --network none --cap-drop ALL \
             --user "$probe_uid:$probe_gid" --security-opt no-new-privileges \
-            --ulimit core=0 --cpus=2 --memory=512m --pids-limit=128 \
+            --ulimit core=0 --cpus=2 --memory=512m --memory-swap=512m --pids-limit=128 \
             --tmpfs "/tmp:rw,nosuid,nodev,mode=0700,uid=$probe_uid,gid=$probe_gid,size=128m" \
             --mount "type=bind,source=$GITHUB_WORKSPACE/tools/native-key-store-probe/review,target=/probe,readonly" \
             --mount "type=bind,source=$RUNNER_TEMP/openssh-writer-target,target=/writer,readonly" \
