@@ -447,6 +447,9 @@ const USAGE: &str = r#"vivac - provenance of work
     vivac setup opencode [--dry-run] [--yes] [--undo]
                                               write what OpenCode needs here:
                                               a plugin, the MCP server, a skill
+    vivac setup --refresh [--dry-run]         bring every setup on this
+                                              machine up to this version,
+                                              after one question
     vivac relocate <destination> [--lane-name <name>]
                                               move the tree there, run from the
                                               folder that holds it; this one
@@ -461,7 +464,9 @@ const USAGE: &str = r#"vivac - provenance of work
     vivac update                              how this vivac was installed
                                               and the command to replace
                                               it; on Windows, sets the
-                                              running copy aside first
+                                              running copy aside first,
+                                              and offers the setup the
+                                              new version needs
     vivac import <tree.json>                  bring in a tree from the spike
     vivac backup create <new-directory> [--lane-root <id>=<directory>] [--json]
                                               make a private local recovery copy
@@ -1063,6 +1068,7 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
             "lane-name",
             "name",
             "user",
+            "refresh",
         ],
         "relocate" => &["lane-name"],
         // `--yes` here is followed by the code the list printed

@@ -26,6 +26,7 @@ mod init;
 pub mod json;
 mod local_sources;
 mod opencode;
+mod refresh;
 // Setup activation is withheld until native opening safety is verified.
 #[allow(dead_code)]
 mod opening_bundle;
@@ -61,6 +62,43 @@ impl Harness {
             Self::Antigravity => "antigravity",
             Self::Opencode => "opencode",
         }
+    }
+
+    /// The harness a word of [`HARNESSES`] names.
+    pub(super) fn from_word(word: &str) -> Option<Harness> {
+        match word {
+            "claude-code" => Some(Self::ClaudeCode),
+            "codex" => Some(Self::Codex),
+            "antigravity" => Some(Self::Antigravity),
+            "opencode" => Some(Self::Opencode),
+            _ => None,
+        }
+    }
+}
+
+/// What a setup run would do in one place, read without writing anything:
+/// the answer of the same read each `apply` makes before it decides.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Pending {
+    /// Everything setup writes is there as this version writes it.
+    Current,
+    /// Setup would add or replace something.
+    Writes,
+    /// Something is there that setup did not write, and it refuses.
+    Conflict,
+}
+
+/// Turns what an `apply` reads into a [`Pending`]: a refusal that names a
+/// conflict is `Conflict`, any other failure is still a failure.
+pub(super) fn pending_of<T>(
+    read: Result<T, Failure>,
+    nothing_to_write: impl FnOnce(&T) -> bool,
+) -> Result<Pending, Failure> {
+    match read {
+        Ok(found) if nothing_to_write(&found) => Ok(Pending::Current),
+        Ok(_) => Ok(Pending::Writes),
+        Err(Failure::Model(_)) => Ok(Pending::Conflict),
+        Err(other) => Err(other),
     }
 }
 
@@ -128,7 +166,50 @@ fn moved_to_init_tombstone(a: &Args, h: Harness) -> Option<Failure> {
     Some(Failure::Usage(message))
 }
 
+thread_local! {
+    static IN_REFRESH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the setup now running is one `--refresh` applies. Only
+/// [`during_refresh`] sets it, so no flag on the command line can.
+fn in_refresh() -> bool {
+    IN_REFRESH.with(std::cell::Cell::get)
+}
+
+/// Runs `run` with every setup in it knowing `--refresh` called it: each
+/// then says what it did and leaves out the text meant for a first run.
+fn during_refresh<T>(run: impl FnOnce() -> T) -> T {
+    let before = IN_REFRESH.with(|state| state.replace(true));
+    let result = run();
+    IN_REFRESH.with(|state| state.set(before));
+    result
+}
+
+/// `text`, unless `--refresh` is applying this setup: what follows a first
+/// setup, such as advice and notices, is not repeated for a place that
+/// already had one.
+pub(super) fn first_run_text(text: impl FnOnce() -> String) -> String {
+    if in_refresh() {
+        String::new()
+    } else {
+        text()
+    }
+}
+
+/// The closing of a setup that wrote: its own `first` line always, and the
+/// `rest` paragraphs only on a first run, joined by one blank line.
+pub(super) fn written_paragraphs(first: String, rest: impl FnOnce() -> Vec<String>) -> String {
+    let mut paragraphs = vec![first];
+    if !in_refresh() {
+        paragraphs.extend(rest());
+    }
+    paragraphs.join("\n\n")
+}
+
 pub fn dispatch(cwd: &Path, a: &Args) -> Result<i32, Failure> {
+    if a.has("refresh") {
+        return refresh::run(cwd, a);
+    }
     if a.has("dry-run") && a.has("yes") {
         return Err(Failure::usage(
             "--dry-run writes nothing, so there is nothing for --yes to confirm.\n\n  \
@@ -181,6 +262,7 @@ pub fn dispatch(cwd: &Path, a: &Args) -> Result<i32, Failure> {
     }?;
     // Custom agents are the ones a harness keeps in its own files.
     if code == 0
+        && !in_refresh()
         && !a.has("undo")
         && !a.has("dry-run")
         && doctor::configured(cwd, h.word())
@@ -1233,5 +1315,24 @@ mod tests {
         );
         assert!(!message.contains("only other copy"), "{message}");
         assert!(!message.contains("keeps no copy"), "{message}");
+    }
+
+    #[test]
+    fn a_refresh_keeps_the_closing_line_and_drops_the_paragraphs_after_it() {
+        let paragraphs = || vec!["one".to_string(), "two".to_string()];
+        assert_eq!(
+            written_paragraphs("Written.".to_string(), paragraphs),
+            "Written.\n\none\n\ntwo"
+        );
+        let during = during_refresh(|| {
+            (
+                in_refresh(),
+                written_paragraphs("Written.".to_string(), paragraphs),
+                first_run_text(|| "advice".to_string()),
+            )
+        });
+        assert_eq!(during, (true, "Written.".to_string(), String::new()));
+        assert!(!in_refresh());
+        assert_eq!(first_run_text(|| "advice".to_string()), "advice");
     }
 }

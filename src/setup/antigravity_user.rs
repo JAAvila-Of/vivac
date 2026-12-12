@@ -100,10 +100,15 @@ fn apply(dir: &Path, a: &Args) -> Result<i32, Failure> {
     super::commit(&g.writes())?;
 
     outln!(
-        "\n{}\n\n{SESSION_PARAGRAPH}\n\n{} {}",
-        style::good(Stream::Out, "Written."),
-        style::bold(Stream::Out, "Undo:"),
-        style::bold(Stream::Out, "vivac setup antigravity --user --undo")
+        "\n{}",
+        super::written_paragraphs(style::good(Stream::Out, "Written."), || vec![
+            SESSION_PARAGRAPH.to_string(),
+            format!(
+                "{} {}",
+                style::bold(Stream::Out, "Undo:"),
+                style::bold(Stream::Out, "vivac setup antigravity --user --undo")
+            ),
+        ])
     );
     print_project_trees();
     Ok(0)

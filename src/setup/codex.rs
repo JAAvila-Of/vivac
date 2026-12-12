@@ -484,7 +484,7 @@ pub(super) struct Place {
     removes_emptied_files: bool,
 }
 
-const PROJECT: Place = Place {
+pub(super) const PROJECT: Place = Place {
     config: CONFIG_LABEL,
     hooks: HOOKS_LABEL,
     skill: SKILL_LABEL,
@@ -764,6 +764,11 @@ pub(super) fn inspect(here: &Path, place: &Place) -> Result<Inspection, Failure>
     })
 }
 
+/// What a setup run would do in `here`, written nowhere.
+pub(super) fn pending(here: &Path, place: &Place) -> Result<super::Pending, Failure> {
+    super::pending_of(inspect(here, place), Inspection::nothing_to_write)
+}
+
 impl Inspection {
     fn skill_missing_or_replaceable(&self) -> bool {
         matches!(
@@ -1018,7 +1023,10 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
                 "Nothing to write: this project is already set up."
             )
         );
-        print!("{}", super::artifacts_skill::advice(super::Harness::Codex));
+        print!(
+            "{}",
+            super::first_run_text(|| super::artifacts_skill::advice(super::Harness::Codex))
+        );
         return Ok(0);
     }
 
@@ -1047,12 +1055,18 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
 
     print!("\n{}", written_text(here));
     if let Some(paragraph) = claude_only_paragraph(here) {
-        print!("\n{paragraph}\n");
+        print!("{}", super::first_run_text(|| format!("\n{paragraph}\n")));
     }
     // `f790`: the migrate advice moved off `init` and onto the first
     // successful `setup` of a lane that has not brought anything in yet.
-    print!("{}", super::claude_code::migrate_advice(roots));
-    print!("{}", super::artifacts_skill::advice(super::Harness::Codex));
+    print!(
+        "{}",
+        super::first_run_text(|| super::claude_code::migrate_advice(roots))
+    );
+    print!(
+        "{}",
+        super::first_run_text(|| super::artifacts_skill::advice(super::Harness::Codex))
+    );
     Ok(0)
 }
 
@@ -1170,6 +1184,12 @@ pub(super) fn inspect_undo(here: &Path, place: &Place) -> Result<UndoInspection,
         .as_object()
         .is_some_and(|s: &[(String, Value)]| s.is_empty());
     Ok(undo_inspection)
+}
+
+/// Whether `--undo` would find anything of setup's in `here`: the same read
+/// `--undo` makes. `shared` is true while another harness keeps the skills.
+pub(super) fn set_up_in(here: &Path, place: &Place, shared: bool) -> bool {
+    inspect_undo(here, place).is_ok_and(|found| !found.nothing_to_undo(shared))
 }
 
 impl UndoInspection {
@@ -1533,17 +1553,15 @@ const SANDBOX_PARAGRAPH: &str =
      working in this project cannot write to either.";
 
 fn written_text(here: &Path) -> String {
-    format!(
-        "{}\n",
-        [
-            crate::style::good(Stream::Out, "Written."),
+    let closing = super::written_paragraphs(crate::style::good(Stream::Out, "Written."), || {
+        vec![
             FILES_PARAGRAPH.to_string(),
             trusted_paragraph(here),
             hook_paragraph(),
             SANDBOX_PARAGRAPH.to_string(),
         ]
-        .join("\n\n")
-    )
+    });
+    format!("{closing}\n")
 }
 
 /// The instruction files Codex reads on its own, in every folder from the

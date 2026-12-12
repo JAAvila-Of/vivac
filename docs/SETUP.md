@@ -302,6 +302,35 @@ when they are left empty (`{}` and `{"mcpServers": {}}`). `vivac doctor`
 reports a tree with no project files as set up at user level when the hook
 group and the server are intact there.
 
+### Bringing every setup up to date
+
+```sh
+vivac setup --refresh [--dry-run]
+```
+
+A new vivac can write more than the one that set a place up: a hook, a skill,
+a changed server entry. `--refresh` looks at every place this machine has a
+setup in, the user level of Claude Code, Codex and Antigravity and each
+folder the registry knows, and lists the ones the current version would write
+to. A place counts as set up when its `--undo` would find something to take
+off, and what it would write is read the way `vivac setup <harness>` reads it
+before it asks, so the two cannot disagree. It takes no harness, no `--user`
+and no `--undo`.
+
+With a terminal it shows that list, asks once, and on a yes runs the setup of
+each place in its own folder, with `--yes` and `--user` where it applies. A
+failure there is printed and the rest still run. Without a terminal it only
+shows the list, and `--dry-run` shows it and closes there. It refuses `--yes`
+on purpose: it can write in other projects, so it asks a person.
+
+What setup did not write is never touched. A place where setup refuses, an
+edited skill or a server entry of someone else's, is listed apart, with the
+command that shows why, and `--refresh` leaves it as it is.
+
+After `vivac update` installs a newer vivac, or finds it already there, it
+runs `vivac setup --refresh` with the new binary, since only the new one knows
+what it would write.
+
 ## Codex
 
 ```sh

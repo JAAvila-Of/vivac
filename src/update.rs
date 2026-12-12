@@ -21,6 +21,12 @@
 //! archive's -- sets the copy that is running aside first, through
 //! `windows_set_aside` below. On Linux and macOS nothing is set aside:
 //! replacing a running binary already works there.
+//!
+//! Once the install is done, or found to be there already, the new binary
+//! runs as `vivac setup --refresh` (`d4468`): it is the one that
+//! knows what it would write, so it offers the pending setup of the whole
+//! machine in one question. Only this terminal path ever gets there, and
+//! the exit code stays the install's.
 
 use crate::failure::Failure;
 use crate::output::outln;
@@ -736,6 +742,25 @@ fn run_terminal(exe: &Path, dir: &Path, cargo: Option<CargoInstall>) -> Result<(
     }
 }
 
+/// Asks the vivac just installed which setup on this machine it would write
+/// differently, and lets it offer that (`d4468`). The old binary cannot say:
+/// it does not know what the new one writes. Its answer and its question are
+/// its own; what it does or fails to do never changes this command's exit
+/// code, which stays the install's.
+fn offer_setup(exe: &Path) {
+    outln!();
+    crate::output::flush();
+    let launched = Command::new(exe)
+        .args(["setup", "--refresh"])
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .status();
+    if launched.is_err() {
+        outln!("Setup was not checked: run vivac setup --refresh.");
+    }
+}
+
 fn run_terminal_cargo(exe: &Path, dir: &Path, c: &CargoInstall, v: &str) -> Result<(), Failure> {
     let plan_block = format!(
         "{}{}",
@@ -778,6 +803,7 @@ fn run_terminal_cargo(exe: &Path, dir: &Path, c: &CargoInstall, v: &str) -> Resu
                          Nothing was replaced.",
                         c.plan_source
                     );
+                    offer_setup(exe);
                     return Ok(());
                 }
                 Some(new) => outln!("{} vivac {new}.", style::good(Stream::Out, "Installed")),
@@ -792,6 +818,7 @@ fn run_terminal_cargo(exe: &Path, dir: &Path, c: &CargoInstall, v: &str) -> Resu
                 outln!();
                 outln!("{}", still_running_text(still_running));
             }
+            offer_setup(exe);
             outln!();
             outln!(
                 "{} restart the sessions and vivac web you want on {}.",
@@ -838,6 +865,7 @@ fn run_terminal_archive(
                 "Already the newest: the release holds {found}, the same as this \
                  one. Nothing was replaced."
             );
+            offer_setup(exe);
             Ok(())
         }
         ArchiveResult::Replaced {
@@ -858,6 +886,7 @@ fn run_terminal_archive(
                 outln!();
                 outln!("{}", still_running_text(still_running));
             }
+            offer_setup(exe);
             outln!();
             outln!(
                 "{} restart the sessions and vivac web you want on {new_version}.",

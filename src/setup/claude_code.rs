@@ -1002,8 +1002,48 @@ fn guarded_relative(base: &Path, path: &Path) -> Option<String> {
 // declare or lock.
 // ---------------------------------------------------------------------------
 
-fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
-    let here = &roots.here;
+/// Everything one `setup claude-code` run reads before it decides anything:
+/// the three files, the opening bundle and the two shared skills, and the
+/// state of each. Reading writes nothing, so `--refresh` asks it too.
+struct Inspection {
+    bundle: opening_bundle::Plan,
+    paths: Paths,
+    skill_raw: Option<String>,
+    settings: JsonFile,
+    mcp: JsonFile,
+    agents_skill: super::agents_skill::Skill,
+    artifacts_skill: super::agents_skill::Skill,
+    mcp_root: Value,
+    mcp_server_state: McpState,
+    skill_file_state: SkillState,
+    settings_root: Value,
+    needs: HookNeeds,
+}
+
+impl Inspection {
+    fn mcp_missing(&self) -> bool {
+        matches!(self.mcp_server_state, McpState::Missing)
+    }
+
+    fn skill_missing_or_replaceable(&self) -> bool {
+        matches!(
+            self.skill_file_state,
+            SkillState::Missing | SkillState::Replaceable
+        )
+    }
+
+    fn nothing_to_write(&self) -> bool {
+        !self.needs.any_to_write()
+            && !self.mcp_missing()
+            && !self.skill_missing_or_replaceable()
+            && !self.agents_skill.needs_write()
+            && !self.artifacts_skill.needs_write()
+            && self.bundle.outcome == opening_bundle::Outcome::Current
+    }
+}
+
+/// Refuses with every conflict at once, before anything is decided.
+fn inspect(here: &Path) -> Result<Inspection, Failure> {
     let bundle =
         opening_bundle::plan_update(here, &opening_bundle::CATALOG, &opening_bundle::CURRENT)?;
     let paths = paths(here);
@@ -1056,6 +1096,52 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
     }
 
     let settings_root = settings.value.clone().unwrap();
+    let needs = HookNeeds::read(&settings_root)?;
+    Ok(Inspection {
+        bundle,
+        paths,
+        skill_raw,
+        settings,
+        mcp,
+        agents_skill,
+        artifacts_skill,
+        mcp_root,
+        mcp_server_state,
+        skill_file_state,
+        settings_root,
+        needs,
+    })
+}
+
+/// What a `setup claude-code` run would do in `here`, written nowhere.
+pub(super) fn pending(here: &Path) -> Result<super::Pending, Failure> {
+    super::pending_of(inspect(here), Inspection::nothing_to_write)
+}
+
+fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
+    let here = &roots.here;
+    let inspection = inspect(here)?;
+    let nothing_to_write = inspection.nothing_to_write();
+    let mcp_missing = inspection.mcp_missing();
+    let skill_missing_or_replaceable = inspection.skill_missing_or_replaceable();
+    let Inspection {
+        bundle,
+        paths,
+        skill_raw,
+        settings,
+        mcp,
+        agents_skill,
+        artifacts_skill,
+        mcp_root,
+        mcp_server_state,
+        skill_file_state,
+        settings_root,
+        needs,
+    } = inspection;
+    let guard_missing = needs.guard_missing();
+    let stop_missing = needs.stop_missing();
+    let prompt_missing = needs.prompt_missing();
+    let tool_missing = needs.tool_missing();
     let HookNeeds {
         guard_state: guard_hook_state,
         stop_state: stop_hook_state,
@@ -1064,30 +1150,7 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
         legacy: legacy_present,
         session_fallback_missing,
         subagent_fallback_missing,
-    } = HookNeeds::read(&settings_root)?;
-
-    let guard_missing = matches!(guard_hook_state, HookState::Missing);
-    let stop_missing = matches!(stop_hook_state, HookState::Missing);
-    let prompt_missing = matches!(prompt_hook_state, HookState::Missing);
-    let tool_missing = matches!(tool_hook_state, HookState::Missing);
-    let mcp_missing = matches!(mcp_server_state, McpState::Missing);
-    let skill_missing_or_replaceable = matches!(
-        skill_file_state,
-        SkillState::Missing | SkillState::Replaceable
-    );
-
-    let nothing_to_write = !guard_missing
-        && !session_fallback_missing
-        && !subagent_fallback_missing
-        && !stop_missing
-        && !prompt_missing
-        && !tool_missing
-        && !mcp_missing
-        && !skill_missing_or_replaceable
-        && !agents_skill.needs_write()
-        && !artifacts_skill.needs_write()
-        && !legacy_present
-        && bundle.outcome == opening_bundle::Outcome::Current;
+    } = needs;
 
     let mut plan_block = heading(Stream::Out, "vivac setup claude-code", here);
     if let Some(warning) = git_root_warning(here) {
@@ -1154,7 +1217,7 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
         );
         print!(
             "{}",
-            super::artifacts_skill::advice(super::Harness::ClaudeCode)
+            super::first_run_text(|| super::artifacts_skill::advice(super::Harness::ClaudeCode))
         );
         return Ok(0);
     }
@@ -1287,10 +1350,10 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
     print!("\n{}", written_text(&written));
     // `f790`: the migrate advice moved off `init` and onto the first
     // successful `setup` of a lane that has not brought anything in yet.
-    print!("{}", migrate_advice(roots));
+    print!("{}", super::first_run_text(|| migrate_advice(roots)));
     print!(
         "{}",
-        super::artifacts_skill::advice(super::Harness::ClaudeCode)
+        super::first_run_text(|| super::artifacts_skill::advice(super::Harness::ClaudeCode))
     );
     Ok(0)
 }
@@ -1478,20 +1541,23 @@ struct Written {
 }
 
 fn written_text(w: &Written) -> String {
-    let mut paragraphs = vec![style::good(Stream::Out, "Written.")];
-    if w.connection {
-        paragraphs.push(SESSION_PARAGRAPH.to_string());
-        if w.hand_registered_risk {
-            paragraphs.push(hand_registered_paragraph());
+    let closing = super::written_paragraphs(style::good(Stream::Out, "Written."), || {
+        let mut paragraphs = Vec::new();
+        if w.connection {
+            paragraphs.push(SESSION_PARAGRAPH.to_string());
+            if w.hand_registered_risk {
+                paragraphs.push(hand_registered_paragraph());
+            }
+        } else if w.skill {
+            paragraphs.push(SKILL_PARAGRAPH.to_string());
         }
-    } else if w.skill {
-        paragraphs.push(SKILL_PARAGRAPH.to_string());
-    }
-    paragraphs.push(FILES_PARAGRAPH.to_string());
-    if w.undoable {
-        paragraphs.push(undo_line());
-    }
-    format!("{}\n", paragraphs.join("\n\n"))
+        paragraphs.push(FILES_PARAGRAPH.to_string());
+        if w.undoable {
+            paragraphs.push(undo_line());
+        }
+        paragraphs
+    });
+    format!("{closing}\n")
 }
 
 /// `Next:` at the end of a run this lane had never captured anything
@@ -1766,12 +1832,53 @@ fn skill_conflict() -> String {
 // `--undo`.
 // ---------------------------------------------------------------------------
 
-/// `d723` piece B: `--undo` takes off only the three pieces this harness
-/// itself wrote. Neither the lane nor the tree is `setup`'s to touch, so
-/// this reads and writes `here` alone -- no `Roots`, no `resolve_for_setup`,
-/// and none of the tree's own refusals: undoing whatever an earlier setup
-/// wrote is always safe, regardless of what the tree above `here` is doing.
-fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
+/// What `--undo` reads before it decides anything, and what of it is setup's.
+struct UndoInspection {
+    bundle: opening_bundle::Plan,
+    bundle_kept: bool,
+    paths: Paths,
+    skill_raw: Option<String>,
+    settings: JsonFile,
+    mcp: JsonFile,
+    agents_skill: super::agents_skill::Skill,
+    artifacts_skill: super::agents_skill::Skill,
+    settings_root: Value,
+    stop_hook_state: HookState,
+    prompt_hook_state: HookState,
+    tool_hook_state: HookState,
+    mcp_root: Value,
+    skill_ours: bool,
+    opening_preview: Value,
+    start_ours: bool,
+    subagent_ours: bool,
+    guard_ours: bool,
+    other_start: bool,
+    other_subagent: bool,
+    other_guard: bool,
+    stop_ours: bool,
+    prompt_ours: bool,
+    tool_ours: bool,
+    mcp_ours: bool,
+}
+
+impl UndoInspection {
+    fn nothing_to_undo(&self) -> bool {
+        !self.start_ours
+            && !self.subagent_ours
+            && !self.stop_ours
+            && !self.prompt_ours
+            && !self.tool_ours
+            && !self.mcp_ours
+            && !self.skill_ours
+            && !self.agents_skill.ours()
+            && !self.artifacts_skill.ours()
+            && !self.guard_ours
+            && self.bundle.writes.is_empty()
+            && !self.bundle_kept
+    }
+}
+
+fn inspect_undo(here: &Path) -> Result<UndoInspection, Failure> {
     let bundle = opening_bundle::plan_undo(here, &opening_bundle::CATALOG)?;
     let bundle_kept = bundle.outcome == opening_bundle::Outcome::Kept;
     let paths = paths(here);
@@ -1842,19 +1949,77 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
     let prompt_ours = matches!(prompt_hook_state, HookState::Exact);
     let tool_ours = matches!(tool_hook_state, HookState::Exact);
     let mcp_ours = matches!(mcp_server_state, McpState::Ours);
+    Ok(UndoInspection {
+        bundle,
+        bundle_kept,
+        paths,
+        skill_raw,
+        settings,
+        mcp,
+        agents_skill,
+        artifacts_skill,
+        settings_root,
+        stop_hook_state,
+        prompt_hook_state,
+        tool_hook_state,
+        mcp_root,
+        skill_ours,
+        opening_preview,
+        start_ours,
+        subagent_ours,
+        guard_ours,
+        other_start,
+        other_subagent,
+        other_guard,
+        stop_ours,
+        prompt_ours,
+        tool_ours,
+        mcp_ours,
+    })
+}
 
-    let nothing_to_undo = !start_ours
-        && !subagent_ours
-        && !stop_ours
-        && !prompt_ours
-        && !tool_ours
-        && !mcp_ours
-        && !skill_ours
-        && !agents_skill.ours()
-        && !artifacts_skill.ours()
-        && !guard_ours
-        && bundle.writes.is_empty()
-        && !bundle_kept;
+/// Whether `--undo` would find anything of setup's in `here`: the same
+/// read `--undo` makes, so a place counts as set up exactly when undoing it
+/// would take something away.
+pub(super) fn set_up_in(here: &Path) -> bool {
+    inspect_undo(here).is_ok_and(|found| !found.nothing_to_undo())
+}
+
+/// `d723` piece B: `--undo` takes off only the three pieces this harness
+/// itself wrote. Neither the lane nor the tree is `setup`'s to touch, so
+/// this reads and writes `here` alone -- no `Roots`, no `resolve_for_setup`,
+/// and none of the tree's own refusals: undoing whatever an earlier setup
+/// wrote is always safe, regardless of what the tree above `here` is doing.
+fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
+    let found = inspect_undo(here)?;
+    let nothing_to_undo = found.nothing_to_undo();
+    let UndoInspection {
+        bundle,
+        bundle_kept,
+        paths,
+        skill_raw,
+        settings,
+        mcp,
+        agents_skill,
+        artifacts_skill,
+        settings_root,
+        stop_hook_state,
+        prompt_hook_state,
+        tool_hook_state,
+        mcp_root,
+        skill_ours,
+        opening_preview,
+        start_ours,
+        subagent_ours,
+        guard_ours,
+        other_start,
+        other_subagent,
+        other_guard,
+        stop_ours,
+        prompt_ours,
+        tool_ours,
+        mcp_ours,
+    } = found;
     if nothing_to_undo {
         if other_start || other_subagent || other_guard {
             outln!("Warning: custom opening or guard commands are kept and may still execute.");

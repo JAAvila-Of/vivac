@@ -174,7 +174,7 @@ pub(super) struct Place {
     home: bool,
 }
 
-const PROJECT: Place = Place {
+pub(super) const PROJECT: Place = Place {
     mcp: MCP_LABEL,
     hooks: HOOKS_LABEL,
     skill: super::codex::SKILL_LABEL,
@@ -387,6 +387,11 @@ pub(super) fn inspect(here: &Path, place: &Place) -> Result<Inspection, Failure>
     })
 }
 
+/// What a setup run would do in `here`, written nowhere.
+pub(super) fn pending(here: &Path, place: &Place) -> Result<super::Pending, Failure> {
+    super::pending_of(inspect(here, place), Inspection::nothing_to_write)
+}
+
 impl Inspection {
     fn mcp_missing(&self) -> bool {
         matches!(self.server_state, McpState::Missing)
@@ -517,7 +522,7 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
         );
         print!(
             "{}",
-            super::artifacts_skill::advice(super::Harness::Antigravity)
+            super::first_run_text(|| super::artifacts_skill::advice(super::Harness::Antigravity))
         );
         return Ok(0);
     }
@@ -541,10 +546,13 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
     tree::note_registry(roots);
 
     print!("\n{}", written_text());
-    print!("{}", super::claude_code::migrate_advice(roots));
     print!(
         "{}",
-        super::artifacts_skill::advice(super::Harness::Antigravity)
+        super::first_run_text(|| super::claude_code::migrate_advice(roots))
+    );
+    print!(
+        "{}",
+        super::first_run_text(|| super::artifacts_skill::advice(super::Harness::Antigravity))
     );
     Ok(0)
 }
@@ -678,6 +686,12 @@ pub(super) fn inspect_undo(here: &Path, place: &Place) -> Result<UndoInspection,
         skill_raw,
         skill_intact,
     })
+}
+
+/// Whether `--undo` would find anything of setup's in `here`: the same read
+/// `--undo` makes. `shared` is true while another harness keeps the skills.
+pub(super) fn set_up_in(here: &Path, place: &Place, shared: bool) -> bool {
+    inspect_undo(here, place).is_ok_and(|found| !found.nothing_to_undo(shared))
 }
 
 impl UndoInspection {
@@ -879,14 +893,12 @@ const CONTINUATION_PARAGRAPH: &str =
      new step is looked at; neither its path nor its content is ever kept.";
 
 fn written_text() -> String {
-    format!(
-        "{}\n",
-        [
-            crate::style::good(Stream::Out, "Written."),
+    let closing = super::written_paragraphs(crate::style::good(Stream::Out, "Written."), || {
+        vec![
             FILES_PARAGRAPH.to_string(),
             SESSION_PARAGRAPH.to_string(),
             CONTINUATION_PARAGRAPH.to_string(),
         ]
-        .join("\n\n")
-    )
+    });
+    format!("{closing}\n")
 }

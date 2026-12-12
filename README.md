@@ -459,8 +459,10 @@ To move to a newer release, run `vivac update`. It shows how this vivac was
 installed and what replacing it takes — the `cargo install` that built it, or
 the release archive it came from, checked against `SHA256SUMS` — and does it
 once you answer yes. On Windows it sets the running copy aside first, so the
-install does not wait for your sessions to close. With no terminal to answer
-in, it only says what to type.
+install does not wait for your sessions to close. Afterwards it offers, in one
+question, to bring the setup on this machine up to date with the new version
+(`vivac setup --refresh`). With no terminal to answer in, it only says what
+to type.
 → [**Setting it up**](docs/SETUP.md)
 
 ---
