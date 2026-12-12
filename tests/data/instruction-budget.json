@@ -409,6 +409,11 @@
       "unicode_chars": 1648,
       "utf8_bytes": 1648
     },
+    "mcp.initialize.instructions": {
+      "estimated_tokens_chars_div_4": 123,
+      "unicode_chars": 492,
+      "utf8_bytes": 492
+    },
     "mcp.vivac_add.argument_descriptions": {
       "estimated_tokens_chars_div_4": 270,
       "unicode_chars": 1078,

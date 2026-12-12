@@ -119,6 +119,28 @@ fn initialize_answers_with_the_server_and_its_version() {
     assert!(r["result"]["capabilities"]["tools"].is_object(), "{r}");
 }
 
+/// A client that speaks only MCP, with no hook to open its session, learns
+/// from the answer to `initialize` where to start and where to write.
+#[test]
+fn initialize_tells_a_client_with_no_hooks_where_to_start() {
+    let c = seeded("init-instructions");
+    let mut s = Server::start(&c);
+    let r = s.ask(HELLO);
+    let text = r["result"]["instructions"].as_str().unwrap_or_default();
+    for tool in [
+        "vivac_brief",
+        "vivac_rules",
+        "vivac_find",
+        "vivac_push",
+        "vivac_decide",
+        "vivac_add",
+        "vivac_park",
+        "vivac_pop",
+    ] {
+        assert!(text.contains(tool), "{tool} is not named in: {text}");
+    }
+}
+
 /// Every tool costs context in every session the agent opens. The declared
 /// list includes the core reads and writes, agent custody and artifact custody.
 #[test]
@@ -3259,6 +3281,10 @@ fn outside_a_tree_the_server_starts_and_offers_no_tools() {
     }
     let init = ask(&mut input, &mut output, HELLO);
     assert_eq!(init["result"]["serverInfo"]["name"], "vivac");
+    assert_eq!(
+        init["result"]["instructions"],
+        "There is no vivac tree in this folder or above it, so this server has no tools here."
+    );
     writeln!(
         input,
         r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#

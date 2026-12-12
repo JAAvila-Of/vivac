@@ -82,6 +82,11 @@ fn instruction_changes_preserve_the_mcp_contract() {
 }
 
 fn tool_list(c: &Sandbox) -> Value {
+    connect(c).1
+}
+
+/// The instructions `initialize` answers with, and the tool list.
+fn connect(c: &Sandbox) -> (String, Value) {
     let requests = [
         json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
             "protocolVersion":"2025-06-18","capabilities":{},
@@ -112,11 +117,18 @@ fn tool_list(c: &Sandbox) -> Value {
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
-    replies
-        .into_iter()
-        .find(|reply| reply["id"] == 2)
-        .expect("tools/list answered")["result"]["tools"]
-        .clone()
+    let answer = |id: u64| {
+        replies
+            .iter()
+            .find(|reply| reply["id"] == id)
+            .unwrap_or_else(|| panic!("request {id} answered"))["result"]
+            .clone()
+    };
+    let instructions = answer(1)["instructions"]
+        .as_str()
+        .expect("initialize answers with instructions")
+        .to_string();
+    (instructions, answer(2)["tools"].clone())
 }
 
 fn protocol(text: &str, heading: &str) -> String {
@@ -151,7 +163,12 @@ fn skill(report: &mut BTreeMap<String, Value>, name: &str, text: &str) {
 fn owned_model_instructions_stay_within_reviewed_budgets() {
     let mut report = BTreeMap::new();
     let c = Sandbox::new_seeded("instruction-budget");
-    let tools = tool_list(&c);
+    let (instructions, tools) = connect(&c);
+    record(
+        &mut report,
+        "mcp.initialize.instructions".to_string(),
+        &instructions,
+    );
     for tool in tools.as_array().unwrap() {
         let name = tool["name"].as_str().unwrap();
         record(

@@ -1366,12 +1366,18 @@ fn handle(project: Option<&mut Project>, line: &str) -> Option<String> {
     match method {
         "initialize" => {
             let version = params["protocolVersion"].as_str().unwrap_or(PROTOCOL);
+            let instructions = if project.is_some() {
+                INSTRUCTIONS
+            } else {
+                INSTRUCTIONS_WITHOUT_TREE
+            };
             Some(ok(
                 &id,
                 json!({
                     "protocolVersion": version,
                     "capabilities": { "tools": {} },
                     "serverInfo": { "name": "vivac", "version": env!("CARGO_PKG_VERSION") },
+                    "instructions": instructions,
                 }),
             ))
         }
@@ -1396,6 +1402,16 @@ fn handle(project: Option<&mut Project>, line: &str) -> Option<String> {
 }
 
 /// `f4261`: what a call gets where the server runs with no tree.
+/// What a client is told on connecting. The hooks open a session with the
+/// brief and the seams to write at; a client that speaks only MCP has none of
+/// that, so this says where to start and where to write, and no more: with
+/// the hooks in place it is read a second time, so it stays short.
+const INSTRUCTIONS: &str = "vivac keeps this project's work as a tree in which each node knows the one it came from. If no vivac brief opened this session, call vivac_brief first: where the work is, what not to touch, and the norms in force. Read vivac_rules before deciding or reviewing, and vivac_find before investigating. Write at the seams of the work: vivac_push to start a line of work, vivac_decide for a settled choice, vivac_add for a finding or a norm, vivac_park when told not now, vivac_pop when it is done.";
+
+/// The same, where `serve_without_tree` serves nothing.
+const INSTRUCTIONS_WITHOUT_TREE: &str =
+    "There is no vivac tree in this folder or above it, so this server has no tools here.";
+
 const NO_TREE_TOOLS: &str = "No vivac tree here or further up: this folder has no vivac tools.";
 
 /// Writes one reply and flushes it, the two calls `serve` used to make
