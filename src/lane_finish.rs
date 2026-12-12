@@ -7,9 +7,11 @@
 mod select;
 mod unsaved;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::args::Args;
+use crate::event::Body;
 use crate::failure::Failure;
 use crate::model::Tree;
 use crate::output::outln;
@@ -74,7 +76,7 @@ pub fn finish(root: &Path, located: &Located, a: &Args) -> Result<i32, Failure> 
         .unwrap_or_default();
 
     let Some(given) = given else {
-        let selection = select::select(&ctx.tree, &lane);
+        let selection = choose(&ctx, &lane)?;
         let code = select::code(&lane, &ctx.tree, &selection);
         print_list(&ctx.tree, &word, &selection, &losses, false);
         outln!("  To finish it:  vivac lane finish {word} --yes {code}");
@@ -89,7 +91,7 @@ pub fn finish(root: &Path, located: &Located, a: &Args) -> Result<i32, Failure> 
     refuse_unjoined(&ctx)?;
     ctx.lock_for_write()?;
     refuse(&ctx.tree, root, &lane)?;
-    let selection = select::select(&ctx.tree, &lane);
+    let selection = choose(&ctx, &lane)?;
     let code = select::code(&lane, &ctx.tree, &selection);
     if code != given {
         outln!("  That is not the code of what lane {word} would close now. The list now:");
@@ -151,6 +153,10 @@ pub fn reopen(root: &Path, located: &Located, a: &Args) -> Result<i32, Failure> 
     refuse_unjoined(&ctx)?;
     let lane = resolve(&ctx.tree, located, words.first().copied(), &REOPEN)?;
     ctx.lock_for_write()?;
+    // A finished folder reopens its own lane and writes nothing else.
+    if lane != here(located) {
+        ctx.refuse_finished()?;
+    }
     let word = lane_word(&ctx.tree, &lane);
     // The folder's own mark can outlive the tree's: a backup restored over a
     // reopened lane. Reopening is the way out of that too.
@@ -271,6 +277,36 @@ fn resolve(
     }
 }
 
+/// What finishing `lane` closes. The folder a `relocate` left behind holds
+/// `main` from the move on: what `main` wrote before the move was written
+/// from the tree's own folder and belongs to the product, so it stays open
+/// (`d4464`).
+fn choose(ctx: &crate::ops::Ctx, lane: &str) -> Result<Selection, Failure> {
+    let mut selection = select::select(&ctx.tree, lane);
+    if lane == crate::lane::MAIN && ctx.tree.main_claimed {
+        let before = born_before_the_claim(ctx)?;
+        selection.close.retain(|num| !before.contains(num));
+        selection.kept.retain(|(num, _)| !before.contains(num));
+    }
+    Ok(selection)
+}
+
+/// The nodes created before the first `lane.claimed`.
+fn born_before_the_claim(ctx: &crate::ops::Ctx) -> Result<HashSet<u64>, Failure> {
+    let (events, _) = ctx.store.read_all()?;
+    let mut born = HashSet::new();
+    for event in &events {
+        match &event.payload {
+            Body::LaneClaimed { .. } => break,
+            Body::NodeCreated { node, .. } => {
+                born.extend(ctx.tree.node(node).map(|n| n.num));
+            }
+            _ => {}
+        }
+    }
+    Ok(born)
+}
+
 /// The lane of the folder the command ran in.
 fn here(located: &Located) -> String {
     located
@@ -339,7 +375,8 @@ fn mark_folder(dir: &Path, lane: &str, date: Option<String>) -> Result<(), Strin
         return Ok(());
     }
     file.finished = date;
-    crate::lane::write(&vivac_dir, &file).map_err(|e| e.to_string())
+    // The error's own text can name the folder's absolute path.
+    crate::lane::write(&vivac_dir, &file).map_err(|e| format!("it cannot be written: {}", e.kind()))
 }
 
 /// One line of what deleting the lane's folder would lose.
@@ -466,6 +503,10 @@ fn print_list(tree: &Tree, word: &str, selection: &Selection, losses: &[Loss], p
             for n in nodes {
                 outln!("      {:<6} {}", n.alias(), n.title(tree));
             }
+        }
+        let norms = crate::ops::norms_closing_with(tree, &selection.close);
+        for line in crate::outcome::expiring_norms_text(&norms, past) {
+            outln!("{line}");
         }
     }
     if !selection.kept.is_empty() {

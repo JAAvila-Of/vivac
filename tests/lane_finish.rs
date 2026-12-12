@@ -267,14 +267,33 @@ fn norms_born_in_the_lane_stay_in_force() {
         &goal,
     ]);
 
-    let out = finish(&b, None);
+    let list = b.ok(&["lane", "finish"]);
+    let code = code_in(&list);
+    let out = b.ok(&["lane", "finish", "--yes", &code]);
 
     for title in ["Pages stay short", "Use plain words"] {
         let num = num_of(&t, title);
         assert!(states_of(&t, &num).is_empty(), "{title} changed state");
     }
-    assert!(!out.contains("Pages stay short"), "{out}");
-    assert!(!out.contains("Use plain words"), "{out}");
+    // The norm does not close, but it stops reaching sessions once its work
+    // has closed (`d4464`), and both lists say so after what closes.
+    for (text, heading) in [
+        (
+            &list,
+            "norms of this work, which would stop reaching sessions:",
+        ),
+        (
+            &out,
+            "norms of this work, which stop reaching sessions now:",
+        ),
+    ] {
+        let (closing, expiring) = text
+            .split_once(heading)
+            .unwrap_or_else(|| panic!("no expiring norms:\n{text}"));
+        assert!(!closing.contains("Pages stay short"), "{text}");
+        assert!(expiring.contains("Pages stay short"), "{text}");
+        assert!(!text.contains("Use plain words"), "{text}");
+    }
 }
 
 #[test]
@@ -372,16 +391,36 @@ fn the_old_folder_left_by_relocate_can_be_finished() {
     let dest = sibling(&t, "moved");
     t.ok(&["relocate", dest.to_str().unwrap()]);
     assert_eq!(lane_id(&t.0), "main");
+    t.ok(&["push", "Old folder work", "--why", "after the move"]);
 
     let out = finish(&t, None);
 
-    assert!(out.contains("Main work"), "{out}");
+    // What `main` wrote before the move belongs to the product, not to the
+    // old folder: only what was born there after the move closes.
+    assert!(out.contains("Old folder work"), "{out}");
+    assert!(!out.contains("Main work"), "{out}");
     let log = std::fs::read_to_string(dest.join(".vivac").join("events")).unwrap();
     assert!(
         log.contains(r#""type":"lane.finished","lane":"main""#),
         "{log}"
     );
-    assert!(log.contains(r#""state":"with_lane""#), "{log}");
+    let with_lane: Vec<serde_json::Value> = log
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|e| e["payload"]["state"] == "with_lane")
+        .collect();
+    assert_eq!(with_lane.len(), 1, "{log}");
+    let title_of = |id: &serde_json::Value| {
+        log.lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .find(|e| e["payload"]["type"] == "node.created" && &e["payload"]["node"] == id)
+            .map(|e| e["payload"]["title"].clone())
+            .unwrap()
+    };
+    assert_eq!(
+        title_of(&with_lane[0]["payload"]["node"]),
+        "Old folder work"
+    );
     let file = std::fs::read_to_string(t.0.join(".vivac").join("lane")).unwrap();
     assert!(file.contains("\"finished\""), "{file}");
     std::fs::remove_dir_all(&dest).ok();
@@ -1454,4 +1493,170 @@ fn other_lanes_leaves_out_a_finished_lane() {
 
     let out = t.ok(&["brief"]);
     assert!(!out.contains("OTHER LANES"), "{out}");
+}
+
+/// A lane `docs` with a goal and a norm under it, in `scope` when given.
+fn lane_with_a_norm(name: &str, scope: Option<&str>) -> (Sandbox, Sandbox) {
+    let t = tree(name);
+    if let Some(scope) = scope {
+        t.ok(&["scope", scope]);
+    }
+    let b = lane(&t, &format!("{name}-lane"), "docs", |_| {});
+    b.ok(&["push", "Write the guide", "--why", "the work"]);
+    let goal = format!("g{}", num_of(&t, "Write the guide"));
+    b.ok(&[
+        "add",
+        "Cite every source",
+        "--type",
+        "constraint",
+        "--parent",
+        &goal,
+        "--why",
+        "the owner said so",
+    ]);
+    (t, b)
+}
+
+#[test]
+fn the_norms_of_the_closing_work_are_listed_before_and_after() {
+    let (t, b) = lane_with_a_norm("lf-norms-expire", None);
+    let norm = format!("c{}", num_of(&t, "Cite every source"));
+    // Laid out like the rest of the list: a heading and a command where its
+    // other headings and commands start, the norm where its nodes do.
+    let row = format!("      {norm:<6} Cite every source");
+    let replace = format!(
+        "  one that holds for the whole project:  vivac add \"<title>\" --type constraint --root --supersedes {norm}"
+    );
+    let has = |out: &str, line: &str| out.lines().any(|l| l == line);
+
+    let list = b.ok(&["lane", "finish"]);
+    assert!(
+        has(
+            &list,
+            "  norms of this work, which would stop reaching sessions:"
+        ),
+        "{list}"
+    );
+    assert!(!list.contains("stop reaching sessions now"), "{list}");
+    assert!(has(&list, &row), "{list}");
+    assert!(has(&list, &replace), "{list}");
+
+    let code = code_in(&list);
+    let done = b.ok(&["lane", "finish", "--yes", &code]);
+    assert!(
+        has(
+            &done,
+            "  norms of this work, which stop reaching sessions now:"
+        ),
+        "{done}"
+    );
+    assert!(has(&done, &row), "{done}");
+    assert!(has(&done, &replace), "{done}");
+    assert!(states_of(&t, &num_of(&t, "Cite every source")).is_empty());
+}
+
+#[test]
+fn a_legacy_tree_lists_no_norm_as_stopping() {
+    let (_t, b) = lane_with_a_norm("lf-norms-legacy", Some("legacy"));
+
+    let list = b.ok(&["lane", "finish"]);
+    assert!(!list.contains("stop reaching sessions"), "{list}");
+    assert!(!list.contains("Cite every source"), "{list}");
+
+    let code = code_in(&list);
+    let done = b.ok(&["lane", "finish", "--yes", &code]);
+    assert!(!done.contains("stop reaching sessions"), "{done}");
+    assert!(!done.contains("Cite every source"), "{done}");
+}
+
+/// Takes away the right to create files in `dir`, and says whether that
+/// held: root, or a user with every right, writes there anyway.
+fn deny_new_files(dir: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        let status = std::process::Command::new("icacls")
+            .arg(dir)
+            .args(["/deny", "*S-1-1-0:(WD)"])
+            .output()
+            .unwrap();
+        assert!(status.status.success(), "{status:?}");
+    }
+    let probe = dir.join("probe");
+    let held = std::fs::write(&probe, "x").is_err();
+    std::fs::remove_file(&probe).ok();
+    held
+}
+
+fn allow_new_files(dir: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("icacls")
+            .arg(dir)
+            .args(["/remove:d", "*S-1-1-0"])
+            .output()
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_folder_mark_that_cannot_be_written_names_no_path() {
+    let t = tree("lf-unwritable");
+    let b = lane(&t, "lf-unwritable-lane", "docs", |_| {});
+    b.ok(&["push", "Write the guide", "--why", "the work"]);
+    let code = code_in(&t.ok(&["lane", "finish", "docs"]));
+    let marks = b.0.join(".vivac");
+    if !deny_new_files(&marks) {
+        allow_new_files(&marks);
+        return;
+    }
+
+    let (out, exit) = t.run(&["lane", "finish", "docs", "--yes", &code]);
+    allow_new_files(&marks);
+
+    assert_eq!(exit, 5, "{out}");
+    assert!(says(&out, "could not be marked"), "{out}");
+    let folder = b.0.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(!out.contains(&folder), "{out}");
+    assert_eq!(finished_events(&t).len(), 1);
+}
+
+#[test]
+fn a_finished_folder_reopens_its_own_lane_and_no_other() {
+    let (t, b, line) = finished_lane("lf-reopen-other");
+    let c = lane(&t, "lf-reopen-other-notes", "notes", |_| {});
+    c.ok(&["push", "Take notes", "--why", "the work"]);
+    finish(&c, None);
+    let log = t.log();
+
+    let (out, code) = b.run(&["lane", "reopen", "notes"]);
+
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains(&line), "{out}");
+    assert_eq!(t.log(), log);
+    let out = b.ok(&["lane", "reopen", "docs"]);
+    assert!(says(&out, "Lane docs reopened."), "{out}");
+}
+
+#[test]
+fn scope_work_in_a_finished_folder_refuses_before_asking() {
+    let (t, b, line) = finished_lane("lf-scope");
+    t.ok(&["scope", "legacy"]);
+    let log = t.log();
+
+    let (out, code) = b.run(&["scope", "work"]);
+
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains(&line), "{out}");
+    assert!(!says(&out, "no terminal"), "{out}");
+    assert_eq!(t.log(), log);
 }

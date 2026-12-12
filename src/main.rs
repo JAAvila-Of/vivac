@@ -687,6 +687,8 @@ fn scope(root: &std::path::Path, located: &store::Located, a: &Args) -> Result<i
         return Ok(0);
     }
     if requested == event::Scope::Work {
+        // Refused before the question: a yes could not be written anyway.
+        ctx.refuse_finished()?;
         if !setup::stdin_is_terminal() {
             return Err(Failure::Model(
                 "  Moving to work scope changes which norms reach a session, and there is no terminal here.

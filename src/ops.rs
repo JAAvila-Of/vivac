@@ -1705,17 +1705,25 @@ pub fn push(ctx: &mut Ctx, p: params::Push) -> Result<Outcome, Failure> {
 /// nothing, and nothing in a `legacy` tree, where a closed parent changes
 /// no norm's reach.
 fn expiring_norms(tree: &Tree, num: u64, closed: &outcome::Closed) -> Vec<outcome::NormRow> {
-    if tree.scope() != crate::event::Scope::Work
-        || closed.already.is_some()
-        || closed.still_standing.is_some()
-    {
+    if closed.already.is_some() || closed.still_standing.is_some() {
         return Vec::new();
     }
-    let mut found: Vec<&Node> = tree
-        .children(num)
-        .into_iter()
+    norms_closing_with(tree, &[num])
+}
+
+/// The open norms hanging directly from any node of `nums`, in a tree that
+/// scopes its norms by work: the ones that stop reaching sessions once those
+/// nodes are closed, whether they already are (`pop`, `done`) or are about to
+/// be (`lane finish`, before and after). Nothing in a `legacy` tree. Ordered
+/// by number.
+pub(crate) fn norms_closing_with(tree: &Tree, nums: &[u64]) -> Vec<outcome::NormRow> {
+    if tree.scope() != crate::event::Scope::Work {
+        return Vec::new();
+    }
+    let mut found: Vec<&Node> = nums
+        .iter()
+        .flat_map(|&num| tree.children(num))
         .filter(|n| n.kind == Kind::Constraint && n.state.is_open())
-        .filter(|n| tree.norm_place(n) == crate::model::NormPlace::ClosedWork)
         .collect();
     found.sort_by_key(|n| n.num);
     found
