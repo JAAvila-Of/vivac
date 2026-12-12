@@ -159,6 +159,20 @@ fn snapshot(root: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
     files
 }
 
+type Files = Vec<(PathBuf, Option<Vec<u8>>)>;
+
+/// Equal snapshots, or a failure that names the paths that differ rather
+/// than printing every byte of both.
+fn same_files(before: &Files, after: &Files) {
+    let differ: Vec<&PathBuf> = before
+        .iter()
+        .chain(after.iter())
+        .filter(|entry| !before.contains(entry) || !after.contains(entry))
+        .map(|(path, _)| path)
+        .collect();
+    assert!(differ.is_empty(), "these paths differ: {differ:?}");
+}
+
 fn the_one_mark(machine: &Machine) -> PathBuf {
     let marks: Vec<PathBuf> = std::fs::read_dir(machine.marks_folder())
         .unwrap()
@@ -191,8 +205,8 @@ fn a_clone_of_a_known_product_gets_the_offer_once_and_writes_only_its_mark() {
         first.stdout.trim_end(),
         expected_text("webapi", "belongs", "Prod", "Prod")
     );
-    assert_eq!(snapshot(&folder), folder_before);
-    assert_eq!(snapshot(m.store.global_home()), store_before);
+    same_files(&folder_before, &snapshot(&folder));
+    same_files(&store_before, &snapshot(m.store.global_home()));
     the_one_mark(&m);
 
     let second = m.start(&folder);
@@ -228,7 +242,7 @@ fn a_repository_that_matches_nothing_gets_silence() {
     assert_eq!(run.code, 0);
     assert!(run.stdout.is_empty(), "{}", run.stdout);
     assert!(run.stderr.is_empty(), "{}", run.stderr);
-    assert_eq!(snapshot(&other), before);
+    same_files(&before, &snapshot(&other));
     the_one_mark(&m);
 }
 
