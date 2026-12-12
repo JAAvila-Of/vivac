@@ -152,7 +152,9 @@ jobs:
         # These fixtures run in the pinned 24.04 image; the runner adds nothing.
         if: matrix.os == 'ubuntu-24.04'
         run: |
-          mkdir "$RUNNER_TEMP/terminal-reports"
+          # The fixture runs as root with every capability dropped, so it can
+          # write its report only to a folder root owns.
+          sudo install -d -o root -g root -m 0700 "$RUNNER_TEMP/terminal-reports"
           docker run --rm --read-only --network none \
             --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add SYS_CHROOT \
             --cap-add KILL --cap-add AUDIT_WRITE \
@@ -180,7 +182,9 @@ jobs:
           if docker volume inspect "$package_volume" >/dev/null 2>&1; then exit 1; fi
           docker volume create --label vivac.probe=openssh-package "$package_volume"
           trap 'docker volume rm "$package_volume"' EXIT
-          mkdir "$RUNNER_TEMP/package-reports"
+          # The fixture runs as root with every capability dropped, so it can
+          # write its report only to a folder root owns.
+          sudo install -d -o root -g root -m 0700 "$RUNNER_TEMP/package-reports"
           docker run --rm --read-only --network none --cap-drop ALL --cap-add CHOWN --cap-add FOWNER \
             --security-opt no-new-privileges --ulimit core=0 \
             --cpus=2 --memory=512m --pids-limit=128 \
