@@ -621,6 +621,13 @@ runs `vivac mcp`.
 `vivac_save`, `vivac_arm` and `vivac_declare`. The server speaks JSON-RPC over
 standard input and adds no dependency: it is the binary you already installed.
 
+**A client with no hooks still knows where to start.** The hooks open a
+session with the brief and the seams to write at. A client that speaks only
+MCP gets neither, so the answer to `initialize` carries a few lines of
+instructions: call `vivac_brief` first when no brief opened the session, read
+`vivac_rules` before deciding and `vivac_find` before investigating, and which
+write goes with which seam. Outside a tree they say only that there is none.
+
 Fifteen and not more, because every tool costs context in every session the
 agent ever opens, so **the list is a budget and not a catalogue.** Eight of
 the writes are the seams of the work: opening something, closing it, closing
