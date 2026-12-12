@@ -456,6 +456,8 @@ const USAGE: &str = r#"vivac - provenance of work
                                               close the open work born in a
                                               lane; without --yes, only list
                                               it and the code --yes takes
+    vivac lane reopen [<lane>]                undo that finish: the work it
+                                              closed comes back as it was
     vivac update                              how this vivac was installed
                                               and the command to replace
                                               it; on Windows, sets the
@@ -1455,8 +1457,10 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
     if cmd == "lane" {
         return match a.positional(0) {
             Some("finish") => lane_finish::finish(&root, &located, a),
+            Some("reopen") => lane_finish::reopen(&root, &located, a),
             _ => Err(Failure::usage(
-                "usage: vivac lane finish [<lane>] [--yes <code>]",
+                "usage: vivac lane finish [<lane>] [--yes <code>]\n       \
+                 vivac lane reopen [<lane>]",
             )),
         };
     }

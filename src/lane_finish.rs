@@ -18,6 +18,24 @@ use select::Selection;
 use unsaved::Unsaved;
 
 const USAGE: &str = "usage: vivac lane finish [<lane>] [--yes <code>]";
+const REOPEN_USAGE: &str = "usage: vivac lane reopen [<lane>]";
+
+/// What `resolve` says about the command it is resolving a lane for.
+struct Verb {
+    /// The `vivac lane <word>` that takes the lane.
+    word: &'static str,
+    /// What was not done when the lane is not found or not named.
+    nothing: &'static str,
+}
+
+const FINISH: Verb = Verb {
+    word: "finish",
+    nothing: "closed",
+};
+const REOPEN: Verb = Verb {
+    word: "reopen",
+    nothing: "reopened",
+};
 
 /// `vivac lane finish [<lane>] [--yes <code>]`.
 pub fn finish(root: &Path, located: &Located, a: &Args) -> Result<i32, Failure> {
@@ -46,7 +64,7 @@ pub fn finish(root: &Path, located: &Located, a: &Args) -> Result<i32, Failure> 
         crate::ops::Whose::Resolved(located),
     )?;
     refuse_unjoined(&ctx)?;
-    let lane = resolve(&ctx.tree, located, words.first().copied())?;
+    let lane = resolve(&ctx.tree, located, words.first().copied(), &FINISH)?;
     refuse(&ctx.tree, root, &lane)?;
     let word = lane_word(&ctx.tree, &lane);
     let folder = folder_of(root, located, &lane);
@@ -115,6 +133,88 @@ pub fn finish(root: &Path, located: &Located, a: &Args) -> Result<i32, Failure> 
     Ok(exit)
 }
 
+/// `vivac lane reopen [<lane>]`: undoes exactly the last finish of a lane.
+/// Each node it closed that still stands closed with the lane goes back to the
+/// state it had; one that someone moved since stays where it is.
+pub fn reopen(root: &Path, located: &Located, a: &Args) -> Result<i32, Failure> {
+    let words: Vec<&str> = a.positionals.iter().skip(1).map(String::as_str).collect();
+    if words.len() > 1 {
+        return Err(Failure::usage(REOPEN_USAGE));
+    }
+    let mut ctx = crate::ops::Ctx::load_for_write(
+        Store::open(root.to_path_buf())?,
+        crate::ops::Whose::Resolved(located),
+    )?;
+    // Reopening is the write a finished lane's own folder has to be able to
+    // make; nothing else passes (`Ctx::refuse_finished`).
+    ctx.reopening();
+    refuse_unjoined(&ctx)?;
+    let lane = resolve(&ctx.tree, located, words.first().copied(), &REOPEN)?;
+    ctx.lock_for_write()?;
+    let word = lane_word(&ctx.tree, &lane);
+    // The folder's own mark can outlive the tree's: a backup restored over a
+    // reopened lane. Reopening is the way out of that too.
+    let marked = here(located) == lane && located.finished().is_some();
+    let state = ctx.tree.lanes.get(&lane);
+    if !marked && state.is_none_or(|s| s.finished.is_none()) {
+        return Err(Failure::Model(format!(
+            "  Lane {word} is not finished. Nothing was reopened."
+        )));
+    }
+    let closed: Vec<String> = state.map(|s| s.finished_nodes.clone()).unwrap_or_default();
+    let back = crate::ops::restores(&ctx, &lane)?;
+    let folder = folder_of(root, located, &lane);
+    crate::ops::reopen_lane(&mut ctx, &lane)?;
+
+    outln!("  Lane {word} reopened.");
+    if !back.is_empty() {
+        outln!("  Back as they were:");
+        for r in &back {
+            if let Some(n) = ctx.tree.node(&r.node) {
+                let state = match &r.until {
+                    Some(day) => format!("{} until {day}", n.state.word(n.kind)),
+                    None => n.state.word(n.kind).to_string(),
+                };
+                outln!("      {:<6} {}   ({state})", n.alias(), n.title(&ctx.tree));
+            }
+        }
+    }
+    let left: Vec<_> = closed
+        .iter()
+        .filter(|id| !back.iter().any(|r| &r.node == *id))
+        .filter_map(|id| ctx.tree.node(id))
+        .collect();
+    if !left.is_empty() {
+        outln!("  Left as they are, someone changed them since:");
+        for n in left {
+            outln!("      {:<6} {}", n.alias(), n.title(&ctx.tree));
+        }
+    }
+    let mut exit = 0;
+    if let Some(dir) = &folder {
+        if let Err(why) = mark_folder(dir, &lane, None) {
+            outln!(
+                "  Lane {word} is open in the tree, but its folder's .vivac/lane could not be\n  \
+                 unmarked ({why}). Repair that file and the folder writes again."
+            );
+            exit = 5;
+        }
+    }
+    // Best-effort, the same as every other registry write.
+    if let (Some(store_dir), Some(project)) = (
+        crate::store::store_dir(),
+        crate::store::first_event_id(root),
+    ) {
+        if crate::registry::mark_lane_reopened(&store_dir, &project, &lane).is_err() {
+            outln!(
+                "  Lane {word} is open in the tree, but this machine's registry still lists it\n  \
+                 as finished."
+            );
+        }
+    }
+    Ok(exit)
+}
+
 /// Refuses a linked worktree that is not a lane yet: anything written from
 /// it would first make it one, which nobody listed or asked for.
 fn refuse_unjoined(ctx: &crate::ops::Ctx) -> Result<(), Failure> {
@@ -131,7 +231,12 @@ fn refuse_unjoined(ctx: &crate::ops::Ctx) -> Result<(), Failure> {
 
 /// The lane `spec` names: its id, or the name a `lane.declared` gave it.
 /// With no `spec`, the lane of the folder the command ran in.
-fn resolve(tree: &Tree, located: &Located, spec: Option<&str>) -> Result<String, Failure> {
+fn resolve(
+    tree: &Tree,
+    located: &Located,
+    spec: Option<&str>,
+    verb: &Verb,
+) -> Result<String, Failure> {
     let here = here(located);
     let Some(spec) = spec else {
         return Ok(here);
@@ -147,17 +252,19 @@ fn resolve(tree: &Tree, located: &Located, spec: Option<&str>) -> Result<String,
         .collect();
     match named.as_slice() {
         [] => Err(Failure::Model(format!(
-            "  No lane of this tree is called {spec}. Nothing was closed.\n  \
-             Every lane and its name:  vivac stack --lanes"
+            "  No lane of this tree is called {spec}. Nothing was {}.\n  \
+             Every lane and its name:  vivac stack --lanes",
+            verb.nothing
         ))),
         [id] => Ok(id.to_string()),
         ids => {
             let mut m = format!(
-                "  More than one lane is called {spec}, so it names none of them. Nothing was closed.\n  \
-                 Name the one to finish by its id:"
+                "  More than one lane is called {spec}, so it names none of them. Nothing was {}.\n  \
+                 Name the one to {} by its id:",
+                verb.nothing, verb.word
             );
             for id in ids {
-                m.push_str(&format!("\n    vivac lane finish {id}"));
+                m.push_str(&format!("\n    vivac lane {} {id}", verb.word));
             }
             Err(Failure::Model(m))
         }
@@ -215,6 +322,7 @@ fn folder_of(root: &Path, located: &Located, lane: &str) -> Option<PathBuf> {
         let store_dir = crate::store::store_dir()?;
         let project = crate::store::first_event_id(root)?;
         crate::registry::lane_folder(&store_dir, &project, lane)
+            .or_else(|| crate::registry::finished_lane_folder(&store_dir, &project, lane))
     };
     folder.filter(|dir| dir.is_dir())
 }

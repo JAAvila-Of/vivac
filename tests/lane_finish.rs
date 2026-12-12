@@ -1145,3 +1145,148 @@ fn the_prompt_hook_brings_no_norms_in_a_finished_lane() {
     assert!(after.trim().is_empty(), "{after}");
     assert_eq!(t.log(), log);
 }
+
+/// The state the log last gave the node numbered `num`.
+fn last_state(tree: &Sandbox, num: &str) -> String {
+    states_of(tree, num).pop().unwrap()
+}
+
+/// The registry's entry for the tree, folders of finished lanes and all.
+fn lane_registered(t: &Sandbox, lane: &str) -> (bool, bool) {
+    let entry = registry_entry(t);
+    (
+        entry["lanes"].get(lane).is_some(),
+        entry["finished_lanes"].get(lane).is_some(),
+    )
+}
+
+#[test]
+fn reopen_undoes_exactly_that_finish() {
+    let t = tree("lf-reopen");
+    let b = lane(&t, "lf-reopen-lane", "docs", |_| {});
+    b.ok(&["push", "Write the guide", "--why", "the work"]);
+    b.ok(&["push", "Draft the first page", "--why", "a step"]);
+    finish(&b, None);
+    let id = lane_id(&b.0);
+    assert_eq!(lane_registered(&t, &id), (false, true));
+    let first = num_of(&t, "Write the guide");
+    let draft = num_of(&t, "Draft the first page");
+
+    let out = t.ok(&["lane", "reopen", "docs"]);
+
+    assert!(says(&out, "Lane docs reopened."), "{out}");
+    assert!(out.contains("Write the guide"), "{out}");
+    assert!(out.contains("Draft the first page"), "{out}");
+    for num in [&first, &draft] {
+        assert_eq!(last_state(&t, num), "active");
+    }
+    let reopened: Vec<_> = events(&t)
+        .into_iter()
+        .filter(|e| e["payload"]["type"] == "lane.reopened")
+        .collect();
+    assert_eq!(reopened.len(), 1);
+    assert_eq!(reopened[0]["payload"]["lane"], id.as_str());
+    let file: serde_json::Value = serde_json::from_slice(&lane_file(&b.0)).unwrap();
+    assert_eq!(file["version"], 1, "{file}");
+    assert!(file.get("finished").is_none(), "{file}");
+    assert_eq!(lane_registered(&t, &id), (true, false));
+    let (out, code) = b.run(&["lane", "reopen"]);
+    assert_eq!(code, 1, "a second reopen is refused: {out}");
+}
+
+#[test]
+fn reopen_leaves_alone_a_node_someone_changed_since() {
+    let (t, b, _) = finished_lane("lf-reopen-since");
+    let _ = b;
+    let first = num_of(&t, "Write the guide");
+    // Someone else, from the tree's own folder, took it up again.
+    t.ok(&["focus", &first, "--reopen"]);
+    let before = states_of(&t, &first);
+    assert_eq!(before.last().map(String::as_str), Some("active"));
+
+    let out = t.ok(&["lane", "reopen", "docs"]);
+
+    assert_eq!(states_of(&t, &first), before, "{out}");
+    assert!(says(&out, "Lane docs reopened."), "{out}");
+}
+
+#[test]
+fn reopen_brings_a_parked_node_back_parked_with_its_date() {
+    let t = tree("lf-reopen-parked");
+    let b = lane(&t, "lf-reopen-parked-lane", "docs", |_| {});
+    b.ok(&["add", "Which tone", "--type", "question", "--why", "open"]);
+    let question = num_of(&t, "Which tone");
+    b.ok(&[
+        "park",
+        &question,
+        "waiting for the editor",
+        "--until",
+        "2027-03-01",
+    ]);
+    b.ok(&["push", "Write the guide", "--why", "the work"]);
+    finish(&b, None);
+    assert_eq!(last_state(&t, &question), "with_lane");
+
+    t.ok(&["lane", "reopen", "docs"]);
+
+    let parked = events(&t)
+        .into_iter()
+        .rfind(|e| e["payload"]["type"] == "state.changed" && e["payload"]["state"] == "suspended")
+        .unwrap();
+    assert_eq!(parked["payload"]["outcome"], "waiting for the editor");
+    assert_eq!(parked["payload"]["until"], "2027-03-01");
+    assert_eq!(last_state(&t, &num_of(&t, "Write the guide")), "active");
+}
+
+#[test]
+fn reopen_from_the_finished_folder_needs_no_name() {
+    for (kind, t, f) in three_lanes("lf-reopen-here") {
+        f.ok(&["push", "Write the guide", "--why", "the work"]);
+        finish(&f, None);
+        let first = num_of(&t, "Write the guide");
+
+        let (out, code) = f.run(&["lane", "reopen"]);
+
+        assert_eq!(code, 0, "{kind}: {out}");
+        assert_eq!(last_state(&t, &first), "active", "{kind}");
+        assert!(
+            !String::from_utf8_lossy(&lane_file(&f.0)).contains("finished"),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn a_reopened_lane_writes_again() {
+    for (kind, t, f) in three_lanes("lf-reopen-writes") {
+        f.ok(&["push", "Write the guide", "--why", "the work"]);
+        finish(&f, None);
+        let (out, code) = f.run(&["push", "More work", "--why", "after"]);
+        assert_eq!(code, 1, "{kind}: {out}");
+
+        f.ok(&["lane", "reopen"]);
+        let (out, code) = f.run(&["push", "More work", "--why", "after"]);
+
+        assert_eq!(code, 0, "{kind}: {out}");
+        let _ = num_of(&t, "More work");
+        // And it can be finished again.
+        finish(&f, None);
+    }
+}
+
+#[test]
+fn reopen_of_a_lane_that_is_not_finished_says_so() {
+    let t = tree("lf-reopen-not");
+    let b = lane(&t, "lf-reopen-not-lane", "docs", |_| {});
+    b.ok(&["push", "Write the guide", "--why", "the work"]);
+    let log = t.log();
+
+    let (out, code) = b.run(&["lane", "reopen"]);
+
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        says(&out, "Lane docs is not finished. Nothing was reopened."),
+        "{out}"
+    );
+    assert_eq!(t.log(), log);
+}

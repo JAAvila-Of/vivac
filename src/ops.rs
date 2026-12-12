@@ -152,6 +152,8 @@ pub struct Ctx {
     /// (`Located::finished`). `None` for a context with no folder behind
     /// it. Half of what `finished_on` reads; the tree is the other half.
     folder_finished: Option<String>,
+    /// Set by [`Ctx::reopening`]: the one write that passes a finished lane.
+    reopening: bool,
     capture_loading: bool,
     opening_loading: bool,
 }
@@ -207,6 +209,7 @@ impl Ctx {
             caller_declared: whose_lane.caller_declared,
             lane_assumed: whose_lane.lane_assumed,
             folder_finished: whose_lane.folder_finished,
+            reopening: false,
             capture_loading: false,
             opening_loading: false,
         };
@@ -444,7 +447,17 @@ impl Ctx {
         {
             return Err(Failure::not_a_lane());
         }
+        if self.reopening {
+            return Ok(());
+        }
         self.refuse_finished()
+    }
+
+    /// Lets this context take the write lock although its lane is finished.
+    /// Only `lane reopen` calls it: that write is what ends the finish, and
+    /// every other write still goes through the refusal.
+    pub(crate) fn reopening(&mut self) {
+        self.reopening = true;
     }
 
     /// The day this context's lane was finished, if it was: by the tree or
@@ -3240,6 +3253,97 @@ pub fn finish_lane(ctx: &mut Ctx, lane: &str, close: &[u64]) -> R {
     bodies.push(Body::LaneFinished {
         lane: lane.to_string(),
         closed: ids,
+    });
+    ctx.emit(bodies)
+}
+
+/// One node `lane reopen` puts back: the state it had before its lane
+/// finished.
+pub struct Restore {
+    pub node: String,
+    pub state: State,
+    pub outcome: String,
+    pub until: Option<String>,
+}
+
+/// The nodes `lane` closed with itself that still stand closed with it, each
+/// with the state it was in before that finish: the last `state.changed` it
+/// had before the finish's own batch, with a parked node's reason and date, or
+/// `active` when it had none. A node someone moved since is not listed.
+pub fn restores(ctx: &Ctx, lane: &str) -> Result<Vec<Restore>, Failure> {
+    let Some(state) = ctx.tree.lanes.get(lane) else {
+        return Ok(Vec::new());
+    };
+    let (events, _) = ctx.store.read_all()?;
+    let finish = events
+        .iter()
+        .rposition(|e| matches!(&e.payload, Body::LaneFinished { lane: l, .. } if l == lane));
+    let Some(finish) = finish else {
+        return Ok(Vec::new());
+    };
+    // The finish wrote its own `state.changed` events right before itself.
+    let mut batch = finish;
+    while batch > 0
+        && matches!(
+            &events[batch - 1].payload,
+            Body::StateChanged { node, state: State::WithLane, .. }
+                if state.finished_nodes.contains(node)
+        )
+    {
+        batch -= 1;
+    }
+    let mut restores = Vec::new();
+    for id in &state.finished_nodes {
+        if !ctx
+            .tree
+            .node(id)
+            .is_some_and(|n| n.state == State::WithLane)
+        {
+            continue;
+        }
+        let before = events[..batch].iter().rev().find_map(|e| match &e.payload {
+            Body::StateChanged {
+                node,
+                state,
+                outcome,
+                until,
+                ..
+            } if node == id => Some((*state, outcome, until)),
+            _ => None,
+        });
+        restores.push(match before {
+            Some((State::Suspended, outcome, until)) => Restore {
+                node: id.clone(),
+                state: State::Suspended,
+                outcome: outcome.clone(),
+                until: until.clone(),
+            },
+            _ => Restore {
+                node: id.clone(),
+                state: State::Active,
+                outcome: String::new(),
+                until: None,
+            },
+        });
+    }
+    Ok(restores)
+}
+
+/// Puts back what `lane`'s finish closed (`restores`), then records that the
+/// lane is open again, all in one append.
+pub fn reopen_lane(ctx: &mut Ctx, lane: &str) -> R {
+    let mut bodies: Vec<Body> = restores(ctx, lane)?
+        .into_iter()
+        .map(|r| Body::StateChanged {
+            node: r.node,
+            state: r.state,
+            outcome: r.outcome,
+            forced: false,
+            until: r.until,
+        })
+        .collect();
+    bodies.push(Body::LaneReopened {
+        lane: lane.to_string(),
     });
     ctx.emit(bodies)
 }

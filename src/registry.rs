@@ -1167,6 +1167,14 @@ pub fn lane_folder(store_dir: &Path, project_id: &str, lane_id: &str) -> Option<
     entry.lanes.get(lane_id).map(PathBuf::from)
 }
 
+/// The folder the registry last recorded for a lane of `project_id` that
+/// finished, the way `lane_folder` answers for one that did not.
+pub fn finished_lane_folder(store_dir: &Path, project_id: &str, lane_id: &str) -> Option<PathBuf> {
+    let projects = read(&store_dir.join(FILE))?;
+    let entry = projects.get(project_id)?;
+    entry.finished_lanes.get(lane_id).map(PathBuf::from)
+}
+
 /// Folds `s` into `projects`, minting the entry when `project_id` is new.
 /// `s.repos` and `s.lane` only ever add: `None` leaves what is already
 /// there.
@@ -1215,8 +1223,6 @@ pub fn mark_lane_finished(
 }
 
 /// Undoes `mark_lane_finished`: the lane is a working lane again.
-// `lane reopen` is its caller, and does not exist yet.
-#[allow(dead_code)]
 pub fn mark_lane_reopened(
     store_dir: &Path,
     project_id: &str,
