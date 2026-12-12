@@ -32,6 +32,9 @@ mod refresh;
 mod opening_bundle;
 mod tree;
 
+pub(crate) use claude_code::join_with_and;
+pub(crate) use tree::{known_product, shared_repo_names, KnownProduct};
+
 use crate::args::Args;
 use crate::failure::Failure;
 use std::io::IsTerminal;

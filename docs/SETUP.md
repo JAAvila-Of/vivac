@@ -223,6 +223,12 @@ sees. Outside a tree the hooks exit quietly and the server starts with no
 tools. It asks first, takes `--dry-run` and `--yes`, merges, refuses what it
 cannot parse, and a second run finds nothing to do, all as above.
 
+In a folder with no tree whose repositories are clones of a project vivac
+already tracks, the first session of the day offers to add the folder to that
+project's tree as a lane of its own, and the agent does it with
+`vivac init --join <project> --yes` once you say yes. Any other folder with no
+tree stays quiet.
+
 **Remove the project setup from the trees you use this way.** While a tree
 keeps it, the agent there sees vivac's tools twice, and Claude Code opened in a
 repository below that tree still finds the tree's `.mcp.json`, asks whether to

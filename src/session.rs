@@ -24,6 +24,7 @@ use crate::output::outln;
 mod canonical;
 mod declared;
 mod folder;
+mod join_offer;
 mod norms;
 mod opening;
 mod process;
@@ -406,6 +407,12 @@ pub fn fallback_covered(context: &str) -> bool {
 
 pub fn opening_absent(context: &str) {
     opening::absent(context);
+}
+
+/// What `session start --hook` does in a folder with no tree: the opening
+/// is absent, or the offer to join a known project goes out in its place.
+pub fn start_absent(folder: &std::path::Path, context: Option<&str>) {
+    join_offer::start_absent(folder, context);
 }
 
 pub fn opening_preparation_failed(context: &str) {
