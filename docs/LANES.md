@@ -205,9 +205,8 @@ vivac lane finish <lane> --yes <code>  # closes exactly that list
 
 The first step lists what would close: the open and parked tasks, questions,
 goals, findings and assumptions born in that lane. It also lists what stays
-open because its work goes on in another lane that is still working: a node
-with open work below it that the other lane started, or one on that lane's
-stack. Then it names what deleting the folder would lose, for each of the
+open because its work goes on in another lane: a node with open work below it
+that another lane started, or one on the stack of a lane that is not finished. Then it names what deleting the folder would lose, for each of the
 lane's repositories and their worktrees: changes not committed and commits on
 no remote. That warns and never blocks.
 
@@ -217,13 +216,16 @@ what closes is always what you saw.
 
 What closes is marked **closed with its lane**, not done: the tree says the
 work stopped there, not that it was finished. Norms and decisions are never
-closed. A norm that hangs from work the finish closes stops reaching sessions,
-the same as when `pop` or `done` closes it, so the list names those norms and
-the command that keeps one for the whole product.
+closed. In a tree that scopes its norms by work, a norm that hangs from work
+the finish closes stops reaching sessions, the same as when `pop` or `done`
+closes it, so the list names those norms and the command that keeps one for
+the whole product.
 
-After a `relocate`, the folder it left behind can be finished too, and it
-closes only what was born there after the move: what came before belongs to
-the product, not to that folder.
+After a `relocate`, the folder it left behind can be finished too. When that
+folder was the tree's first one, finishing it closes only what was born there
+after the move: what came before belongs to the product. After a later
+relocate, the list also shows what that folder wrote while it held the tree,
+so read it before you confirm.
 
 A finished lane writes nothing more. Its hooks stay quiet, a session opened
 there hears one line saying the lane was finished, and every command that
