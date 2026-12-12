@@ -832,6 +832,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "ssh-key",
+ "vivac-team-core",
  "zeroize",
 ]
 
@@ -919,9 +920,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.151"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -1111,6 +1112,14 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "vivac-team-core"
+version = "0.25.0"
+dependencies = [
+ "ed25519-dalek",
+ "sha2 0.10.9",
+]
 
 [[package]]
 name = "wasi"

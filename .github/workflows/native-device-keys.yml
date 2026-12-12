@@ -113,6 +113,10 @@ jobs:
           --manifest-path tools/native-key-store-probe/review/openssh-verifier/Cargo.toml
           --target-dir "$RUNNER_TEMP/openssh-proof-target"
       - name: Check and build the isolated native-format writer
+        # The package storage tests the writer shares create their roots under
+        # an explicit TMPDIR and refuse to guess one.
+        env:
+          TMPDIR: ${{ runner.temp }}
         run: |
           cargo fmt --check --manifest-path tools/native-key-store-probe/review/openssh-writer/Cargo.toml
           cargo test --locked --manifest-path tools/native-key-store-probe/review/openssh-writer/Cargo.toml --target-dir "$RUNNER_TEMP/openssh-writer-target"

@@ -9,7 +9,10 @@ use rust_launcher_probe::{
     linux_current_admission, linux_custody_root, linux_gate, linux_loader, linux_openssh_package,
     linux_reservation, linux_resident_reader, linux_session, linux_spawn, ubuntu_provider,
 };
+// The product compiles this file whole and holds it to the dead code lint;
+// the writer takes only the package preparation, so the rest goes unused here.
 #[cfg(target_os = "linux")]
+#[allow(dead_code)]
 #[path = "../../../../../src/device_keys/linux_creation_producer.rs"]
 mod creation_producer;
 #[cfg(target_os = "linux")]

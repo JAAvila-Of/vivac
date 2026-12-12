@@ -1,6 +1,9 @@
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
+// Shared with the product, which holds it to the dead code lint; the writer
+// never reads an unlock through the terminal itself.
+#[allow(dead_code)]
 #[path = "../../../../../src/device_keys/linux_attended_terminal.rs"]
 mod attended_terminal;
 #[path = "../../../../../src/device_keys/linux_attended_creation_input.rs"]
