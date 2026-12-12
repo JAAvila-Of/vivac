@@ -209,6 +209,8 @@ fn apply_with(sites: &[&Found], run_one: impl Fn(&Found) -> Result<i32, Failure>
             codex: false,
         };
         for found in sites {
+            // A blank line sets each place's plan apart from the one before.
+            outln!();
             match run_one(found) {
                 Ok(0) => {
                     applied.written += 1;
