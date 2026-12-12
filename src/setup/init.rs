@@ -34,6 +34,10 @@ pub(super) fn run(cwd: &std::path::Path, a: &Args) -> Result<i32, Failure> {
     if a.has("undo") {
         return undo(&roots, a);
     }
+    // `d4462`: before any plan is shown.
+    if let Some(located) = &roots.located {
+        crate::ops::refuse_finished_folder(located)?;
+    }
     // `t594`: this guard used to run ahead of `apply` in `claude_code.rs`,
     // catching the home folder and the global store before deciding
     // between planting and joining. `d723` piece B moved that decision

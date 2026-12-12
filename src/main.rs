@@ -1442,6 +1442,10 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
     // tree the way the commands below are, and it stays out of MCP -- an
     // agent cannot reopen what a person closed.
     if cmd == "share" {
+        // `d4462`: `on` and `off` write; asking does not.
+        if a.positional(0).is_some() {
+            ops::refuse_finished_folder(&located)?;
+        }
         return share(&root, a);
     }
     if cmd == "scope" {

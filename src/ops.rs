@@ -456,10 +456,13 @@ impl Ctx {
     }
 
     /// A finished lane writes nothing (`d4462`): every write takes the lock
-    /// through `check_write_lane`, and this is the one place it is refused.
-    /// Reading never gets here. Reopening a lane is the one write that has
-    /// to pass a finished lane, and it is to skip this call, not to change it.
-    fn refuse_finished(&self) -> Result<(), Failure> {
+    /// through `check_write_lane`, which ends here, and a write that keeps
+    /// something before it takes the lock -- an artifact's bytes -- calls
+    /// this first. Reading never gets here. Reopening a lane is the one write
+    /// that has to pass a finished lane, and it is to skip this call, not to
+    /// change it. [`refuse_finished_folder`] is the same refusal for a
+    /// command with no `Ctx`.
+    pub(crate) fn refuse_finished(&self) -> Result<(), Failure> {
         match self.finished_on() {
             Some(date) => Err(Failure::lane_finished(date)),
             None => Ok(()),
@@ -802,6 +805,32 @@ fn decide_whose(whose: Whose, tree: &Tree, tree_has_lanes: bool, store_root: &Pa
         lane_dir,
         visited: None,
         folder_finished,
+    }
+}
+
+/// [`Ctx::refuse_finished`] for a command that writes into the folder or the
+/// tree's config without a `Ctx` -- `init`, `setup`, `share` -- and so has
+/// to be refused before it shows or writes anything. The folder's mark
+/// answers first; the tree is read only without one, and read without
+/// writing to it. A tree that cannot be read is left to the command, which
+/// fails on it the way it always did.
+pub(crate) fn refuse_finished_folder(located: &crate::store::Located) -> Result<(), Failure> {
+    if let Some(date) = located.finished() {
+        return Err(Failure::lane_finished(date));
+    }
+    let lane = located
+        .lane
+        .as_ref()
+        .map_or(crate::lane::MAIN, |l| l.id.as_str());
+    let Ok(store) = Store::open_from_elsewhere(located.root.clone()) else {
+        return Ok(());
+    };
+    let Ok(tree) = crate::index::load(&store, false) else {
+        return Ok(());
+    };
+    match lane_finished_on(None, &tree, lane) {
+        Some(date) => Err(Failure::lane_finished(date)),
+        None => Ok(()),
     }
 }
 

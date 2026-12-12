@@ -984,3 +984,164 @@ fn the_file_hook_brings_no_norms_in_a_finished_lane() {
     assert!(after.trim().is_empty(), "{after}");
     assert_eq!(t.log(), log);
 }
+
+/// A lane elsewhere, with its own goal, finished: the folder every command
+/// below is run from.
+fn finished_lane(name: &str) -> (Sandbox, Sandbox, String) {
+    let t = tree(name);
+    let b = lane(&t, &format!("{name}-lane"), "docs", |_| {});
+    b.ok(&["push", "Write the guide", "--why", "the work"]);
+    finish(&b, None);
+    let line = reopen_line(&b.0);
+    (t, b, line)
+}
+
+/// Every file under `dir`, with its bytes, `.vivac/` and git aside.
+fn files_under(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for entry in std::fs::read_dir(&d).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                let bytes = std::fs::read(&path).unwrap();
+                found.push((path, bytes));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn capturing_an_artifact_in_a_finished_lane_keeps_nothing() {
+    let (t, b, line) = finished_lane("lf-capture");
+    std::fs::write(b.0.join("design.html"), b"<html>fixture</html>").unwrap();
+    let goal = format!("g{}", num_of(&t, "Write the guide"));
+    let log = t.log();
+
+    let (out, code) = b.run(&[
+        "artifacts",
+        "capture",
+        "design.html",
+        "--from",
+        &goal,
+        "--description",
+        "Selected fixture layout",
+        "--json",
+    ]);
+
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains(&line), "{out}");
+    assert!(!b.0.join(".vivac-artifacts").exists(), "bytes were kept");
+    assert_eq!(t.log(), log);
+}
+
+#[test]
+fn init_in_a_finished_folder_refuses_before_any_plan() {
+    let (t, b, line) = finished_lane("lf-init");
+    let log = t.log();
+    let before = files_under(&b.0);
+
+    for args in [vec!["init"], vec!["init", "--yes"]] {
+        let (out, code) = b.run(&args);
+        assert_eq!(code, 1, "{args:?}: {out}");
+        assert_eq!(out.trim(), line, "{args:?}");
+        assert_eq!(t.log(), log, "{args:?}");
+        assert_eq!(files_under(&b.0), before, "{args:?}");
+    }
+}
+
+#[test]
+fn setup_in_a_finished_folder_refuses_and_its_undo_still_works() {
+    let t = tree("lf-setup");
+    let b = lane(&t, "lf-setup-lane", "docs", |_| {});
+    b.ok(&["setup", "claude-code", "--yes"]);
+    assert!(b.0.join(".mcp.json").exists());
+    b.ok(&["push", "Write the guide", "--why", "the work"]);
+    finish(&b, None);
+    let line = reopen_line(&b.0);
+    let log = t.log();
+    let before = files_under(&b.0);
+
+    let (out, code) = b.run(&["setup", "claude-code", "--yes"]);
+
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains(&line), "{out}");
+    assert_eq!(files_under(&b.0), before, "setup wrote in a finished lane");
+    assert_eq!(t.log(), log);
+
+    let (out, code) = b.run(&["setup", "claude-code", "--undo", "--yes"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(!b.0.join(".mcp.json").exists(), "{out}");
+    assert_eq!(t.log(), log);
+}
+
+#[test]
+fn share_and_the_artifact_policy_refuse_in_a_finished_folder() {
+    let (t, b, line) = finished_lane("lf-config");
+    let config = std::fs::read(t.0.join(".vivac").join("config")).unwrap();
+
+    for args in [
+        vec!["share", "off"],
+        vec![
+            "artifacts",
+            "policy",
+            "--allow-insecure-artifacts=true",
+            "--json",
+        ],
+    ] {
+        let (out, code) = b.run(&args);
+        assert_eq!(code, 1, "{args:?}: {out}");
+        assert!(out.contains(&line), "{args:?}: {out}");
+        assert_eq!(
+            std::fs::read(t.0.join(".vivac").join("config")).unwrap(),
+            config,
+            "{args:?} changed the config"
+        );
+    }
+    // Reading them still answers.
+    b.ok(&["share"]);
+    b.ok(&["artifacts", "policy", "--json"]);
+}
+
+#[test]
+fn the_prompt_hook_brings_no_norms_in_a_finished_lane() {
+    let t = tree("lf-prompt");
+    t.ok(&["push", "Main work", "--why", "the tree's own"]);
+    let main_work = format!("g{}", num_of(&t, "Main work"));
+    t.ok(&[
+        "add",
+        "Pages stay short",
+        "--type",
+        "constraint",
+        "--parent",
+        &main_work,
+        "--why",
+        "the owner said so",
+    ]);
+    let b = lane(&t, "lf-prompt-lane", "docs", |_| {});
+    b.ok(&["push", "Write the guide", "--why", "the work"]);
+    let say = |session: &str| {
+        let payload = serde_json::json!({
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": session,
+            "prompt": format!("please look at {main_work} again"),
+        })
+        .to_string();
+        let (out, code) = b.run_stdin(&["session", "prompt", "--hook"], &payload);
+        assert_eq!(code, 0, "{out}");
+        out
+    };
+    let before = say("s-before");
+    assert!(before.contains("Pages stay short"), "{before}");
+    finish(&b, None);
+    let log = t.log();
+
+    let after = say("s-after");
+
+    assert!(after.trim().is_empty(), "{after}");
+    assert_eq!(t.log(), log);
+}
