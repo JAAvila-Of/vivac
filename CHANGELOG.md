@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.25.1](https://github.com/JAAvila-Of/vivac/compare/v0.25.0...v0.25.1) - 2026-12-12
 
+### Upgrading
+
+Nothing on disk changes: 0.25.0 and 0.25.1 read the same trees.
+
+Once it has installed a new vivac, `vivac update` now offers to bring this
+machine's setup up to that version (`vivac setup --refresh`). The 0.25.0 that
+installs this release does not do that yet, so after updating, run it once in a
+terminal:
+
+```sh
+vivac setup --refresh
+```
+
+It lists the user-level and project setups the new version would write to, and
+asks once before it writes any. From 0.25.1 on, `vivac update` offers it
+itself.
+
 ### Added
 
 - *(mcp)* tell a client with no hooks where to start ([#404](https://github.com/JAAvila-Of/vivac/pull/404))
