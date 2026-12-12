@@ -218,6 +218,12 @@ jobs:
             --writer /writer/debug/ssh-writer-graph-audit \
             --verifier /proof/debug/openssh-proof-verifier-probe \
             --report /reports/lifecycle-observations.json
+      - name: Say why a fixture refused
+        # A refused fixture prints only its stage; the reason is in its report.
+        if: failure() && matrix.os == 'ubuntu-24.04'
+        run: >-
+          sudo find "$RUNNER_TEMP" -path '*-reports/*.json'
+          -exec jq -c '{stage, failure}' {} +
 
   msrv:
     strategy:
