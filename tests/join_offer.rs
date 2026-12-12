@@ -108,8 +108,11 @@ impl Machine {
 
 fn git_repo(at: &Path, content: &str) {
     std::fs::create_dir_all(at).unwrap();
+    // A commit can start git's own maintenance in the background, which writes a
+    // lock under the objects folder while a snapshot is being taken.
     let run = |args: &[&str]| {
         std::process::Command::new("git")
+            .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
             .arg("-C")
             .arg(at)
             .args(args)
