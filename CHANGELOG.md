@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.1](https://github.com/JAAvila-Of/vivac/compare/v0.25.0...v0.25.1) - 2026-12-12
+
+### Added
+
+- *(mcp)* tell a client with no hooks where to start ([#404](https://github.com/JAAvila-Of/vivac/pull/404))
+- *(session)* offer to join a folder of a known project ([#403](https://github.com/JAAvila-Of/vivac/pull/403))
+- *(setup)* offer the machine's pending setup after an update ([#402](https://github.com/JAAvila-Of/vivac/pull/402))
+
+### Changed
+
+- *(probe)* keep the writer lock in step with team-core ([#400](https://github.com/JAAvila-Of/vivac/pull/400))
+
+### Internal
+
+- *(probe)* run the 24.04 Docker fixtures to the end ([#401](https://github.com/JAAvila-Of/vivac/pull/401))
+- *(release)* follow team-core in the probe launcher lock ([#398](https://github.com/JAAvila-Of/vivac/pull/398))
+
 ## [0.25.0](https://github.com/JAAvila-Of/vivac/compare/v0.24.1...v0.25.0) - 2026-12-12
 
 ### Upgrading
