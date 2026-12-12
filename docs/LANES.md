@@ -193,6 +193,47 @@ folder, and a file in a lane is matched by the name its repository has there.
 A file in a site is matched as a file of the repository the site came from,
 wherever the worktree is.
 
+### Finish a lane
+
+When the work in a folder is over, tell the agent the lane is finished. It runs
+the command in two steps:
+
+```sh
+vivac lane finish                    # the list; writes nothing
+vivac lane finish <lane> --yes <code>  # closes exactly that list
+```
+
+The first step lists what would close: the open and parked tasks, questions,
+goals, findings and assumptions born in that lane. It also lists what stays
+open because its work goes on in another lane: a node with open work below it
+that another lane started, or one on another lane's stack. Then it names what
+deleting the folder would lose, for each of the lane's repositories and their
+worktrees: changes not committed and commits on no remote. That warns and
+never blocks.
+
+The second step needs the code the list printed. If anything changed in
+between, nothing closes and the new list comes back with a new code, so what
+closes is always what you saw.
+
+What closes is marked **closed with its lane**, not done: the tree says the
+work stopped there, not that it was finished. Norms and decisions born in the
+lane are never touched; they may govern the whole product.
+
+A finished lane writes nothing more. Its hooks stay quiet, a session opened
+there hears one line saying the lane was finished, and every command that
+writes refuses with the same line. Reading still works. The folder keeps its
+`.vivac/lane`, marked finished, so it never joins the tree again as a new lane.
+After that, delete the folder whenever you like.
+
+```sh
+vivac lane reopen <lane>
+```
+
+puts back exactly what the finish closed, each node as it was, parked ones
+with their reason and date, and leaves alone anything someone changed since.
+
+The folder that holds the tree cannot be finished: the tree lives there.
+
 ### Move a tree
 
 ```sh
@@ -288,10 +329,10 @@ and the branch. When that branch is not the one you are on now, it says so.
   there is no command that fuses two histories, and there will not be one,
   because a merged provenance that guessed at its own edges would be worse than
   two honest trees.
-- **It does not retire a lane.** A lane whose folder is gone is marked in
-  `stack --lanes` and dropped from OTHER LANES, and its history stays exactly
-  where it was. Nothing is deleted, because what that lane did is still part of
-  how the product got here.
+- **It does not delete a folder.** Finishing a lane closes its open work and
+  marks it finished; the folder and what is in it are yours to remove. A lane
+  whose folder is gone without being finished is marked in `stack --lanes`
+  and dropped from OTHER LANES, and its history stays where it was.
 - **It does not guess whether anything merged.** It reports that a branch
   changed. It never diffs two branches to decide whether the work on one
   arrived in the other — that is git's question, and a wrong answer to it would
