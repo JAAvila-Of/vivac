@@ -7,7 +7,7 @@ does.
 Every release opens with what it changes on disk and what to run — see the
 [changelog](../CHANGELOG.md).
 
-## The rule has been spent twenty-one times
+## The rule has been spent twenty-three times
 
 | | |
 |---|---|
@@ -32,6 +32,8 @@ Every release opens with what it changes on disk and what to run — see the
 | `0.21.0` | stops older clients reading a tree after its first permissive artifact capture |
 | `0.22.0` | made `vivac init` refuse another tree when a checked local Git origin leads to an existing one |
 | `0.23.0` | keeps older clients from managing the agents of a tree once an Antigravity or OpenCode agent is in custody |
+| `0.24.0` | stops older clients reading a tree once it carries a scope, and made `open --json` hand back an object |
+| `0.25.0` | stops older clients reading a tree once one of its lanes has been finished |
 
 Each went out as a minor for that reason, and counting them here is cheaper
 than counting them once and letting the sentence go stale.

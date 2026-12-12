@@ -7,7 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.24.2](https://github.com/JAAvila-Of/vivac/compare/v0.24.1...v0.24.2) - 2026-12-12
+## [0.25.0](https://github.com/JAAvila-Of/vivac/compare/v0.24.1...v0.25.0) - 2026-12-12
+
+### Upgrading
+
+Update every vivac that works on a project, CLI, MCP server and session hooks,
+before you finish a lane in it. On Windows, run `vivac update` in a terminal.
+Once a lane has been finished, a release before 0.25.0 refuses the tree, with
+exit 5 and "written by a newer vivac", and writes nothing. Reopening the lane
+does not undo that: the finish stays in the log.
+
+Nothing else needs running. Trees with no finished lane read as before, and the
+cached index is rebuilt on its own the first time 0.25.0 reads it.
 
 ### Added
 
