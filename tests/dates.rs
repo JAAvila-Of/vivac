@@ -53,7 +53,7 @@ fn set_created_at(c: &Sandbox, num: u64, stamp: &str) {
 fn why_json_with_tz(c: &Sandbox, num: &str, tz: &str) -> Value {
     let out = Command::new(BIN)
         .current_dir(&c.0)
-        .env("VIVAC_HOME", c.global_home())
+        .envs(c.isolation())
         .env("TZ", tz)
         .args(["why", num, "--json"])
         .output()

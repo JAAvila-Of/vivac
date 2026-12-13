@@ -386,7 +386,7 @@ fn check_says_when_it_could_not_ask_git() {
 
     let o = std::process::Command::new(env!("CARGO_BIN_EXE_vivac"))
         .current_dir(&c.0)
-        .env("VIVAC_HOME", c.global_home())
+        .envs(c.isolation())
         .env("TZ", "UTC")
         .env("PATH", c.0.join("no-such-dir"))
         .args(["check"])
@@ -443,7 +443,7 @@ fn temp_dir(name: &str) -> std::path::PathBuf {
 fn run_bin(dir: &std::path::Path, home: &std::path::Path, args: &[&str]) -> (String, i32) {
     let o = std::process::Command::new(env!("CARGO_BIN_EXE_vivac"))
         .current_dir(dir)
-        .env("VIVAC_HOME", home)
+        .envs(common::isolation_at(home))
         .env("TZ", "UTC")
         .args(args)
         .output()

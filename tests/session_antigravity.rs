@@ -5,6 +5,8 @@
 //! folder of the workspace, and the workspace itself is the `cwd` field of
 //! the payload. Every test owns its `VIVAC_HOME`.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -29,7 +31,7 @@ fn vivac(home: &Path, tmp: &Path, dir: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(BIN);
     command
         .current_dir(dir)
-        .env("VIVAC_HOME", home)
+        .envs(common::isolation_at(home))
         .env("TZ", "UTC")
         .env("TMP", tmp)
         .env("TEMP", tmp)

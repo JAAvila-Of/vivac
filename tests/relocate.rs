@@ -19,7 +19,7 @@ fn says(out: &str, sentence: &str) -> bool {
 fn run_in(dir: &Path, home: &Path, args: &[&str]) -> (String, i32) {
     let o = std::process::Command::new(BIN)
         .current_dir(dir)
-        .env("VIVAC_HOME", home)
+        .envs(common::isolation_at(home))
         .env("TZ", "UTC")
         .args(args)
         .output()

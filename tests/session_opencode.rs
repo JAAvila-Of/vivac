@@ -6,6 +6,8 @@
 //! comes from. The paths below are synthetic, the hook process runs in a folder
 //! other than the workspace, and every test owns its `VIVAC_HOME`.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -66,7 +68,7 @@ impl Workspace {
         let mut command = Command::new(BIN);
         command
             .current_dir(dir)
-            .env("VIVAC_HOME", &self.home)
+            .envs(common::isolation_at(&self.home))
             .env("TZ", "UTC")
             .env_remove("CLAUDE_PROJECT_DIR")
             .env_remove("CLAUDE_CODE_SESSION_ID")

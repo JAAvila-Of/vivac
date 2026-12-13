@@ -37,7 +37,7 @@ impl Machine {
         command
             .current_dir(folder)
             .env_remove("CLAUDE_PROJECT_DIR")
-            .env("VIVAC_HOME", self.store.global_home())
+            .envs(self.store.isolation())
             .env("TMPDIR", self.temp.0.join("tmp"))
             .env("TEMP", self.temp.0.join("tmp"))
             .env("TMP", self.temp.0.join("tmp"))

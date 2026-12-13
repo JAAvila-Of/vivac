@@ -33,7 +33,7 @@ fn fixture(name: &str) -> Sandbox {
 fn run(sandbox: &Sandbox, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_vivac"))
         .current_dir(sandbox.0.join("project"))
-        .env("VIVAC_HOME", sandbox.global_home())
+        .envs(sandbox.isolation())
         .env("HOME", sandbox.0.join("profile"))
         .env("USERPROFILE", sandbox.0.join("profile"))
         .env("CODEX_HOME", sandbox.0.join("profile/.codex"))

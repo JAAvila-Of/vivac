@@ -14,7 +14,7 @@ const START_COMMAND: &str = "vivac session start --hook";
 fn run(sandbox: &Sandbox, cwd: &Path, args: &[&str], input: Option<&Value>) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_vivac"))
         .current_dir(cwd)
-        .env("VIVAC_HOME", sandbox.global_home())
+        .envs(sandbox.isolation())
         .env("TZ", "UTC")
         .env("NO_COLOR", "1")
         .args(args)

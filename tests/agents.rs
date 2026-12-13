@@ -457,7 +457,7 @@ fn concurrent_bindings_read_authority_after_the_write_lock() {
     let launch = |id: &str| {
         std::process::Command::new(env!("CARGO_BIN_EXE_vivac"))
             .current_dir(&c.0)
-            .env("VIVAC_HOME", c.global_home())
+            .envs(c.isolation())
             .args(["agents", "bind", id, "--harness", "codex", "--path", TARGET])
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())

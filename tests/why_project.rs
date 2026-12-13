@@ -99,7 +99,7 @@ const BIN: &str = env!("CARGO_BIN_EXE_vivac");
 fn run(dir: &std::path::Path, home: &std::path::Path, args: &[&str]) -> (String, i32) {
     let o = std::process::Command::new(BIN)
         .current_dir(dir)
-        .env("VIVAC_HOME", home)
+        .envs(common::isolation_at(home))
         .env("TZ", "UTC")
         .args(args)
         .output()

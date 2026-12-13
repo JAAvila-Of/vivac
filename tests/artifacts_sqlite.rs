@@ -1159,7 +1159,7 @@ fn sqlite_preview_binary_is_only_served_from_the_opaque_resource_base_after_run(
     let mut process = Running(
         Command::new(env!("CARGO_BIN_EXE_vivac"))
             .current_dir(&sandbox.0)
-            .env("VIVAC_HOME", sandbox.global_home())
+            .envs(sandbox.isolation())
             .args([
                 "artifacts",
                 "preview",
@@ -1294,7 +1294,7 @@ fn sqlite_mcp_retry_uses_the_same_receipt_as_cli_after_selector_loss() {
     fs::remove_file(sandbox.0.join("selection.json")).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_vivac"))
         .current_dir(&sandbox.0)
-        .env("VIVAC_HOME", sandbox.global_home())
+        .envs(sandbox.isolation())
         .arg("mcp")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

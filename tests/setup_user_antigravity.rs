@@ -61,6 +61,7 @@ impl Machine {
         command
             .current_dir(cwd)
             .env("VIVAC_HOME", &self.vivac_home)
+            .env("CLAUDE_CONFIG_DIR", self.home().join(".claude"))
             .env("HOME", self.home())
             .env("USERPROFILE", self.home())
             .env("TZ", "UTC")
@@ -726,4 +727,21 @@ fn doctor_calls_a_user_level_antigravity_setup_user_level() {
     assert!(after.contains("user-level"), "{after}");
     assert!(after.contains("antigravity"), "{after}");
     assert!(!after.contains("no project configuration found"), "{after}");
+}
+
+#[test]
+fn doctor_ignores_unrelated_agents_config_beside_a_user_level_setup() {
+    let m = Machine::new("doctor-unrelated");
+    let cwd = m.folder("tree");
+    m.ok(&cwd, &["init", "--yes"]);
+    std::fs::create_dir_all(cwd.join(".agents")).unwrap();
+    std::fs::write(
+        cwd.join(".agents/mcp_config.json"),
+        r#"{"mcpServers":{"other":{"command":"other"}}}"#,
+    )
+    .unwrap();
+    m.ok(&cwd, &["setup", "antigravity", "--user", "--yes"]);
+    let (out, _) = m.run(&cwd, &["doctor"]);
+    assert!(out.contains("user-level setup"), "{out}");
+    assert!(!out.contains("is missing"), "{out}");
 }

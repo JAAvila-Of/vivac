@@ -28,7 +28,7 @@ impl Server {
     fn start(c: &Sandbox) -> Server {
         let mut child = Command::new(BIN)
             .current_dir(&c.0)
-            .env("VIVAC_HOME", c.global_home())
+            .envs(c.isolation())
             .env("CODEX_HOME", c.0.join(".codex"))
             .env("TZ", "UTC")
             .arg("mcp")
@@ -334,7 +334,7 @@ fn a_resident_server_writing_from_a_copy_says_nothing_on_stderr() {
 
     let mut child = Command::new(BIN)
         .current_dir(&copy.0)
-        .env("VIVAC_HOME", copy.global_home())
+        .envs(copy.isolation())
         .env("TZ", "UTC")
         .arg("mcp")
         .stdin(Stdio::piped())
@@ -431,7 +431,7 @@ fn closing_stdin_ends_the_server_cleanly_with_its_own_line_on_stderr() {
     let c = seeded("mcp-stdin-close");
     let mut child = Command::new(BIN)
         .current_dir(&c.0)
-        .env("VIVAC_HOME", c.global_home())
+        .envs(c.isolation())
         .env("TZ", "UTC")
         .arg("mcp")
         .stdin(Stdio::piped())
@@ -2520,7 +2520,7 @@ fn a_cli_writer_and_the_server_writing_at_once_never_share_a_number() {
         for i in 0..30 {
             let o = Command::new(BIN)
                 .current_dir(&dir)
-                .env("VIVAC_HOME", &home)
+                .envs(common::isolation_at(&home))
                 .env("TZ", "UTC")
                 .args([
                     "add",
@@ -3257,7 +3257,7 @@ fn outside_a_tree_the_server_starts_and_offers_no_tools() {
     let c = Sandbox::new_empty("mcp-no-tree");
     let mut child = Command::new(BIN)
         .current_dir(&c.0)
-        .env("VIVAC_HOME", c.global_home())
+        .envs(c.isolation())
         .env("TZ", "UTC")
         .arg("mcp")
         .stdin(Stdio::piped())

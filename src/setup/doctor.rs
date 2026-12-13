@@ -677,7 +677,7 @@ pub(crate) fn run(cwd: &Path, args: &Args) -> Result<i32, Failure> {
     let here = &located.lane_dir;
     let mut found = false;
     for name in ["claude-code", "codex", "antigravity", "opencode"] {
-        let present = if name == "codex" {
+        let exists = if name == "codex" {
             here.join(".codex/hooks.json").exists() || here.join(".codex/config.toml").exists()
         } else if name == "antigravity" {
             here.join(".agents/hooks.json").exists()
@@ -690,6 +690,12 @@ pub(crate) fn run(cwd: &Path, args: &Args) -> Result<i32, Failure> {
                 || here.join(".claude/settings.local.json").exists()
                 || here.join(".mcp.json").exists()
         };
+        // Files are not enough: a folder whose files hold nothing of setup's is
+        // not set up. Files the inspection cannot read stay present, so the
+        // project checks report them.
+        let present = exists
+            && !super::Harness::from_word(name)
+                .is_some_and(|harness| super::refresh::holds_nothing_of_setup(harness, here));
         if name == "claude-code"
             && !present
             && (chosen.is_none() || chosen == Some(name))

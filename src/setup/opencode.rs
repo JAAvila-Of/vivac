@@ -591,6 +591,13 @@ pub(super) fn set_up_in(here: &Path) -> bool {
     inspect_undo(here).is_ok_and(|found| !found.nothing_to_undo())
 }
 
+/// Whether the read `--undo` makes succeeds and finds nothing of setup's in
+/// `here`. A read that fails is not this: damaged files are still to be
+/// reported, not taken for somebody else's.
+pub(super) fn holds_nothing_of_setup(here: &Path) -> bool {
+    inspect_undo(here).is_ok_and(|found| found.nothing_to_undo())
+}
+
 /// `--undo`: takes off what this harness wrote and leaves the rest. Like the
 /// other harnesses' it reads `here` alone: undoing what an earlier setup
 /// wrote is always safe, whatever the tree above is doing.

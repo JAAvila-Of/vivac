@@ -80,7 +80,7 @@ impl Server {
         }
         let mut child = Command::new(BIN)
             .current_dir(dir)
-            .env("VIVAC_HOME", home)
+            .envs(common::isolation_at(home))
             .env("TZ", "UTC")
             .args(&args)
             .stdout(Stdio::piped())
@@ -1461,7 +1461,7 @@ fn twins(name: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::Path
         std::fs::create_dir_all(&d).unwrap();
         let ok = Command::new(BIN)
             .current_dir(&d)
-            .env("VIVAC_HOME", &home)
+            .envs(common::isolation_at(&home))
             .env("TZ", "UTC")
             .args(["init", "--yes"])
             .stdout(Stdio::null())
@@ -1520,7 +1520,7 @@ fn a_project_flag_naming_nothing_on_disk_still_fails() {
     let missing = sandbox.0.join("nowhere");
     let output = Command::new(BIN)
         .current_dir(std::env::temp_dir())
-        .env("VIVAC_HOME", sandbox.global_home())
+        .envs(sandbox.isolation())
         .env("TZ", "UTC")
         .args([
             "web",

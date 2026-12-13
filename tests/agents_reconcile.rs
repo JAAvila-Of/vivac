@@ -419,7 +419,7 @@ fn continuous_custody_authorization_is_independent_for_each_lane() {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_vivac"))
             .args(args)
             .current_dir(&child)
-            .env("VIVAC_HOME", c.global_home())
+            .envs(c.isolation())
             .output()
             .unwrap();
         let text = String::from_utf8(output.stdout).unwrap();

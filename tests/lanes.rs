@@ -24,7 +24,7 @@ fn says(out: &str, sentence: &str) -> bool {
 fn run(dir: &Path, home: &Path, args: &[&str]) -> (String, i32) {
     let o = std::process::Command::new(BIN)
         .current_dir(dir)
-        .env("VIVAC_HOME", home)
+        .envs(common::isolation_at(home))
         .env("TZ", "UTC")
         .env_remove("CLAUDE_PROJECT_DIR")
         .args(args)
@@ -56,7 +56,7 @@ fn run_stdin_env(
     let mut command = std::process::Command::new(BIN);
     command
         .current_dir(dir)
-        .env("VIVAC_HOME", home)
+        .envs(common::isolation_at(home))
         .env("TZ", "UTC")
         .env_remove("CLAUDE_PROJECT_DIR");
     for (key, value) in vars {
@@ -1489,7 +1489,7 @@ fn mcp_joins_a_worktree_the_same_way_the_cli_does() {
 
     let mut child = std::process::Command::new(BIN)
         .current_dir(&mcp_feature)
-        .env("VIVAC_HOME", &home)
+        .envs(common::isolation_at(&home))
         .env("TZ", "UTC")
         .arg("mcp")
         .stdin(std::process::Stdio::piped())
