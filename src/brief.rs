@@ -1980,6 +1980,34 @@ pub fn to_text(
     emit(s, guidance, budget, a)
 }
 
+/// Clears truncatable sections from the bottom up until `s` fits in
+/// `budget`, and returns the ones left out, in the order of the brief.
+///
+/// The drop goes whole sections at a time, so a large one that falls last
+/// can leave room for smaller ones that fell before it (`f4483`). Those are
+/// put back, in the order of the brief, as long as each still fits: what
+/// the footer lists as trimmed is only what did not fit.
+fn trim(s: &mut [Section], budget: usize) -> Vec<usize> {
+    let mut dropped: Vec<(usize, Vec<String>)> = Vec::new();
+    while tokens_of(s) > budget {
+        match s.iter().rposition(|x| x.truncable && !x.lines.is_empty()) {
+            Some(i) => dropped.push((i, std::mem::take(&mut s[i].lines))),
+            None => break,
+        }
+    }
+    dropped.sort_unstable_by_key(|(i, _)| *i);
+    let mut cleared: Vec<usize> = Vec::new();
+    for (i, lines) in dropped {
+        let size: usize = lines.iter().map(|l| tokens(l) + 1).sum();
+        if tokens_of(s) + size <= budget {
+            s[i].lines = lines;
+        } else {
+            cleared.push(i);
+        }
+    }
+    cleared
+}
+
 /// Assembles under budget. It is a **soft ceiling**: truncatable sections are
 /// dropped from the bottom up until it fits; if it still does not fit, it is
 /// emitted anyway with a warning. Going over budget is a sign the tree needs
@@ -1994,19 +2022,8 @@ fn emit(
     a: &Tree,
 ) -> Result<String, crate::failure::Failure> {
     let requested = tokens_of(&s);
-    let mut cleared: Vec<usize> = Vec::new();
-    while tokens_of(&s) > budget {
-        match s.iter().rposition(|x| x.truncable && !x.lines.is_empty()) {
-            Some(i) => {
-                s[i].lines.clear();
-                cleared.push(i);
-            }
-            None => break,
-        }
-    }
+    let cleared = trim(&mut s, budget);
     let spent = tokens_of(&s);
-    // In the order of the brief, which is not the order they were dropped in.
-    cleared.sort_unstable();
 
     let mut o = String::new();
     for l in s.iter().chain(guidance.iter()).flat_map(|x| x.lines.iter()) {
@@ -2056,6 +2073,54 @@ fn emit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn loose(name: &'static str, size: usize) -> Section {
+        // Every line costs tokens(line) + 1: a 3-char line is exactly 2.
+        let lines = (0..size / 2).map(|_| "abc".to_string()).collect();
+        Section::loose_with(lines, name, "vivac x")
+    }
+
+    /// `f4483`: the drop goes from the bottom up, so a large section that
+    /// falls last can leave room for the smaller ones that fell before it.
+    /// Those come back; only what still does not fit stays out.
+    #[test]
+    fn sections_dropped_before_a_larger_one_come_back_when_they_fit() {
+        let mut s = vec![
+            Section::fixed(vec!["abc".to_string(); 50]), // 100
+            loose("BIG", 200),
+            loose("SMALL A", 20),
+            loose("SMALL B", 20),
+        ];
+        // 340 requested against 160: A and B fall, then BIG; 100 is spent,
+        // and A and B (40) fit again.
+        let cleared = trim(&mut s, 160);
+        assert_eq!(cleared, vec![1], "only BIG stays out");
+        assert_eq!(tokens_of(&s), 140);
+        assert!(!s[2].lines.is_empty() && !s[3].lines.is_empty());
+    }
+
+    /// Put back in the order of the brief: the upper section wins when
+    /// only one of two fits.
+    #[test]
+    fn the_upper_section_comes_back_first_when_only_one_fits() {
+        let mut s = vec![
+            Section::fixed(vec!["abc".to_string(); 50]), // 100
+            loose("BIG", 200),
+            loose("SMALL A", 30),
+            loose("SMALL B", 30),
+        ];
+        let cleared = trim(&mut s, 140);
+        assert_eq!(cleared, vec![1, 3]);
+        assert_eq!(tokens_of(&s), 130);
+    }
+
+    /// What fits from the start is not touched.
+    #[test]
+    fn nothing_is_dropped_when_everything_fits() {
+        let mut s = vec![loose("A", 20), loose("B", 20)];
+        assert!(trim(&mut s, 40).is_empty());
+        assert_eq!(tokens_of(&s), 40);
+    }
 
     /// A lane finished from its own folder signs the finish itself, so it is
     /// the last to write: it still names neither the focus nor a lane.
