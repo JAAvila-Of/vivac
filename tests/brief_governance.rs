@@ -125,7 +125,7 @@ fn terminal_width_wraps_the_complete_pillar_title_without_color() {
     c.ok(&["add", title, "--type", "pillar", "--why", "governs"]);
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_vivac"))
         .current_dir(&c.0)
-        .env("VIVAC_HOME", c.global_home())
+        .envs(c.isolation())
         .env("CLICOLOR_FORCE", "1")
         .env("NO_COLOR", "1")
         .env("COLUMNS", "40")

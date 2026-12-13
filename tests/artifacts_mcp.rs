@@ -90,7 +90,7 @@ impl Server {
     fn start(sandbox: &Sandbox) -> Self {
         let mut child = Command::new(BIN)
             .current_dir(&sandbox.0)
-            .env("VIVAC_HOME", sandbox.global_home())
+            .envs(sandbox.isolation())
             .env("TZ", "UTC")
             .arg("mcp")
             .stdin(Stdio::piped())

@@ -327,7 +327,7 @@ fn the_folder_resolves_against_the_tree_root_not_the_process_cwd() {
     let sub = c.0.join("vivac");
     let out = Command::new(BIN)
         .current_dir(&sub)
-        .env("VIVAC_HOME", c.global_home())
+        .envs(c.isolation())
         .env("TZ", "UTC")
         .args(["arm", "1", "X", "--dir", "vivac"])
         .output()
@@ -541,7 +541,7 @@ impl Server {
     fn start(c: &Sandbox) -> Server {
         let mut child = Command::new(BIN)
             .current_dir(&c.0)
-            .env("VIVAC_HOME", c.global_home())
+            .envs(c.isolation())
             .env("TZ", "UTC")
             .arg("mcp")
             .stdin(Stdio::piped())

@@ -39,7 +39,7 @@ fn marked(content: &str) -> String {
 fn setup(c: &Sandbox, harness: &str) -> (String, i32) {
     let output = Command::new(env!("CARGO_BIN_EXE_vivac"))
         .current_dir(&c.0)
-        .env("VIVAC_HOME", c.global_home())
+        .envs(c.isolation())
         .env("CODEX_HOME", c.0.join("isolated-codex-home"))
         .env("NO_COLOR", "1")
         .args(["setup", harness, "--yes"])

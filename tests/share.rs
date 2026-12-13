@@ -285,7 +285,7 @@ fn the_rebuilt_config_notice_goes_to_stderr_and_leaves_json_alone() {
 
     let o = std::process::Command::new(env!("CARGO_BIN_EXE_vivac"))
         .current_dir(&c.0)
-        .env("VIVAC_HOME", c.global_home())
+        .envs(c.isolation())
         .env("TZ", "UTC")
         .args(["find", WORD, "--json"])
         .output()

@@ -22,7 +22,7 @@ fn run_with_env(
 ) -> (String, i32) {
     let mut cmd = std::process::Command::new(BIN);
     cmd.current_dir(dir)
-        .env("VIVAC_HOME", home)
+        .envs(common::isolation_at(home))
         .env("TZ", "UTC")
         .args(args);
     for (k, v) in env {

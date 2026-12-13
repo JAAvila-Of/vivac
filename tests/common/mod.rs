@@ -70,6 +70,28 @@ pub fn plant_undeclared(root: &Path, seed: &str) {
     std::fs::write(dir.join(".gitignore"), "*\n").unwrap();
 }
 
+/// The user's home folder for a machine whose `VIVAC_HOME` is `vivac_home`:
+/// a sibling of it, never created up front.
+fn user_home_beside(vivac_home: &Path) -> PathBuf {
+    let mut name = vivac_home.file_name().unwrap_or_default().to_os_string();
+    name.push("-user");
+    vivac_home.with_file_name(name)
+}
+
+/// [`Sandbox::isolation`] for a test that holds only a `VIVAC_HOME` path:
+/// the same five variables, with `CODEX_HOME` inside the user's home.
+#[allow(dead_code)]
+pub fn isolation_at(vivac_home: &Path) -> Vec<(&'static str, PathBuf)> {
+    let user = user_home_beside(vivac_home);
+    vec![
+        ("VIVAC_HOME", vivac_home.to_path_buf()),
+        ("CODEX_HOME", user.join(".codex")),
+        ("CLAUDE_CONFIG_DIR", user.join(".claude")),
+        ("HOME", user.clone()),
+        ("USERPROFILE", user),
+    ]
+}
+
 pub struct Sandbox(pub PathBuf, PathBuf);
 
 impl Sandbox {
@@ -180,6 +202,30 @@ impl Sandbox {
         &self.1
     }
 
+    /// The home folder every subprocess of this sandbox sees as the user's:
+    /// `HOME`, `USERPROFILE` and Claude Code's configuration folder live
+    /// here, so no test reads or writes the real ones. A sibling of
+    /// `global_home`, never created up front.
+    fn user_home(&self) -> PathBuf {
+        user_home_beside(&self.1)
+    }
+
+    /// Every variable that points a spawned binary at this sandbox instead
+    /// of at the machine running the suite: `VIVAC_HOME`, `CODEX_HOME`,
+    /// `CLAUDE_CONFIG_DIR`, `HOME` and `USERPROFILE`. Apply it with
+    /// `Command::envs` at every place a test spawns the binary; a variable
+    /// a test needs differently is set after it.
+    #[allow(dead_code)]
+    pub fn isolation(&self) -> Vec<(&'static str, PathBuf)> {
+        vec![
+            ("VIVAC_HOME", self.1.clone()),
+            ("CODEX_HOME", self.0.join(".codex")),
+            ("CLAUDE_CONFIG_DIR", self.user_home().join(".claude")),
+            ("HOME", self.user_home()),
+            ("USERPROFILE", self.user_home()),
+        ]
+    }
+
     /// The same machine, run from `rel` inside this sandbox: a folder
     /// below a repository root, which is where setup looks upwards from.
     #[allow(dead_code)]
@@ -192,8 +238,7 @@ impl Sandbox {
     pub fn run(&self, args: &[&str]) -> (String, i32) {
         let o = Command::new(BIN)
             .current_dir(&self.0)
-            .env("VIVAC_HOME", &self.1)
-            .env("CODEX_HOME", self.0.join(".codex"))
+            .envs(self.isolation())
             .env("TZ", "UTC")
             .env_remove("CLAUDE_PROJECT_DIR")
             .args(args)
@@ -217,8 +262,7 @@ impl Sandbox {
         use std::io::Write;
         let mut child = Command::new(BIN)
             .current_dir(&self.0)
-            .env("VIVAC_HOME", &self.1)
-            .env("CODEX_HOME", self.0.join(".codex"))
+            .envs(self.isolation())
             .env("TZ", "UTC")
             .env_remove("CLAUDE_PROJECT_DIR")
             .args(args)

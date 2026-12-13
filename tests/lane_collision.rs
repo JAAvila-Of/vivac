@@ -5,6 +5,8 @@
 //! sessions are planted by running their own start hook and then setting the
 //! time of the file it kept, so the tests never depend on how a file is named.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
@@ -45,7 +47,7 @@ fn run(dir: &Path, home: &Path, args: &[&str], stdin: &str) -> (String, i32) {
     use std::io::Write;
     let mut child = Command::new(BIN)
         .current_dir(dir)
-        .env("VIVAC_HOME", home)
+        .envs(common::isolation_at(home))
         .env("TZ", "UTC")
         .env_remove("CLAUDE_PROJECT_DIR")
         .env_remove("CLAUDE_CODE_SESSION_ID")
@@ -431,7 +433,7 @@ fn no_notice_names_a_session_or_a_folder() {
 fn others(f: &Fixture, own: Option<&str>) -> String {
     let mut cmd = Command::new(BIN);
     cmd.current_dir(&f.root)
-        .env("VIVAC_HOME", &f.home)
+        .envs(common::isolation_at(&f.home))
         .env("TZ", "UTC")
         .env_remove("CLAUDE_PROJECT_DIR");
     for name in [

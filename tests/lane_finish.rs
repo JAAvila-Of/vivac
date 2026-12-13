@@ -345,7 +345,7 @@ fn sibling(c: &Sandbox, name: &str) -> PathBuf {
 fn run_in(dir: &Path, home: &Path, args: &[&str]) -> (String, i32) {
     let o = std::process::Command::new(env!("CARGO_BIN_EXE_vivac"))
         .current_dir(dir)
-        .env("VIVAC_HOME", home)
+        .envs(common::isolation_at(home))
         .env("TZ", "UTC")
         .env_remove("CLAUDE_PROJECT_DIR")
         .args(args)

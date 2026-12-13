@@ -16,7 +16,7 @@ fn run(c: &Sandbox, args: &[&str]) -> Value {
 fn raw(c: &Sandbox, args: &[&str]) -> (String, i32) {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_vivac"))
         .current_dir(&c.0)
-        .env("VIVAC_HOME", c.global_home())
+        .envs(c.isolation())
         .env("CODEX_HOME", c.0.join(".codex"))
         .args(args)
         .output()

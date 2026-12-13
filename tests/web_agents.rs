@@ -21,7 +21,7 @@ impl Server {
     fn start(c: &Sandbox) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_vivac"))
             .current_dir(&c.0)
-            .env("VIVAC_HOME", c.global_home())
+            .envs(c.isolation())
             .env("CODEX_HOME", c.0.join(".codex"))
             .args(["web", "--port", "0", "--no-open"])
             .stdout(Stdio::piped())

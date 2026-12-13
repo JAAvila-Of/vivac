@@ -1202,7 +1202,7 @@ fn setup_refuses_inside_the_registry_folder() {
 
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_vivac"))
         .current_dir(c.global_home())
-        .env("VIVAC_HOME", c.global_home())
+        .envs(c.isolation())
         .env("TZ", "UTC")
         .args(["setup", "claude-code", "--yes"])
         .output()
@@ -1217,7 +1217,7 @@ fn setup_refuses_inside_the_registry_folder() {
 
     let init_out = std::process::Command::new(env!("CARGO_BIN_EXE_vivac"))
         .current_dir(c.global_home())
-        .env("VIVAC_HOME", c.global_home())
+        .envs(c.isolation())
         .env("TZ", "UTC")
         .args(["init", "--yes"])
         .output()
@@ -1406,7 +1406,7 @@ fn list(dir: &Path) -> Vec<String> {
 fn run_in(dir: &Path, home: &Path, args: &[&str]) -> (String, i32) {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_vivac"))
         .current_dir(dir)
-        .env("VIVAC_HOME", home)
+        .envs(common::isolation_at(home))
         .env("TZ", "UTC")
         .args(args)
         .output()
@@ -1633,9 +1633,9 @@ fn a_workspace_and_a_repository_inside_it_share_one_tree_and_get_two_sets_of_fil
 fn run_with_home(dir: &Path, home: &Path, vivac_home: &Path, args: &[&str]) -> (String, i32) {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_vivac"))
         .current_dir(dir)
+        .envs(common::isolation_at(vivac_home))
         .env("HOME", home)
         .env("USERPROFILE", home)
-        .env("VIVAC_HOME", vivac_home)
         .env("TZ", "UTC")
         .args(args)
         .output()
@@ -1812,7 +1812,7 @@ fn mcp_tool_names(c: &Sandbox) -> std::collections::BTreeSet<String> {
     use std::io::{BufRead, BufReader, Write};
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_vivac"))
         .current_dir(&c.0)
-        .env("VIVAC_HOME", c.global_home())
+        .envs(c.isolation())
         .env("TZ", "UTC")
         .arg("mcp")
         .stdin(std::process::Stdio::piped())

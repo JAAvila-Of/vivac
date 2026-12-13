@@ -51,6 +51,7 @@ impl Fixture {
         command
             .current_dir(self.0.join("project"))
             .env("VIVAC_HOME", self.0.join("home"))
+            .env("CLAUDE_CONFIG_DIR", self.0.join("profile/.claude"))
             .env("HOME", self.0.join("profile"))
             .env("USERPROFILE", self.0.join("profile"))
             .env("CODEX_HOME", self.0.join("profile/.codex"))

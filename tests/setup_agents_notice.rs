@@ -73,7 +73,7 @@ fn color_changes_presentation_without_changing_the_notice() {
     let run = |plain: Option<(&str, &str)>| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_vivac"));
         cmd.current_dir(&c.0)
-            .env("VIVAC_HOME", c.global_home())
+            .envs(c.isolation())
             .env_remove("NO_COLOR")
             .env_remove("TERM")
             .env("CLICOLOR_FORCE", "1")

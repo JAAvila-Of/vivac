@@ -4,6 +4,8 @@
 //! Every fixture owns its `VIVAC_HOME`: the kept folders of a session live
 //! there, and the real one is never read or written.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -57,7 +59,7 @@ fn run_stdin(
     let mut command = Command::new(BIN);
     command
         .current_dir(dir)
-        .env("VIVAC_HOME", home)
+        .envs(common::isolation_at(home))
         .env("TZ", "UTC")
         .env_remove("CLAUDE_PROJECT_DIR")
         .env_remove(CLAUDE)

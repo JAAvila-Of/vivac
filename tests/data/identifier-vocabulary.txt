@@ -1206,6 +1206,7 @@ env
 envelope
 environment
 envp
+envs
 eof
 eol
 eopnotsupp
@@ -1866,6 +1867,7 @@ isig
 isize
 isolate
 isolated
+isolation
 ispeed
 issuance
 issue

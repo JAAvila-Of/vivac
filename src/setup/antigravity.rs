@@ -694,6 +694,13 @@ pub(super) fn set_up_in(here: &Path, place: &Place, shared: bool) -> bool {
     inspect_undo(here, place).is_ok_and(|found| !found.nothing_to_undo(shared))
 }
 
+/// Whether the read `--undo` makes succeeds and finds nothing of setup's in
+/// `here`. A read that fails is not this: damaged files are still to be
+/// reported, not taken for somebody else's.
+pub(super) fn holds_nothing_of_setup(here: &Path, place: &Place, shared: bool) -> bool {
+    inspect_undo(here, place).is_ok_and(|found| found.nothing_to_undo(shared))
+}
+
 impl UndoInspection {
     fn after_mcp(&self, place: &Place) -> Value {
         without_our_server(&self.mcp_root, place.home)

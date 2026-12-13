@@ -551,3 +551,37 @@ fn doctor_calls_a_user_level_setup_user_level() {
     assert!(after.contains("user-level"), "{after}");
     assert!(!after.contains("no project configuration found"), "{after}");
 }
+
+#[test]
+fn doctor_ignores_unrelated_project_settings_beside_a_user_level_setup() {
+    let m = Machine::new("doctor-unrelated");
+    let cwd = m.folder("tree");
+    m.ok(&cwd, &["init", "--yes"]);
+    std::fs::create_dir_all(cwd.join(".claude")).unwrap();
+    std::fs::write(
+        cwd.join(".claude/settings.json"),
+        r#"{"enabledPlugins":{"other@other":false},"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo hi"}]}]}}"#,
+    )
+    .unwrap();
+    m.ok(&cwd, &["setup", "claude-code", "--user", "--yes"]);
+    let (out, _) = m.run(&cwd, &["doctor"]);
+    assert!(out.contains("user-level setup"), "{out}");
+    assert!(!out.contains("expected hook is missing"), "{out}");
+    assert!(!out.contains(".mcp.json: file is missing"), "{out}");
+}
+
+#[test]
+fn doctor_finds_no_setup_when_only_unrelated_project_settings_exist() {
+    let m = Machine::new("doctor-unrelated-alone");
+    let cwd = m.folder("tree");
+    m.ok(&cwd, &["init", "--yes"]);
+    std::fs::create_dir_all(cwd.join(".claude")).unwrap();
+    std::fs::write(
+        cwd.join(".claude/settings.json"),
+        r#"{"enabledPlugins":{"other@other":false}}"#,
+    )
+    .unwrap();
+    let (out, _) = m.run(&cwd, &["doctor"]);
+    assert!(out.contains("no project configuration found"), "{out}");
+    assert!(!out.contains("expected hook is missing"), "{out}");
+}

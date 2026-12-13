@@ -187,7 +187,7 @@ fn run_bytes(s: &Sandbox, args: &[&str], stdin: &[u8]) -> (String, i32) {
     use std::io::Write;
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_vivac"))
         .current_dir(&s.0)
-        .env("VIVAC_HOME", s.global_home())
+        .envs(s.isolation())
         .env("TZ", "UTC")
         .env_remove("CLAUDE_PROJECT_DIR")
         .args(args)

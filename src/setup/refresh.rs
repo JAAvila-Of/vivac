@@ -73,6 +73,20 @@ fn project_set_up(harness: Harness, folder: &Path) -> bool {
     }
 }
 
+/// Whether the read `--undo` makes in `folder` succeeds and finds nothing of
+/// `harness`'s setup there. A read that fails is not this.
+pub(super) fn holds_nothing_of_setup(harness: Harness, folder: &Path) -> bool {
+    let shared = || super::skills_shared_with(folder, harness).is_some();
+    match harness {
+        Harness::ClaudeCode => claude_code::holds_nothing_of_setup(folder),
+        Harness::Codex => codex::holds_nothing_of_setup(folder, &codex::PROJECT, shared()),
+        Harness::Antigravity => {
+            antigravity::holds_nothing_of_setup(folder, &antigravity::PROJECT, shared())
+        }
+        Harness::Opencode => opencode::holds_nothing_of_setup(folder),
+    }
+}
+
 /// What `harness`'s setup would do in `folder`, by the read its `apply` makes.
 fn project_pending(harness: Harness, folder: &Path) -> Result<Pending, Failure> {
     match harness {

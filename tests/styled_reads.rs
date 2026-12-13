@@ -44,7 +44,7 @@ fn run_with_env(
 ) -> (String, i32) {
     let mut cmd = std::process::Command::new(BIN);
     cmd.current_dir(dir)
-        .env("VIVAC_HOME", home)
+        .envs(common::isolation_at(home))
         .env("TZ", "UTC")
         .args(args);
     for (k, v) in env {
@@ -334,7 +334,7 @@ fn run_with_env_stdin(
     use std::io::Write;
     let mut cmd = std::process::Command::new(BIN);
     cmd.current_dir(dir)
-        .env("VIVAC_HOME", home)
+        .envs(common::isolation_at(home))
         .args(args)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -492,7 +492,7 @@ fn mcp_stdio_is_never_styled_even_when_forced() {
     fn ask(c: &Sandbox, env: &[(&str, &str)]) -> String {
         let mut cmd = std::process::Command::new(BIN);
         cmd.current_dir(&c.0)
-            .env("VIVAC_HOME", c.global_home())
+            .envs(c.isolation())
             .arg("mcp")
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())

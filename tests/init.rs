@@ -158,7 +158,7 @@ use std::path::Path;
 fn run_in(dir: &Path, home: &Path, args: &[&str]) -> (String, i32) {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_vivac"))
         .current_dir(dir)
-        .env("VIVAC_HOME", home)
+        .envs(common::isolation_at(home))
         .env("TZ", "UTC")
         .args(args)
         .output()
@@ -205,9 +205,9 @@ fn printed(p: &Path) -> std::path::PathBuf {
 fn run_with_home(dir: &Path, home: &Path, vivac_home: &Path, args: &[&str]) -> (String, i32) {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_vivac"))
         .current_dir(dir)
+        .envs(common::isolation_at(vivac_home))
         .env("HOME", home)
         .env("USERPROFILE", home)
-        .env("VIVAC_HOME", vivac_home)
         .env("TZ", "UTC")
         .args(args)
         .output()
@@ -1427,7 +1427,7 @@ fn join_by_path_works_the_same_way() {
 fn run_in_split(dir: &Path, home: &Path, args: &[&str]) -> (String, String, i32) {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_vivac"))
         .current_dir(dir)
-        .env("VIVAC_HOME", home)
+        .envs(common::isolation_at(home))
         .env("TZ", "UTC")
         .args(args)
         .output()

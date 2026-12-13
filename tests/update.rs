@@ -285,7 +285,7 @@ impl HeldOpen {
     fn start(exe: &Path, sandbox: &Sandbox) -> HeldOpen {
         let mut child = Command::new(exe)
             .current_dir(&sandbox.0)
-            .env("VIVAC_HOME", sandbox.global_home())
+            .envs(sandbox.isolation())
             .env("TZ", "UTC")
             .arg("mcp")
             .stdin(Stdio::piped())

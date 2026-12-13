@@ -57,6 +57,7 @@ impl Machine {
             .current_dir(cwd)
             .env("VIVAC_HOME", &self.home)
             .env("CODEX_HOME", &self.codex)
+            .env("CLAUDE_CONFIG_DIR", self.base.join(".claude"))
             .env("HOME", &self.base)
             .env("USERPROFILE", &self.base)
             .env("TZ", "UTC")
@@ -593,4 +594,17 @@ fn doctor_calls_a_user_level_codex_setup_user_level() {
     assert!(after.contains("user-level"), "{after}");
     assert!(after.contains("codex"), "{after}");
     assert!(!after.contains("no project configuration found"), "{after}");
+}
+
+#[test]
+fn doctor_ignores_unrelated_codex_config_beside_a_user_level_setup() {
+    let m = Machine::new("doctor-unrelated");
+    let cwd = m.folder("tree");
+    m.ok(&cwd, &["init", "--yes"]);
+    std::fs::create_dir_all(cwd.join(".codex")).unwrap();
+    std::fs::write(cwd.join(".codex/config.toml"), "model = \"x\"\n").unwrap();
+    m.ok(&cwd, &["setup", "codex", "--user", "--yes"]);
+    let (out, _) = m.run(&cwd, &["doctor"]);
+    assert!(out.contains("user-level setup"), "{out}");
+    assert!(!out.contains("is missing"), "{out}");
 }
