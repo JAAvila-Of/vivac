@@ -52,125 +52,9 @@ $ vivac why 4
 
 <div align="center">
 
-**[How to work with it](#how-to-work-with-it)** · **[What you get](#what-you-get)** · **[See it](#see-it)** · **[Install](#install)** · **[First five minutes](#the-first-five-minutes)** · **[Why one map](#one-map)** · **[Bring a project in](docs/MIGRATING.md)**
+**[The problem](#the-problem)** · **[What you get](#what-you-get)** · **[Why one map](#one-map)** · **[Install](#install)** · **[Getting started](#getting-started)** · **[Bring a project in](#bringing-a-project-in)** · **[See it](#see-it)**
 
 </div>
-
----
-
-## How to work with it
-
-**One tree per product. Every folder you work on it from is a lane.** The tree
-holds what was decided and why. A lane holds where you are in that work: its
-stack, its focus, its last stop. Two folders of one product share the history
-and keep their own place in it.
-
-### The loop
-
-Set a folder up once:
-
-```sh
-vivac init                  # plants the tree, or joins the one above
-vivac setup claude-code     # or codex, antigravity, opencode
-```
-
-After that, most of the work happens through the hooks, without you asking:
-
-| When | What vivac does |
-|---|---|
-| a session opens | hands the agent the brief: the focus, the norms in force, what not to touch |
-| every message | brings the norms of the nodes the message names |
-| before a file is read or edited | brings the norms whose `--governs` covers that file |
-| every write to the tree | records the branch and commit each repository of the lane is on |
-| the end of a turn | leaves a stop if the tree changed, and keeps the lane's repositories equal to what its folder holds |
-
-The agent writes at the seams of the work: a new line of work (`push`), a
-settled choice (`decide`), a norm (`add --type constraint`), a finding,
-something deferred (`park`), something finished (`pop`).
-→ [When each one runs](docs/SEAMS.md)
-
-### Norms
-
-- **A norm hangs from the work it belongs to.** It is in force while that work
-  is open, and it ends when the work closes. With `vivac scope work`, the brief
-  carries the project's norms and those of the work on the focus line, and
-  only counts the rest.
-- **Hang a norm from the root** with `--root` when it holds for the whole
-  product.
-- **A norm about files names them with `--governs`.** Write the globs the way
-  the repositories are named in the tree's own folder, for example
-  `--governs "Web/src/**"`. The same norm reaches the agent from any lane,
-  whatever that lane calls the folder.
-
-### Where you work, and what to do
-
-Every folder also needs `vivac setup` for its harness once. Claude Code, Codex
-and Antigravity can instead be set up once for your user, with `--user`
-([how](docs/SETUP.md#user-level-setup)).
-
-| Your situation | What to run | What vivac does |
-|---|---|---|
-| **One folder, one repository** | `vivac init` there | The folder is the tree and its first lane |
-| **Several branches in that folder** | nothing | The branch is recorded on each write. When it moves, the brief says so; the stack stays |
-| **A product split across repositories in one parent folder** | `vivac init` in the parent folder | Every repository two levels down is declared, each by its root commit |
-| **Another folder, under the tree's folder** | `vivac init` there | It becomes a lane of the tree above |
-| **A folder somewhere else holding clones or worktrees of some of the repositories** | `vivac init --join <name or path>` there | A lane. Files in it are matched by the name their repository has in the tree's folder, found by root commit, whatever the lane calls the folder |
-| **A folder that is a single repository** | `vivac init --join <name or path>` there | The same: the lane is the repository |
-| **A folder with no repositories**, for notes, documents or infrastructure | `vivac init --join <name or path>` there | A lane. Files are matched by their path in it |
-| **A repository cloned into a lane, or deleted from it** | nothing | The lane's repositories follow its folder at the end of each turn. A new one's norms arrive from then on |
-| **An agent creates a worktree** from a session opened elsewhere | nothing | It is a site of the session's lane, not a lane. Its files get the norms of the repository it came from, the brief lists it, and `vivac reconcile` says what changed in it |
-| **You open a session inside a worktree** | nothing | It becomes a lane of its own the first time something writes from it |
-| **Two harnesses on one folder** | `vivac setup` once for each | Each harness gets its own files. The tree is still one |
-| **Which lanes exist, and what each is on** | `vivac stack --lanes` | |
-| **The tree should live in another folder** | `vivac relocate <destination>` | The folder it leaves becomes one of its lanes |
-| **You finished the work in a lane** | tell the agent; it runs `vivac lane finish`, shows you the list, then `--yes <code>` | Its open work closes with the lane; the list first names any norm that stops reaching sessions with it. Then the folder can go. `vivac lane reopen` undoes it |
-| **Several products** | `vivac init` in each | One tree each. `vivac find "<text>" --everywhere` searches them all, and `vivac web` shows them all |
-
-What vivac does not do: it reads no paths out of shell commands, Antigravity
-gets no file norms, and two trees for one product are never merged into one.
-
-→ [Lanes in full](docs/LANES.md) · [Every command](docs/USAGE.md)
-
----
-
-## Built for one person's own work
-
-I run eight projects in parallel — open source, work and my own — and five
-of them are large. Every time I came back to one I had to piece together what
-had been decided in it, and more than once I watched the agent change
-something we had already settled, because both of us had forgotten we had.
-What I had against that was manual: ending each stretch of work by asking
-the model for *a safepoint, so we can pick this up later*, or keeping a
-`where_are_we.txt` at the root of the project.
-
-vivac is what replaced them, and it is still measured on those projects. That
-is the whole of its pedigree, and it shows in what got built: every mechanism
-here came out of a defect that had already cost me days, and every number on
-this page came off a real tree rather than a benchmark written to make a
-README look good.
-
-The tree this project keeps of itself, 23 days in: **695 nodes, 315 of them
-closed, 176 standing decisions, 16 levels deep.**
-
-Three of those defects, and what each one turned into:
-
-- **A run marked `DONE` with its findings still open** — and 26 days before
-  anybody noticed. Now `vivac done` refuses, and says what is missing.
-- **A reading list of 109 open fronts across 224 lines**, with the one
-  touched yesterday at the bottom. Now `open` answers *what is waiting on
-  you*, in that order, and stops at ten.
-- **Three claims shipped to crates.io that the binary beside them
-  contradicted.** Now a test runs every command this page shows and holds its
-  lists against `--help`.
-
-What I would not give up now is no single feature. It is looking at the tree
-of what was decided and why; picking a project back up with whichever model
-is at hand and having it know what the last one settled; and knowing where
-the work stands at any moment. In my experience that is worth more than
-anything else here, and I hope it serves you as well.
-
-Issues are open, and I want to hear where it fails you. Pull requests are not
-open yet; [`CONTRIBUTING.md`](CONTRIBUTING.md) says why.
 
 ---
 
@@ -268,7 +152,46 @@ being born somewhere is not undone by that place turning out to be wrong.
 
 ---
 
-## What it does not promise
+## Built for one person's own work
+
+I run eight projects in parallel — open source, work and my own — and five
+of them are large. Every time I came back to one I had to piece together what
+had been decided in it, and more than once I watched the agent change
+something we had already settled, because both of us had forgotten we had.
+What I had against that was manual: ending each stretch of work by asking
+the model for *a safepoint, so we can pick this up later*, or keeping a
+`where_are_we.txt` at the root of the project.
+
+vivac is what replaced them, and it is still measured on those projects. That
+is the whole of its pedigree, and it shows in what got built: every mechanism
+here came out of a defect that had already cost me days, and every number on
+this page came off a real tree rather than a benchmark written to make a
+README look good.
+
+The tree this project keeps of itself, 23 days in: **695 nodes, 315 of them
+closed, 176 standing decisions, 16 levels deep.**
+
+Three of those defects, and what each one turned into:
+
+- **A run marked `DONE` with its findings still open** — and 26 days before
+  anybody noticed. Now `vivac done` refuses, and says what is missing.
+- **A reading list of 109 open fronts across 224 lines**, with the one
+  touched yesterday at the bottom. Now `open` answers *what is waiting on
+  you*, in that order, and stops at ten.
+- **Three claims shipped to crates.io that the binary beside them
+  contradicted.** Now a test runs every command this page shows and holds its
+  lists against `--help`.
+
+What I would not give up now is no single feature. It is looking at the tree
+of what was decided and why; picking a project back up with whichever model
+is at hand and having it know what the last one settled; and knowing where
+the work stands at any moment. In my experience that is worth more than
+anything else here, and I hope it serves you as well.
+
+Issues are open, and I want to hear where it fails you. Pull requests are not
+open yet; [`CONTRIBUTING.md`](CONTRIBUTING.md) says why.
+
+### What it does not promise
 
 **It saves tokens, not all of them.** Picking a project up took the tree 100
 tokens where a hand-written plan took 9,252, and that difference comes back
@@ -283,55 +206,7 @@ hundred daemons move where that judgement happens, and none of them removes
 it. vivac hangs capture off the seams of the work rather than off that
 judgement, and still [measures where it slips](docs/SEAMS.md#where-it-slipped-and-what-changed).
 
-What is left over after that is why the tree is built to be looked at.
-
----
-
-## See it
-
-```sh
-vivac web
-```
-
-The agent writes the tree, and you can read it at any moment without asking
-the agent anything. `vivac web` opens every project on this machine in a
-browser: which one moved and which has been sitting still, what changed in
-one while you were away, a node's whole lineage, and the whole tree. Its Agents
-page compares native versions across harnesses and applies an explicitly reviewed
-synchronization plan through the same operations as `vivac agents sync`. It is
-also where the Artifacts page connects retained deliveries to their producer
-and decisions referencing exact revisions. Checks, capture and restore use
-the artifact engine; downloads verify the selected revision before sending it
-as an attachment. Static HTML, CSS and JavaScript bundles retain all declared
-members as one revision and restore into a new directory. HTML revisions and
-bundles can open in a restricted browser preview separate from the Vivac
-session. See [Artifact custody](docs/ARTIFACTS.md). This
-is where you see the state of each item for yourself, and where you catch what
-the agent let pass.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/web-index-dark.png">
-  <img alt="The index of vivac web with four example projects as cards. billing-api moved today, and its last stop made by hand was yesterday, with work since. field-app moved two days ago and nothing since its last stop. ci-costs moved yesterday, six days after its last stop. docs-site has not moved in thirteen days and has no stop made by hand. Each card names the node where its work was left." src="docs/img/web-index-light.png">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/web-today-dark.png">
-  <img alt="The page of one example project, billing-api. What moved since the last stop you made: four nodes opened, among them a finding and a decision, and one closed with its outcome. Where you are: the goal, the task under it, and the task you are on, marked you are here. What governs this point: two standing decisions. Do not touch now: one parked node, with the words it was parked with." src="docs/img/web-today-light.png">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/web-tree-dark.png">
-  <img alt="The map of the same project: all eleven nodes, each on a rail drawn from the node it was born from. The goal carries the cache adapter task, which carries a closed finding, the retry decision and the task of migrating the callers, with its own finding, decision and closed sub-task under it. The parked rate-limiting node hangs from the goal, and the security pillar stands as a second root with its rule under it. Closed nodes are hollow and struck out. A panel beside the map says how to read it." src="docs/img/web-tree-light.png">
-</picture>
-
-<sub>Four example projects, written by real vivac commands with
-[`tools/web-screenshots.py`](tools/web-screenshots.py), which takes these
-pictures again whenever the pages change.</sub>
-
-A server you start and that dies when you close it, bound to `127.0.0.1`,
-reachable through a one-time key it prints. It has no functions of its own:
-anything a page needs is built on the command line first.
-→ [**What the web is, and is not**](docs/USAGE.md#the-maintainer-looks)
+What is left over after that is why the tree is built to be [looked at](#see-it).
 
 ---
 
@@ -410,9 +285,7 @@ too: `vivac_open` over ten thousand nodes went from 1,993,053 bytes to
 → [**The full numbers**](docs/PERFORMANCE.md) — both machines, both tree
 shapes, the write table, and what Windows misses and why.
 
----
-
-## What it never stores
+### What it never stores
 
 A provenance tree is a map of where a system is weak and not yet fixed, which
 forces a few things that are not negotiable:
@@ -463,38 +336,92 @@ install does not wait for your sessions to close. Afterwards it offers, in one
 question, to bring the setup on this machine up to date with the new version
 (`vivac setup --refresh`). With no terminal to answer in, it only says what
 to type.
-→ [**Setting it up**](docs/SETUP.md)
 
 ---
 
-## The first five minutes
+## Getting started
 
-**1.** In the folder you open your agent in. The first plants the tree, the
-second gives your agent the hooks, the opening module, the server and the skills. Both show every
-file they will touch, and the exact command each hook will run, and then ask:
+**One tree per product. Every folder you work on it from is a lane.** The tree
+holds what was decided and why. A lane holds where you are in that work: its
+stack, its focus, its last stop. Two folders of one product share the history
+and keep their own place in it.
+
+Two commands do all of it. `vivac setup` connects your harness, and `vivac
+init` decides which tree a folder belongs to. Both show every file they will
+touch, and the exact command each hook will run, and then ask.
+
+### Once: connect your harness
+
+**For you, on this machine.** `vivac setup claude-code --user`,
+`vivac setup codex --user` or `vivac setup antigravity --user` installs the
+hooks, the server and the skills in that harness's own configuration folder.
+Every folder you open the agent in is covered from then on, and nothing goes
+into your repositories. Codex runs a hook only after you approve it: open it
+and use `/hooks` once.
+
+**For the project, in its files.** When the configuration should travel with
+the code, so a teammate who clones it gets the same hooks, or when you use
+OpenCode, which has no user mode, set the project up instead, after `vivac
+init`:
 
 ```sh
-vivac init
-vivac setup claude-code
+vivac setup claude-code     # or codex, antigravity, opencode
 ```
 
-Use `vivac setup codex` for Codex, `vivac setup antigravity` for Antigravity
-and `vivac setup opencode` for OpenCode. If the tree lives in a parent folder
-and you open Claude Code, Codex or Antigravity in one of its repositories,
-`vivac setup claude-code --user`, `vivac setup codex --user` or
-`vivac setup antigravity --user` installs once in that harness's own
-configuration folder instead, with no project files ([how](docs/SETUP.md#user-level-setup)). Setup also installs `vivac-artifacts` for
-visual or interactive previews: self-contained HTML or a complete HTML/CSS/JS
-frontend, preferably without a backend. Each captured revision needs a brief
-description. A contained SQLite frontend also needs the installed
-`sqlite_application` capability and a fixed JavaScript runtime supplied by vivac
-and retained with the revision. Other file deliveries require the person's
-explicit selection.
-Setup does not capture files automatically. See
-[Artifact custody](docs/ARTIFACTS.md).
+Use one or the other for a tree, not both: with both, the agent sees vivac's
+tools twice. [Which to choose](docs/SETUP.md#project-setup-or-user-setup) ·
+[what each writes](docs/SETUP.md).
 
-**2.** Start the first thread. You were going to say what you are doing
-anyway; saying it here is what creates the edge, for free:
+### Then, for each folder
+
+| Your situation | What to run | What vivac does |
+|---|---|---|
+| **A new product in one repository** | `vivac init` there | Plants the tree. The folder is its first lane |
+| **A new product split across repositories in one parent folder** | `vivac init` in the parent folder | Plants the tree there and declares every repository two levels down, each by its root commit. With the user setup, open the agent in the parent folder or in any repository below it: both are the same lane |
+| **Another folder, under the tree's folder** | `vivac init` there | It becomes a lane of the tree above |
+| **A folder somewhere else holding clones of the product's repositories, or one that is a clone** | nothing, or `vivac init --join <name or path>` there | With the user setup, the first session of the day offers to join it, and the agent runs the `--join` once you say yes. Files in it are matched by the name their repository has in the tree's folder, found by root commit, whatever the lane calls the folder |
+| **A folder with no repositories**, for notes, documents or infrastructure | `vivac init --join <name or path>` there | A lane. Files are matched by their path in it |
+| **Several branches in one folder** | nothing | The branch is recorded on each write. When it moves, the brief says so; the stack stays |
+| **A repository cloned into a lane, or deleted from it** | nothing | The lane's repositories follow its folder at the end of each turn. A new one's norms arrive from then on |
+| **You open a session inside a worktree** | nothing | It becomes a lane of its own the first time something writes from it |
+| **An agent creates a worktree** from a session opened elsewhere | nothing | It is a site of the session's lane, not a lane. Its files get the norms of the repository it came from, the brief lists it, and `vivac reconcile` says what changed in it. Delete it and the site is gone |
+| **You finished the work in a lane** | tell the agent; it runs `vivac lane finish`, shows you the list, then `--yes <code>` | Its open work closes with the lane; the list first names any norm that stops reaching sessions with it. Then the folder can go. `vivac lane reopen` undoes it |
+| **The tree should live in another folder** | `vivac relocate <destination>` | The folder it leaves becomes one of its lanes |
+| **Several products** | `vivac init` in each | One tree each. `vivac find "<text>" --everywhere` searches them all, and `vivac web` shows them all |
+| **Which lanes exist, and what each is on** | `vivac stack --lanes` | |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/lanes-dark.svg">
+  <img alt="Three folders of the same product, each on a different branch, each marked as a lane, all writing into one .vivac tree. Every write carries the folder and the branch it came from." src="docs/img/lanes-light.svg">
+</picture>
+
+**The record must not fork when the folders do.** *What was this born from?*
+has one answer for the product, not one per checkout — three trees answering
+it three ways is three wrong answers. So the branch is a fact recorded on each
+write, not something the tree is kept in, and the brief tells you when a branch
+moved under you and what the other lanes have done since you last wrote here.
+
+What vivac does not do: it reads no paths out of shell commands, Antigravity
+gets no file norms, and two trees for one product are never merged into one.
+→ [Lanes in full](docs/LANES.md), and the four ways to get them wrong
+
+### The loop
+
+After that, most of the work happens through the hooks, without you asking:
+
+| When | What vivac does |
+|---|---|
+| a session opens | hands the agent the brief: the focus, the norms in force, what not to touch |
+| every message | brings the norms of the nodes the message names |
+| before a file is read or edited | brings the norms whose `--governs` covers that file |
+| every write to the tree | records the branch and commit each repository of the lane is on |
+| the end of a turn | leaves a stop if the tree changed, and keeps the lane's repositories equal to what its folder holds |
+
+The agent writes at the seams of the work: a new line of work (`push`), a
+settled choice (`decide`), a norm (`add --type constraint`), a finding,
+something deferred (`park`), something finished (`pop`). You were going to
+say what you are doing anyway; saying it here is what creates the edge, for
+free:
 
 ```sh
 vivac push "Replace the cache adapter" --why "the session bug traces back to it"
@@ -502,7 +429,7 @@ vivac push "No test for expiry" --why "no way to reproduce it" --blocks
 vivac pop "reproduced: sessions expire at 300s, not 3600"
 ```
 
-**3.** Ask where you are, and why:
+And four reads answer where you are, and why:
 
 ```sh
 vivac brief        where you are, and what NOT to touch
@@ -511,23 +438,22 @@ vivac open         what is waiting on you, and what has been sitting
 vivac web          the whole tree in a browser, on this machine only
 ```
 
-That is the loop. → [**When each one runs**](docs/SEAMS.md), and what to say
-when your agent skips one · [**Every command**](docs/USAGE.md)
+→ [**When each one runs**](docs/SEAMS.md), what to say when your agent skips
+one, and how to check the first handoff · [**Every command**](docs/USAGE.md)
 
-**Check the first handoff before relying on it.** Start a fresh session without
-the previous conversation. Read `vivac brief` for the focus and saved next step.
-Ask the agent to show what is finished, what comes next,
-why a decision was made and which alternative was rejected, what must not
-change, and what was deferred. Have it cite the tree; if an answer exists only
-in the old conversation, capture it before continuing. Passing application
-tests and generating setup files do not prove that this knowledge was recorded.
-Codex still needs the [trust and hook approvals](docs/SETUP.md#codex) described
-by setup; generated configuration alone does not prove the agent received it.
+### Norms
 
-Try a [backup and recovery drill](docs/BACKUP.md) in a disposable project too.
-Verification can run while the source is healthy; recovery requires retiring
-the original authority and a new destination. Repository contents and harness
-settings need separate recovery; the tree's recovery copy does not include them.
+- **A norm hangs from the work it belongs to.** It is in force while that work
+  is open, and it ends when the work closes. A tree planted since 0.24.0
+  scopes its norms by work: the brief carries the project's norms and those of
+  the work on the focus line, and only counts the rest. An older tree keeps
+  its reading until a person runs `vivac scope work`.
+- **Hang a norm from the root** with `--root` when it holds for the whole
+  product.
+- **A norm about files names them with `--governs`.** Write the globs the way
+  the repositories are named in the tree's own folder, for example
+  `--governs "Web/src/**"`. The same norm reaches the agent from any lane,
+  whatever that lane calls the folder.
 
 ---
 
@@ -560,54 +486,62 @@ two measured source by source, and what each failure changed.
 
 ---
 
-## Lanes
+## See it
 
-You work on one product from more than one folder: a checkout on `main`, a
-second one for a hotfix, a third for reviewing somebody else's branch. Or one
-folder and ten branch changes a day.
+```sh
+vivac web
+```
 
-**The record must not fork when the folders do.** *What was this born from?*
-has one answer for the product, not one per checkout — three trees answering
-it three ways is three wrong answers.
-
-So the tree belongs to the **product**, and every folder that works on it is a
-**lane**. The branch is a fact recorded on each write, not something the tree
-is kept in.
+The agent writes the tree, and you can read it at any moment without asking
+the agent anything. `vivac web` opens every project on this machine in a
+browser: which one moved and which has been sitting still, what changed in
+one while you were away, a node's whole lineage, and the whole tree. This is
+where you see the state of each item for yourself, and where you catch what
+the agent let pass. Its Agents page compares and synchronizes agent
+configurations across harnesses ([agent custody](docs/AGENT-CUSTODY.md)), and
+its Artifacts page ties retained deliveries to the work that produced them
+([artifact custody](docs/ARTIFACTS.md)).
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/lanes-dark.svg">
-  <img alt="Three folders of the same product, each on a different branch, each marked as a lane, all writing into one .vivac tree. Every write carries the folder and the branch it came from." src="docs/img/lanes-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/web-index-dark.png">
+  <img alt="The index of vivac web with four example projects as cards. billing-api moved today, and its last stop made by hand was yesterday, with work since. field-app moved two days ago and nothing since its last stop. ci-costs moved yesterday, six days after its last stop. docs-site has not moved in thirteen days and has no stop made by hand. Each card names the node where its work was left." src="docs/img/web-index-light.png">
 </picture>
 
-What that buys you: the brief tells you when a branch moved under you, and
-what the other lanes have done since you last wrote here.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/web-today-dark.png">
+  <img alt="The page of one example project, billing-api. What moved since the last stop you made: four nodes opened, among them a finding and a decision, and one closed with its outcome. Where you are: the goal, the task under it, and the task you are on, marked you are here. What governs this point: two standing decisions. Do not touch now: one parked node, with the words it was parked with." src="docs/img/web-today-light.png">
+</picture>
 
-Which command fits which folder is in
-[How to work with it](#where-you-work-and-what-to-do).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/web-tree-dark.png">
+  <img alt="The map of the same project: all eleven nodes, each on a rail drawn from the node it was born from. The goal carries the cache adapter task, which carries a closed finding, the retry decision and the task of migrating the callers, with its own finding, decision and closed sub-task under it. The parked rate-limiting node hangs from the goal, and the security pillar stands as a second root with its rule under it. Closed nodes are hollow and struck out. A panel beside the map says how to read it." src="docs/img/web-tree-light.png">
+</picture>
 
-→ [**`docs/LANES.md`**](docs/LANES.md) — what a lane is and is not, and the
-four ways to get it wrong.
+<sub>Four example projects, written by real vivac commands with
+[`tools/web-screenshots.py`](tools/web-screenshots.py), which takes these
+pictures again whenever the pages change.</sub>
+
+A server you start and that dies when you close it, bound to `127.0.0.1`,
+reachable through a one-time key it prints. It has no functions of its own:
+anything a page needs is built on the command line first.
+→ [**What the web is, and is not**](docs/USAGE.md#the-maintainer-looks)
 
 ---
 
 ## Where this is measured
 
-The integrations preserve native tools, messaging and delegation. Vivac withholds
-its own invalid or incomplete context and reports unverified openings without
-stopping native work. Preparing a snapshot does not guarantee that a resumed
-subagent receives it; see the [delivery contract](docs/INSTRUCTION-DELIVERY.md).
-
 | | |
 |---|---|
-| **Claude Code** | `vivac setup claude-code` writes the opening module, the hooks, the server and the skill. This is the harness used for the measurements on this page; those measurements do not benchmark the new opening module. See [instruction delivery](docs/INSTRUCTION-DELIVERY.md) for its separate native checks. |
-| **Codex** | `vivac setup codex` leaves a project just as ready, where Codex reads it. A real Codex session was walked end to end on 22 September 2026: the server resolves once the project is trusted, the skill is offered to the model, the opening hook puts the brief into the agent's context, and the closing hook leaves its stop. It merges with what is already there, runs twice without writing anything the second time, and takes itself back — the same way the Claude Code side does, and through the same three flags. The tree is neither side's: `vivac init` plants it once, and both harnesses read the one it left. |
-| **Antigravity** | `vivac setup antigravity` writes the server, the hooks and the skills into `.agents/`, which its CLI, app and IDE all read. A real CLI session was walked end to end on 3 December 2026: the opening puts the brief into a new conversation, a second conversation in the same folder is told about the first and the first is told about the second, a command the agent runs answers for the conversation's folder, the server answers, and the closing hook leaves its stop. Antigravity has no event for resuming or compacting a conversation, so vivac notices both itself, from the process the turn runs under and from the conversation's transcript, and hands the brief over again: see [how](docs/SETUP.md#antigravity). |
-| **OpenCode** | `vivac setup opencode` writes a plugin into `.opencode/plugins/`, the server into `opencode.json` and the skills into `.agents/`. The plugin only carries data between OpenCode and the vivac binary, which keeps every rule. A real `opencode run` session was walked end to end on 3 December 2026: the brief reaches every model call, after resuming the session in a new process and after compacting it too, a command the agent runs answers for the session's folder, the server answers, two sessions in the same folder are each told about the other, a subagent opens no session of its own, and the end of every turn reaches vivac. The interactive TUI loads the same plugins but has not been walked. |
+| **Claude Code** | The harness behind the measurements on this page. They do not benchmark its opening module, which has [checks of its own](docs/INSTRUCTION-DELIVERY.md). |
+| **Codex** | Walked end to end in a real session on 22 September 2026, from the opening brief to the closing stop. Approving its hooks is a person's step and is not measured. [How](docs/SETUP.md#codex) |
+| **Antigravity** | Walked end to end in a real CLI session on 3 December 2026. It has no event for resuming or compacting a conversation, so vivac notices both itself and hands the brief over again. [How](docs/SETUP.md#antigravity) |
+| **OpenCode** | Walked end to end with `opencode run` on 3 December 2026, through resuming and compacting a session. The interactive TUI loads the same plugins but has not been walked. [How](docs/SETUP.md#opencode) |
 | **Anything else** | The hooks call ordinary commands. Any harness that can run one when a session opens and put its output in the agent's context can call the same one, and any MCP client can run `vivac mcp`. Its name in the MCP Registry is `mcp-name: io.github.JAAvila-Of/vivac`. |
 
-One step of that walk is not measured and cannot be: approving each hook
-inside Codex is something a person does, once, and looking at a person is not
-a measurement.
+Every integration keeps the harness's native tools, messaging and delegation.
+vivac withholds its own context when it is invalid or incomplete, and reports
+an unverified opening without stopping native work
+([delivery contract](docs/INSTRUCTION-DELIVERY.md)).
 
 Not there yet: team mode. The project is in `0.x` and
 [**breaks on the minor**](docs/VERSIONING.md) while it is.
@@ -620,15 +554,16 @@ Not there yet: team mode. The project is in `0.x` and
 |---|---|
 | [**When each command runs**](docs/SEAMS.md) | the moments of a session, who acts at each, and what to say if the agent skips one |
 | [**Using it**](docs/USAGE.md) | every command, grouped by who runs it |
-| [**Setting it up**](docs/SETUP.md) | what setup writes, Codex, Antigravity, OpenCode, the MCP server, where things are stored |
-| [**Agent custody**](docs/AGENT-CUSTODY.md) | inventory, guided sync, web comparisons and explicit model assignments |
-| [**Bringing a project in**](docs/MIGRATING.md) | the migration, and why it is a migration and not an addition |
+| [**Setting it up**](docs/SETUP.md) | what setup writes, project or user setup, Codex, Antigravity, OpenCode, the MCP server, where things are stored |
 | [**Lanes**](docs/LANES.md) | one product, several folders, one tree |
+| [**Bringing a project in**](docs/MIGRATING.md) | the migration, and why it is a migration and not an addition |
+| [**Backup and recovery**](docs/BACKUP.md) | a verified copy of a tree, and a drill to run in a disposable project before you need it |
+| [**Agent custody**](docs/AGENT-CUSTODY.md) | inventory, guided sync, web comparisons and explicit model assignments |
+| [**Artifact custody**](docs/ARTIFACTS.md) | retain selected files and complete frontend bundles, including supported SQLite applications; reference and recover exact revisions |
 | [**What it costs**](docs/PERFORMANCE.md) | the full measurements, and how they were taken |
 | [**Versioning**](docs/VERSIONING.md) | what breaks when, and what keeps `1.0` away |
 | [**Where it sits**](docs/POSITION.md) | what each category of tool stores, and where each is better than this |
 | [**Pillars**](docs/PILLARS.md) | the five arbiters every decision here is judged against |
-| [**Artifact custody**](docs/ARTIFACTS.md) | retain selected files and complete frontend bundles, including supported SQLite applications; reference and recover exact revisions |
 
 ## Licence
 
