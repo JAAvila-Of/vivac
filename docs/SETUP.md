@@ -466,6 +466,20 @@ preparation does not prevent the child from starting. Doctor distinguishes a
 correct handler definition from unverified reception and reports this consumer
 limit; setup does not install a tool guard or promise to stop such a child.
 
+### Walked end to end
+
+A real Codex session was walked end to end on 22 September 2026: the server
+resolves once the project is trusted, the skill is offered to the model, the
+opening hook puts the brief into the agent's context, and the closing hook
+leaves its stop. Setup merges with what is already there, runs twice without
+writing anything the second time, and takes itself back, the same way the
+Claude Code side does and through the same three flags. The tree is neither
+side's: `vivac init` plants it once, and both harnesses read the one it left.
+
+One step of that walk is not measured and cannot be: approving each hook
+inside Codex is something a person does, once, and looking at a person is not
+a measurement.
+
 ## Antigravity
 
 ```sh
@@ -522,6 +536,14 @@ that is still open a new brief either.
 
 Measured with the Antigravity CLI 1.5.23, in print mode and interactively.
 The app and the IDE read the same files, but were not part of that check.
+
+### Walked end to end
+
+A real CLI session was walked end to end on 3 December 2026: the opening puts
+the brief into a new conversation, a second conversation in the same folder is
+told about the first and the first is told about the second, a command the
+agent runs answers for the conversation's folder, the server answers, and the
+closing hook leaves its stop.
 
 ## OpenCode
 
@@ -630,6 +652,16 @@ while a missing or invalid status adds an unverified-context warning, once per
 session, except where neither the working folder nor `CLAUDE_PROJECT_DIR` has a
 tree: there it only answers `{"continue":true}`. All of them permit native
 continuation. `vivac mcp` also starts where there is no tree, serving no tools.
+
+### Walked end to end
+
+A real `opencode run` session was walked end to end on 3 December 2026: the
+brief reaches every model call, after resuming the session in a new process
+and after compacting it too, a command the agent runs answers for the
+session's folder, the server answers, two sessions in the same folder are each
+told about the other, a subagent opens no session of its own, and the end of
+every turn reaches vivac. The interactive TUI loads the same plugins but has
+not been walked.
 
 ---
 

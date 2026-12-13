@@ -26,8 +26,9 @@ vivac init
 vivac setup claude-code
 ```
 
-In the folder you open your agent in. That is everything you run to start;
-[the README](../README.md#the-first-five-minutes) walks it, and
+In the folder you open your agent in. That is everything you run to start.
+With the harness set up once for your user (`--user`), `vivac init` alone is.
+[The README](../README.md#getting-started) walks it, folder by folder, and
 [Setting it up](SETUP.md) says what each one writes.
 
 ---
@@ -206,9 +207,18 @@ several hours of work went past reads as old:
 
 Days later, a new session, or somebody asking why a thing is the way it is.
 That is the moment the reads are for, and the agent's session already opened
-with the first of them. The
-[third step of the first five minutes](../README.md#the-first-five-minutes)
-names the four you will reach for.
+with the first of them. [The loop](../README.md#the-loop) names the four you
+will reach for.
+
+**Check the first handoff before relying on it.** Start a fresh session without
+the previous conversation. Read `vivac brief` for the focus and saved next step.
+Ask the agent to show what is finished, what comes next,
+why a decision was made and which alternative was rejected, what must not
+change, and what was deferred. Have it cite the tree; if an answer exists only
+in the old conversation, capture it before continuing. Passing application
+tests and generating setup files do not prove that this knowledge was recorded.
+Codex still needs the [trust and hook approvals](SETUP.md#codex) described
+by setup; generated configuration alone does not prove the agent received it.
 
 ---
 
