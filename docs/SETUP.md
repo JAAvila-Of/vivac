@@ -191,6 +191,47 @@ running, run `claude plugin validate .claude/skills/vivac-opening`,
 which reports what the engine refuses to load. The native checks and their
 limits are recorded in [Checking instruction delivery](INSTRUCTION-DELIVERY.md).
 
+### Project setup or user setup
+
+Plain `vivac setup <harness>` is project setup, and it stays the default.
+`--user` is the other way to install it. Each one gives you something the other
+does not:
+
+| | Project setup | `--user` |
+|---|---|---|
+| Where it writes | the folder you open the agent in | the harness's own configuration folder |
+| Where it runs | sessions opened in that folder | every session of that harness on this machine, in any folder |
+| Who gets it | anyone who clones the project, if you commit the files | you, on this machine |
+| How often you run it | once in each folder you open the agent in | once per harness on each machine |
+| Harnesses | all four | Claude Code, Codex and Antigravity |
+
+Choose project setup when the configuration should travel with the code. The
+files sit in the repository next to what they serve, so a teammate who clones
+it gets the same hooks and server, and nothing runs anywhere else on your
+machine.
+
+Choose `--user` when you do not want vivac files in the repository. The main
+case is a tree in a parent folder that holds several repositories, because no
+harness except OpenCode reads a parent folder's project configuration. The cost
+is reach: vivac starts in every session of that harness, including in folders
+with no tree. There it exits quietly, but it still starts.
+
+OpenCode has no `--user` mode. It reads the project configuration of the
+parent folder, so project setup in the folder that holds the tree covers the
+repositories below it.
+
+Use one or the other for a tree, not both. With both, the agent sees vivac's
+tools twice, and the [section below](#user-level-setup) explains how to remove
+the project files.
+
+`vivac init` makes the same kind of choice for norms. A tree it plants scopes
+its norms by work, so a norm under a task reaches only sessions doing that
+work. A tree planted before 0.24.0 keeps the `legacy` scope, because its norms
+were filed for the old reading and moving them without review would change what
+every session is told. A person who has read them with `vivac rules` can switch
+with `vivac scope work`. See
+[Which norms reach a session](USAGE.md#which-norms-reach-a-session).
+
 ### User-level setup
 
 ```sh
