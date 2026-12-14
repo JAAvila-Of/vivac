@@ -1733,3 +1733,128 @@ fn an_empty_lane_folder_says_nothing_about_losing() {
 
     assert!(!says(&list, "Deleting its folder would lose"), "{list}");
 }
+
+/// A lane holding one finding about the product, one about the lane itself
+/// and a task, each at the root.
+fn lane_with_findings(prefix: &str) -> (Sandbox, Sandbox) {
+    let t = tree(prefix);
+    let b = lane(&t, &format!("{prefix}-lane"), "docs", |_| {});
+    b.ok(&["push", "Write the guide", "--why", "the work"]);
+    for title in ["Keys are versioned", "Font licence unread"] {
+        b.ok(&[
+            "add",
+            title,
+            "--type",
+            "finding",
+            "--pending",
+            "--root",
+            "--why",
+            "seen",
+        ]);
+    }
+    (t, b)
+}
+
+#[test]
+fn kept_work_stays_open_and_the_rest_closes_with_its_lane() {
+    let (t, b) = lane_with_findings("lf-keep");
+    let keys = format!("f{}", num_of(&t, "Keys are versioned"));
+
+    let list = b.ok(&["lane", "finish", "--keep", &keys]);
+    assert!(says(&list, "Stays open, as you asked:"), "{list}");
+    let line = format!("To finish it:  vivac lane finish docs --keep {keys} --yes ");
+    assert!(list.contains(&line), "{list}");
+    let code = code_in(&list);
+    let out = b.ok(&["lane", "finish", "docs", "--keep", &keys, "--yes", &code]);
+
+    assert!(says(&out, "Left open, as you asked:"), "{out}");
+    assert!(states_of(&t, &num_of(&t, "Keys are versioned")).is_empty());
+    for title in ["Font licence unread", "Write the guide"] {
+        assert_eq!(
+            states_of(&t, &num_of(&t, title)),
+            vec!["with_lane".to_string()],
+            "{title}"
+        );
+    }
+}
+
+#[test]
+fn a_kept_node_keeps_the_lanes_own_ancestors_open() {
+    let t = tree("lf-keep-up");
+    let b = lane(&t, "lf-keep-up-lane", "docs", |_| {});
+    b.ok(&["push", "Move to Linux", "--why", "the work"]);
+    b.ok(&[
+        "add",
+        "Keys are versioned",
+        "--type",
+        "finding",
+        "--pending",
+        "--why",
+        "seen",
+    ]);
+    let keys = format!("f{}", num_of(&t, "Keys are versioned"));
+
+    let list = b.ok(&["lane", "finish", "--keep", &keys]);
+    let code = code_in(&list);
+    b.ok(&["lane", "finish", "--keep", &keys, "--yes", &code]);
+
+    assert!(states_of(&t, &num_of(&t, "Keys are versioned")).is_empty());
+    assert!(
+        states_of(&t, &num_of(&t, "Move to Linux")).is_empty(),
+        "the parent of a kept node closed"
+    );
+}
+
+#[test]
+fn yes_without_the_same_keep_closes_nothing() {
+    let (t, b) = lane_with_findings("lf-keep-drop");
+    let keys = format!("f{}", num_of(&t, "Keys are versioned"));
+    let code = code_in(&b.ok(&["lane", "finish", "--keep", &keys]));
+    let before = t.log();
+
+    let (out, exit) = b.run(&["lane", "finish", "--yes", &code]);
+
+    assert_eq!(exit, 1, "{out}");
+    assert!(out.contains("Nothing was closed."), "{out}");
+    assert_eq!(t.log(), before);
+}
+
+#[test]
+fn keep_refuses_what_would_not_close_with_the_lane() {
+    let (t, b) = lane_with_findings("lf-keep-refuse");
+    let c = lane(&t, "lf-keep-refuse-other", "api", |_| {});
+    c.ok(&["add", "Born elsewhere", "--root", "--why", "seed"]);
+    b.ok(&["decide", "Use one font", "--root", "--reason", "simpler"]);
+    let elsewhere = num_of(&t, "Born elsewhere");
+    let decision = num_of(&t, "Use one font");
+    let before = t.log();
+
+    for (id, why) in [
+        (elsewhere.as_str(), "born in lane api"),
+        (decision.as_str(), "a decision"),
+        ("t999999", "No such node: t999999."),
+    ] {
+        let (out, exit) = b.run(&["lane", "finish", "--keep", id]);
+        assert_eq!(exit, 2, "{id}: {out}");
+        assert!(says(&out, why), "{id}: {out}");
+    }
+    assert_eq!(t.log(), before);
+}
+
+#[test]
+fn the_list_says_how_to_keep_one_open() {
+    let (_t, b) = lane_with_findings("lf-keep-hint");
+    let list = b.ok(&["lane", "finish"]);
+    assert!(
+        list.contains("To keep one open:  vivac lane finish docs --keep <id>"),
+        "{list}"
+    );
+}
+
+#[test]
+fn reopen_takes_no_keep() {
+    let (t, b) = lane_with_findings("lf-keep-reopen");
+    let keys = format!("f{}", num_of(&t, "Keys are versioned"));
+    let (out, exit) = b.run(&["lane", "reopen", "--keep", &keys]);
+    assert_eq!(exit, 2, "{out}");
+}
