@@ -467,26 +467,19 @@ const USAGE: &str = r#"vivac - provenance of work
                                               running copy aside first,
                                               and offers the setup the
                                               new version needs
-    vivac import <tree.json>                  bring in a tree from the spike
     vivac backup create <new-directory> [--lane-root <id>=<directory>] [--json]
                                               make a private local recovery copy
     vivac backup verify <backup-directory> [--json]
                                               verify it without activating it
     vivac backup recover <backup-directory> --to <new-directory>
           --source-retired [--json]           recover after retiring the source
-    vivac device-key create <absolute-new-directory> [--json]
-                                              create a protected Windows or macOS device key
-    vivac device-key create-linux [--json]    create a local key in the provisioned Linux store
-    vivac device-key show <absolute-directory> [--json]
-                                              read its local public identity
-    vivac device-key prove <absolute-key-directory> --challenge <absolute-file> [--json]
-                                              prove possession for device enrollment
-    vivac device-key verify-proof <absolute-file> [--json]
-                                              verify a public proof without enrollment
-    vivac device-key lock <absolute-directory> [--json]
-                                              lock a macOS device key store
-    vivac device-key unlock <absolute-directory> [--json]
-                                              unlock it with a terminal passphrase
+
+  Rarely needed
+
+    vivac import <tree.json>                  bring in a tree from the Python
+                                              prototype vivac grew out of
+    vivac device-key --help                   device keys for team mode,
+                                              which is not there yet
 
   Exit codes
     0 fine   1 the model refuses   2 usage   3 redaction guard   4 no .vivac
@@ -494,23 +487,18 @@ const USAGE: &str = r#"vivac - provenance of work
       another process kept locked
 "#;
 
-/// `USAGE`'s own section headings, exactly as they read with their leading
-/// two spaces stripped: the lines `print_usage` bolds on a terminal, and
-/// nothing else in the help ever is. Kept as a literal list rather than a
-/// pattern -- these seven read in ordinary sentence case, not upper case,
-/// so there is no shape to guess one from other than naming them.
-const USAGE_HEADINGS: &[&str] = &[
-    "The agent writes (the stack carries the tree on its own)",
-    "Without touching the stack",
-    "Safe stops",
-    "The maintainer reads          (--json on all of them but the brief)",
-    "Session",
-    "Getting started",
-    "Exit codes",
-];
+/// Whether a line of `USAGE` is one of its section headings: the lines
+/// `print_usage` bolds on a terminal, and nothing else in the help ever is.
+/// A heading is indented two spaces and everything under it four or more,
+/// so the indent says which is which. A list of the headings was kept here
+/// once, and two sections added later never made it onto it.
+fn is_usage_heading(line: &str) -> bool {
+    line.strip_prefix("  ")
+        .is_some_and(|rest| rest.starts_with(|c: char| !c.is_whitespace()))
+}
 
 /// `USAGE`, as printed: unchanged without a terminal or `CLICOLOR_FORCE`
-/// behind stdout, and with each of `USAGE_HEADINGS` bold on one. Styles and
+/// behind stdout, and with each of its headings bold on one. Styles and
 /// wrapping exist only for a person at a terminal, and `USAGE` never wraps
 /// by width regardless -- it is fixed prose, laid out by hand.
 fn print_usage() {
@@ -524,7 +512,7 @@ fn print_usage() {
             Some(b) => (b, "\n"),
             None => (line, ""),
         };
-        if USAGE_HEADINGS.contains(&body.strip_prefix("  ").unwrap_or(body)) {
+        if is_usage_heading(body) {
             styled.push_str(&style::bold(style::Stream::Out, body));
         } else {
             styled.push_str(body);
@@ -1803,6 +1791,31 @@ mod tests {
             listed, declared,
             "COMMANDS and USAGE's own `vivac <command>` lines have drifted."
         );
+    }
+
+    /// Every section of `USAGE` opens on a heading after a blank line, and
+    /// only those lines are headings: a section added with its heading at
+    /// another indent would print without bold, as `Agent custody` and
+    /// `Local artifact custody` did while the headings were a list.
+    #[test]
+    fn every_section_of_usage_opens_on_a_heading() {
+        let lines: Vec<&str> = USAGE.lines().collect();
+        for (i, line) in lines.iter().enumerate().skip(1) {
+            let opens_section =
+                lines[i - 1].is_empty() && !line.is_empty() && !line.starts_with("    ");
+            assert_eq!(
+                super::is_usage_heading(line),
+                opens_section,
+                "line {} of USAGE: {line:?}",
+                i + 1
+            );
+        }
+        for heading in ["Agent custody", "Local artifact custody", "Rarely needed"] {
+            assert!(
+                USAGE.contains(&format!("\n\n  {heading}\n")),
+                "{heading} is not a heading of USAGE"
+            );
+        }
     }
 
     /// `d772`: a hint is one line of an answer an agent reads in a terminal,
