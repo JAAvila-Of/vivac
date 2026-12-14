@@ -1,6 +1,7 @@
 //! What deleting a lane's folder would lose: changes git has not been told
-//! about and commits that exist on no remote. Starts `git`, so only a command
-//! calls it, never a hook.
+//! about, commits that exist on no remote, what git ignores and what lies
+//! outside every repository. Starts `git`, so only a command calls it, never
+//! a hook.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -82,8 +83,8 @@ fn output_within(command: &mut Command, limit: Duration) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-/// What a repository holds that no other copy has. Ignored files and stashes
-/// are not reported.
+/// What a repository holds that no other copy has, in git's own terms.
+/// Stashes are not reported; what git ignores is [`ignored`]'s.
 pub(crate) fn unsaved(repo: &Path) -> Unsaved {
     let Some(status) = git_output(repo, &["status", "--porcelain", "--untracked-files=all"]) else {
         return Unsaved::Unknown;
@@ -119,6 +120,147 @@ pub(crate) fn unsaved(repo: &Path) -> Unsaved {
         Unsaved::Work {
             uncommitted,
             unpushed,
+        }
+    }
+}
+
+/// Folder names that a build or a tool makes again, so deleting them loses
+/// nothing: counted, never named. A name off this list is named: better
+/// one name too many than one loss unsaid.
+const BUILD_FOLDERS: &[&str] = &[
+    "bin",
+    "obj",
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    ".next",
+    ".angular",
+    ".terraform",
+    ".gradle",
+    ".vs",
+    ".venv",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+];
+
+/// What git ignores in a repository: the paths to look at before deleting,
+/// and how many folders a build makes again.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Ignored {
+    Listed {
+        /// Relative to the repository, a folder ending in `/`.
+        named: Vec<String>,
+        build: usize,
+    },
+    /// Git could not be asked.
+    Unknown,
+}
+
+/// What git ignores in `repo`: each path an ignore pattern matches, a
+/// matching folder as one entry. A folder that only holds ignored paths is
+/// not one, so `src/obj/` stays a build folder instead of hiding as `src/`.
+/// `skip` is a path git reports that is not to be counted: the lane's own
+/// `.vivac/` when the repository is the lane's folder.
+pub(crate) fn ignored(repo: &Path, skip: Option<&str>) -> Ignored {
+    let Some(status) = git_output(
+        repo,
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--ignored=matching",
+            "--untracked-files=normal",
+        ],
+    ) else {
+        return Ignored::Unknown;
+    };
+    let mut named = Vec::new();
+    let mut build = 0;
+    let mut entries = status.split('\0');
+    while let Some(entry) = entries.next() {
+        let (code, path) = (entry.get(..2), entry.get(3..));
+        if matches!(code, Some(c) if c.starts_with('R') || c.starts_with('C')) {
+            // A rename or copy carries its source as the next entry.
+            entries.next();
+            continue;
+        }
+        let (Some("!!"), Some(path)) = (code, path) else {
+            continue;
+        };
+        if Some(path) == skip {
+            continue;
+        }
+        let last = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+        if path.ends_with('/') && BUILD_FOLDERS.contains(&last) {
+            build += 1;
+        } else {
+            named.push(path.to_string());
+        }
+    }
+    // Nearest the root first: a folder of plans or a log the person left
+    // there, before a generated file deep in the tree.
+    named.sort_by(|a, b| {
+        let depth = |p: &str| p.trim_end_matches('/').matches('/').count();
+        depth(a).cmp(&depth(b)).then_with(|| a.cmp(b))
+    });
+    Ignored::Listed { named, build }
+}
+
+/// What the lane's folder holds outside every repository and worktree in
+/// `held`: names relative to `dir`, a folder ending in `/`. A folder that
+/// holds one of them is looked into instead of named; a repository nobody
+/// declared comes back apart, so its own state can be asked. The folder's
+/// own `.vivac` and symbolic links are left out: deleting a link loses
+/// nothing it points at. Nothing here starts `git`.
+pub(crate) fn outside(dir: &Path, held: &[PathBuf]) -> (Vec<String>, Vec<PathBuf>) {
+    // One spelling for both sides, so a worktree whose path git wrote with
+    // other separators or case still matches the entry that holds it.
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let held: Vec<PathBuf> = held.iter().map(|h| real(h)).collect();
+    let mut names = Vec::new();
+    let mut undeclared = Vec::new();
+    walk_outside(&real(dir), "", &held, &mut names, &mut undeclared);
+    names.sort();
+    (names, undeclared)
+}
+
+fn walk_outside(
+    at: &Path,
+    prefix: &str,
+    held: &[PathBuf],
+    names: &mut Vec<String>,
+    undeclared: &mut Vec<PathBuf>,
+) {
+    let Ok(entries) = std::fs::read_dir(at) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_symlink() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if prefix.is_empty() && name == ".vivac" {
+            continue;
+        }
+        let path = entry.path();
+        if held.iter().any(|h| anchor::same_folder(h, &path)) {
+            continue;
+        }
+        if !kind.is_dir() {
+            names.push(format!("{prefix}{name}"));
+            continue;
+        }
+        if held.iter().any(|h| h.starts_with(&path)) {
+            walk_outside(&path, &format!("{prefix}{name}/"), held, names, undeclared);
+        } else if path.join(".git").exists() {
+            undeclared.push(path);
+        } else {
+            names.push(format!("{prefix}{name}/"));
         }
     }
 }
@@ -340,6 +482,62 @@ mod tests {
         let root = temp_dir("unreadable");
         assert_eq!(unsaved(&root.join("missing")), Unsaved::Unknown);
         assert_eq!(unsaved(&root), Unsaved::Unknown);
+    }
+
+    #[test]
+    fn ignored_build_folders_are_counted_and_the_rest_named_nearest_the_root_first() {
+        let root = temp_dir("ignored");
+        let repo = pushed_repo(&root);
+        std::fs::write(
+            repo.join(".git").join("info").join("exclude"),
+            "*.log\nplans/\nbin/\nobj/\n.vivac/\n",
+        )
+        .unwrap();
+        for (sub, file) in [
+            ("a/b", "deep.log"),
+            ("plans", "p.md"),
+            ("src/obj", "x"),
+            ("bin", "y"),
+            (".vivac", "lane"),
+        ] {
+            std::fs::create_dir_all(repo.join(sub)).unwrap();
+            std::fs::write(repo.join(sub).join(file), "x").unwrap();
+        }
+        std::fs::write(repo.join("top.log"), "x").unwrap();
+
+        assert_eq!(
+            ignored(&repo, Some(".vivac/")),
+            Ignored::Listed {
+                named: vec![
+                    "plans/".to_string(),
+                    "top.log".to_string(),
+                    "a/b/deep.log".to_string()
+                ],
+                build: 2,
+            }
+        );
+    }
+
+    #[test]
+    fn outside_names_what_no_repository_holds_and_looks_inside_the_folders_that_hold_one() {
+        let root = temp_dir("outside");
+        let held = root.join("group").join("Web");
+        std::fs::create_dir_all(&held).unwrap();
+        std::fs::write(root.join("group").join("notes.md"), "n").unwrap();
+        std::fs::create_dir_all(root.join("outputs")).unwrap();
+        std::fs::write(root.join("outputs").join("o.csv"), "o").unwrap();
+        std::fs::create_dir_all(root.join(".vivac")).unwrap();
+        let other = root.join("Other");
+        std::fs::create_dir_all(other.join(".git")).unwrap();
+
+        let (names, undeclared) = outside(&root, &[held]);
+
+        assert_eq!(
+            names,
+            vec!["group/notes.md".to_string(), "outputs/".to_string()]
+        );
+        assert_eq!(undeclared.len(), 1);
+        assert!(undeclared[0].ends_with("Other"), "{undeclared:?}");
     }
 
     #[test]

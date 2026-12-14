@@ -208,7 +208,11 @@ goals, findings and assumptions born in that lane. It also lists what stays
 open because its work goes on in another lane: a node with open work below it
 that another lane started, or one on the stack of a lane that is not finished. Then it names what deleting the folder would lose, for each of the
 lane's repositories and their worktrees: changes not committed and commits on
-no remote. That warns and never blocks.
+no remote. It also names what git does not keep: the paths each repository
+ignores, and the files and folders the lane's folder holds outside every
+repository. Folders a build makes again, such as `bin`, `obj` or
+`node_modules`, are counted rather than named. Only names are shown, never
+sizes or contents. That warns and never blocks.
 
 The second step needs the code the list printed. If what would close changed
 in between, nothing closes and the new list comes back with a new code, so

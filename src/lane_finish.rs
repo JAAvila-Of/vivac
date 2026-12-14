@@ -17,7 +17,7 @@ use crate::model::Tree;
 use crate::output::outln;
 use crate::store::{Located, Store};
 use select::Selection;
-use unsaved::Unsaved;
+use unsaved::{Ignored, Unsaved};
 
 const USAGE: &str = "usage: vivac lane finish [<lane>] [--yes <code>]";
 const REOPEN_USAGE: &str = "usage: vivac lane reopen [<lane>]";
@@ -387,15 +387,34 @@ struct Loss {
     /// The repository a site is a worktree of.
     site_of: Option<String>,
     unsaved: Unsaved,
+    ignored: Ignored,
+}
+
+/// What deleting the lane's folder would lose: each repository and
+/// worktree, and what the folder holds outside all of them.
+#[derive(Default)]
+struct Losses {
+    repos: Vec<Loss>,
+    /// Relative to the lane's folder, a folder ending in `/`.
+    outside: Vec<String>,
+}
+
+impl Losses {
+    fn is_empty(&self) -> bool {
+        self.repos.is_empty() && self.outside.is_empty()
+    }
 }
 
 /// What each repository the lane declared, and each worktree of those
-/// repositories, holds that no other copy has. Asks git.
-fn losses_in(tree: &Tree, lane: &str, dir: &Path) -> Vec<Loss> {
+/// repositories, holds that no other copy has, and what the folder holds
+/// outside them. Asks git.
+fn losses_in(tree: &Tree, lane: &str, dir: &Path) -> Losses {
     let Some(state) = tree.lanes.get(lane) else {
-        return Vec::new();
+        return Losses::default();
     };
-    let mut losses = Vec::new();
+    // Each place to ask git about: its name, the repository a site is a
+    // worktree of, and its folder.
+    let mut folders: Vec<(String, Option<String>, PathBuf)> = Vec::new();
     let mut seen: Vec<PathBuf> = Vec::new();
     for repo in &state.repos {
         let path = dir.join(&repo.path);
@@ -407,11 +426,7 @@ fn losses_in(tree: &Tree, lane: &str, dir: &Path) -> Vec<Loss> {
         // they are; a worktree held here only shares its repository with the
         // others, which stay where they are.
         let holds_main = crate::anchor::commondir_of(&path).is_some_and(|c| inside(&c, dir));
-        losses.push(Loss {
-            name: repo.path.clone(),
-            site_of: None,
-            unsaved: unsaved::unsaved(&path),
-        });
+        folders.push((repo.path.clone(), None, path.clone()));
         for site in unsaved::sites_of(&path) {
             if seen
                 .iter()
@@ -421,14 +436,77 @@ fn losses_in(tree: &Tree, lane: &str, dir: &Path) -> Vec<Loss> {
                 continue;
             }
             seen.push(site.clone());
-            losses.push(Loss {
-                name: site_name(&site),
-                site_of: Some(repo.path.clone()),
-                unsaved: unsaved::unsaved(&site),
-            });
+            folders.push((site_name(&site), Some(repo.path.clone()), site));
         }
     }
-    losses
+    let (outside, undeclared) = unsaved::outside(dir, &seen);
+    for repo in undeclared {
+        folders.push((site_name(&repo), None, repo));
+    }
+    let asked = ask_each(&folders, dir);
+    Losses {
+        repos: folders
+            .into_iter()
+            .zip(asked)
+            .map(|((name, site_of, _), (unsaved, ignored))| Loss {
+                name,
+                site_of,
+                unsaved,
+                ignored,
+            })
+            .collect(),
+        outside: outside.iter().map(|n| shown_name(n)).collect(),
+    }
+}
+
+/// How many repositories git is asked about at once.
+const ASKED_AT_ONCE: usize = 8;
+
+/// What git says of each folder, in the same order. The folders are
+/// independent, so a folder with fifty worktrees waits for the slowest few
+/// and not for all fifty in a row.
+fn ask_each(folders: &[(String, Option<String>, PathBuf)], dir: &Path) -> Vec<(Unsaved, Ignored)> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let answers = std::sync::Mutex::new(Vec::with_capacity(folders.len()));
+    std::thread::scope(|scope| {
+        for _ in 0..ASKED_AT_ONCE.min(folders.len()) {
+            scope.spawn(|| loop {
+                let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some((_, _, path)) = folders.get(at) else {
+                    break;
+                };
+                let answer = (unsaved::unsaved(path), ignored_in(path, dir));
+                if let Ok(mut answers) = answers.lock() {
+                    answers.push((at, answer));
+                }
+            });
+        }
+    });
+    let mut answers = answers.into_inner().unwrap_or_default();
+    answers.sort_by_key(|(at, _)| *at);
+    answers.into_iter().map(|(_, answer)| answer).collect()
+}
+
+/// What git ignores in `repo`, leaving out the lane's own `.vivac/` when the
+/// repository is the lane's folder.
+fn ignored_in(repo: &Path, dir: &Path) -> Ignored {
+    let skip = crate::anchor::same_folder(repo, dir).then_some(".vivac/");
+    match unsaved::ignored(repo, skip) {
+        Ignored::Listed { named, build } => Ignored::Listed {
+            named: named.iter().map(|n| shown_name(n)).collect(),
+            build,
+        },
+        unknown => unknown,
+    }
+}
+
+/// A path inside the lane's folder, or a placeholder when the redaction
+/// guard rejects it.
+fn shown_name(name: &str) -> String {
+    match crate::redact::check_field("file name", name) {
+        None => name.to_string(),
+        Some(_) => "a name the redaction guard holds back".to_string(),
+    }
 }
 
 /// Whether `path` is `dir` or lies under it.
@@ -476,7 +554,7 @@ fn loss_text(unsaved: &Unsaved) -> String {
 
 /// What closes, what stays open and why, and what the folder holds. `past`
 /// once it has closed.
-fn print_list(tree: &Tree, word: &str, selection: &Selection, losses: &[Loss], past: bool) {
+fn print_list(tree: &Tree, word: &str, selection: &Selection, losses: &Losses, past: bool) {
     if selection.close.is_empty() {
         if past {
             outln!("  Lane {word} finished, with nothing open to close.");
@@ -523,11 +601,60 @@ fn print_list(tree: &Tree, word: &str, selection: &Selection, losses: &[Loss], p
     }
     if !losses.is_empty() {
         outln!("  Deleting its folder would lose:");
-        for loss in losses {
+        for loss in &losses.repos {
             let text = loss_text(&loss.unsaved);
             match &loss.site_of {
                 None => outln!("    {}: {text}", loss.name),
                 Some(repo) => outln!("    {}, a worktree of {repo}: {text}", loss.name),
+            }
+            if let Some(text) = ignored_text(&loss.ignored) {
+                outln!("      ignored by git: {text}");
+            }
+        }
+        if !losses.outside.is_empty() {
+            outln!(
+                "    outside its repositories: {}",
+                some_names(&losses.outside)
+            );
+        }
+    }
+}
+
+/// How many names a line shows before it counts the rest.
+const NAMES_SHOWN: usize = 6;
+
+/// The first few `names`, and how many more there are.
+fn some_names(names: &[String]) -> String {
+    let mut text = names
+        .iter()
+        .take(NAMES_SHOWN)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if names.len() > NAMES_SHOWN {
+        text.push_str(&format!(" and {} more", names.len() - NAMES_SHOWN));
+    }
+    text
+}
+
+/// What git ignores, in words, or `None` when it ignores nothing.
+fn ignored_text(ignored: &Ignored) -> Option<String> {
+    match ignored {
+        Ignored::Unknown => Some("git could not say".to_string()),
+        Ignored::Listed { named, build } => {
+            let build = match build {
+                0 => None,
+                1 => Some("1 build folder".to_string()),
+                n => Some(format!("{n} build folders")),
+            };
+            match (named.is_empty(), build) {
+                (true, None) => None,
+                (true, Some(build)) => Some(format!("only {build}, which a build makes again")),
+                (false, None) => Some(some_names(named)),
+                (false, Some(build)) => Some(format!(
+                    "{}; and {build}, which a build makes again",
+                    some_names(named)
+                )),
             }
         }
     }
