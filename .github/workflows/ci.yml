@@ -41,7 +41,7 @@ jobs:
       - uses: ./.github/actions/install-nextest
       # The Linux custody tests create their private 0700 roots under an
       # explicit TMPDIR and refuse to guess one.
-      - run: cargo nextest run --locked ${{ matrix.scope }} --all-targets --no-fail-fast --retries 0
+      - run: cargo nextest run --locked --features vivac/team ${{ matrix.scope }} --all-targets --no-fail-fast --retries 0
         env:
           TMPDIR: ${{ runner.temp }}
       # The Ubuntu provider retains files that must sit under a root-owned chain
@@ -51,7 +51,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo install -d -o root -g root -m 0700 /var/lib/vivac-root-tests
-          sudo env "PATH=$PATH" "HOME=$HOME" "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" TMPDIR=/var/lib/vivac-root-tests cargo nextest run --locked --all-targets --no-fail-fast --retries 0 --run-ignored only -E 'test(/ubuntu_provider::tests::retained_/)'
+          sudo env "PATH=$PATH" "HOME=$HOME" "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" TMPDIR=/var/lib/vivac-root-tests cargo nextest run --locked --features team --all-targets --no-fail-fast --retries 0 --run-ignored only -E 'test(/ubuntu_provider::tests::retained_/)'
 
   msrv:
     runs-on: ubuntu-latest
@@ -60,7 +60,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.89.0
-      - run: cargo check --locked --workspace --all-targets
+      - run: cargo check --locked --features vivac/team --workspace --all-targets
+      # The default build leaves team mode out (d4495), and has to stand on
+      # its own as well.
+      - run: cargo check --locked -p vivac --all-targets
 
   linux-custody-probe:
     strategy:
@@ -112,13 +115,37 @@ jobs:
       - run: cargo fmt --all --check
       - run: python3 tools/test-third-party-notices.py
       - run: python3 -I -S -B tools/test_macos_device_key_context.py
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo clippy --locked --features vivac/team --workspace --all-targets -- -D warnings
       # The profile every other step uses carries `debug_assertions`, so code
       # that only a debug-only block reaches counts as live in all of them.
       # A release build is what `cargo install` runs, and it was the one
       # profile nothing here ever built -- two dead-code warnings lived on it
       # unseen (`f635`).
-      - run: cargo clippy --locked --workspace --release -- -D warnings
+      - run: cargo clippy --locked --features vivac/team --workspace --release -- -D warnings
+      # Without the team feature: what `cargo install vivac` and the release
+      # archives build. Code only team mode calls must not go dead here.
+      - run: cargo clippy --locked -p vivac --all-targets -- -D warnings
+      - run: cargo clippy --locked -p vivac --release -- -D warnings
+
+  default-features:
+    # The build without team mode, which is the one published until team
+    # mode is released (d4495).
+    name: default-features (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: ./.github/actions/install-nextest
+      - run: cargo clippy --locked -p vivac --all-targets -- -D warnings
+      - run: cargo nextest run --locked -p vivac --all-targets --no-fail-fast --retries 0
+        env:
+          TMPDIR: ${{ runner.temp }}
 
   deny:
     runs-on: ubuntu-latest

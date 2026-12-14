@@ -14,7 +14,7 @@ mod agents;
 mod anchor;
 mod args;
 mod artifacts;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_attended_terminal.rs"]
 #[allow(
     dead_code,
@@ -26,12 +26,13 @@ mod brief;
 mod changes;
 mod check;
 mod clock;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_creation_ciphertext.rs"]
 mod creation_ciphertext;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_attended_creation_input.rs"]
 mod creation_input;
+#[cfg(feature = "team")]
 mod device_keys;
 mod event;
 mod failure;
@@ -41,157 +42,157 @@ mod import;
 mod index;
 mod lane;
 mod lane_finish;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_admission_storage.rs"]
 #[allow(
     dead_code,
     reason = "The shared custody module also serves the native probes."
 )]
 mod linux_admission_storage;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_creation_binding.rs"]
 mod linux_creation_binding;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_creation_producer.rs"]
 #[allow(
     dead_code,
     reason = "The shared custody module also serves the native probes."
 )]
 mod linux_creation_producer;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_creation_record.rs"]
 mod linux_creation_record;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_creation_storage.rs"]
 #[allow(
     dead_code,
     reason = "The shared custody module also serves the native probes."
 )]
 mod linux_creation_storage;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_current_admission.rs"]
 #[allow(
     dead_code,
     reason = "The shared custody module also serves the native probes."
 )]
 pub mod linux_current_admission;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_custody_anchor.rs"]
 mod linux_custody_anchor;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_custody_provision.rs"]
 mod linux_custody_provision;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_custody_retirement.rs"]
 mod linux_custody_retirement;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_custody_root.rs"]
 mod linux_custody_root;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_endpoint_codec.rs"]
 #[allow(
     dead_code,
     reason = "The shared custody module also serves the native probes."
 )]
 mod linux_endpoint_codec;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_endpoint_runtime.rs"]
 mod linux_endpoint_runtime;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_gate.rs"]
 #[allow(
     dead_code,
     reason = "The shared custody module also serves the native probes."
 )]
 mod linux_gate;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_ipc.rs"]
 #[allow(
     dead_code,
     reason = "The shared custody module also serves the native probes."
 )]
 mod linux_ipc;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_loader.rs"]
 #[allow(
     dead_code,
     reason = "The shared custody module also serves the native probes."
 )]
 mod linux_loader;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_openssh_package.rs"]
 mod linux_openssh_package;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_reservation.rs"]
 #[allow(
     dead_code,
     reason = "The shared custody module also serves the native probes."
 )]
 mod linux_reservation;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_resident_reader.rs"]
 #[allow(
     dead_code,
     reason = "The shared custody module also serves the native probes."
 )]
 mod linux_resident_reader;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_retained_removal.rs"]
 mod linux_retained_removal;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_session.rs"]
 #[allow(
     dead_code,
     reason = "The shared custody module also serves the native probes."
 )]
 pub mod linux_session;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_session_cgroup.rs"]
 mod linux_session_cgroup;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_session_closing.rs"]
 mod linux_session_closing;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_session_control.rs"]
 mod linux_session_control;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_session_keeper.rs"]
 mod linux_session_keeper;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_session_opening.rs"]
 mod linux_session_opening;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_session_record.rs"]
 mod linux_session_record;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_spawn.rs"]
 #[allow(
     dead_code,
     reason = "The shared custody module also serves the native probes."
 )]
 pub mod linux_spawn;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_supervisor_start.rs"]
 mod linux_supervisor_start;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_team_signing.rs"]
 #[allow(
     dead_code,
     reason = "The team client's product signer calls it; until then only the custody acceptance does."
 )]
 mod linux_team_signing;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_user_manager.rs"]
 mod linux_user_manager;
 mod mcp;
 mod model;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_opening_publication.rs"]
 mod opening_publication;
 mod ops;
 mod outcome;
 mod output;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_package_storage.rs"]
 #[allow(
     dead_code,
@@ -216,7 +217,7 @@ mod store;
 mod style;
 #[cfg(test)]
 mod test_alloc;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_ubuntu_provider.rs"]
 mod ubuntu_provider;
 mod update;
@@ -488,6 +489,12 @@ const USAGE: &str = r#"vivac - provenance of work
     5 input/output error, a tree written by a newer vivac, or a tree
       another process kept locked
 "#;
+
+/// What `device-key` answers in a build without the `team` feature: the
+/// command stays known, so it is refused for what it is (`d4495`).
+#[cfg(not(feature = "team"))]
+const NO_TEAM_MODE: &str = "this vivac was built without team mode, which is not released yet. \
+     Device keys need a build with --features team.";
 
 /// Whether a line of `USAGE` is one of its section headings: the lines
 /// `print_usage` bolds on a terminal, and nothing else in the help ever is.
@@ -828,11 +835,11 @@ static LATE_SIGHTING: std::sync::OnceLock<(
 )> = std::sync::OnceLock::new();
 
 fn main() {
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "team"))]
     if let Some(code) = linux_supervisor_start::dispatch() {
         std::process::exit(code);
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "team"))]
     if let Some(code) = device_keys::dispatch_linux_custody() {
         std::process::exit(code);
     }
@@ -959,7 +966,10 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
         return backup::run(&cwd, a);
     }
     if cmd == "device-key" {
+        #[cfg(feature = "team")]
         return device_keys::run(a);
+        #[cfg(not(feature = "team"))]
+        return Err(Failure::usage(NO_TEAM_MODE));
     }
 
     // Valid options per command. One that is not here is an error and not

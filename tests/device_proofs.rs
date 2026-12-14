@@ -1,3 +1,5 @@
+#![cfg(feature = "team")]
+
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;

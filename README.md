@@ -543,7 +543,8 @@ vivac withholds its own context when it is invalid or incomplete, and reports
 an unverified opening without stopping native work
 ([delivery contract](docs/INSTRUCTION-DELIVERY.md)).
 
-Not there yet: team mode. The project is in `0.x` and
+Not there yet: team mode, which builds only with `--features team` until it
+is. The project is in `0.x` and
 [**breaks on the minor**](docs/VERSIONING.md) while it is.
 
 ---

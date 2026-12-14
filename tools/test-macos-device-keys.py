@@ -597,7 +597,7 @@ def run_cargo_native_tests(profile):
     environment = os.environ.copy()
     environment["VIVAC_NATIVE_KEYCHAIN_PROFILE"] = profile
     result = subprocess.run(
-        ["cargo", "test", "--locked", "--bin", "vivac",
+        ["cargo", "test", "--locked", "--features", "team", "--bin", "vivac",
          "device_keys::macos::store::tests::native",
          "--", "--ignored", "--test-threads=1", "--nocapture"],
         cwd=repository, env=environment, check=False, timeout=1800,

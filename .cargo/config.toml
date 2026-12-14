@@ -1,0 +1,4 @@
+# Team mode builds only with the `team` feature until it is released (d4495).
+[alias]
+team-test = "nextest run --locked --workspace --exclude vivac-server --all-targets --features vivac/team"
+team-clippy = "clippy --locked --workspace --all-targets --features vivac/team -- -D warnings"

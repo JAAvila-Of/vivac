@@ -116,6 +116,7 @@ impl Args {
         self.opts.contains_key(k)
     }
 
+    #[cfg(any(test, feature = "team"))]
     pub(crate) fn has_missing_value(&self, k: &str) -> bool {
         self.missing_values.iter().any(|missing| missing == k)
     }

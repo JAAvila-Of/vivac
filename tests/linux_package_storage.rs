@@ -1,4 +1,4 @@
-#![cfg(target_os = "linux")]
+#![cfg(all(target_os = "linux", feature = "team"))]
 
 #[allow(dead_code)]
 #[path = "../src/device_keys/linux_attended_terminal.rs"]

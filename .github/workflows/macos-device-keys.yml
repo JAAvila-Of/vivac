@@ -39,9 +39,12 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo clippy --locked --release -- -D warnings
-      - run: cargo build --locked --release
+      # Without the team feature first: the build published until team mode
+      # is released (d4495) must not leave macOS-only code dead.
+      - run: cargo clippy --locked -p vivac --all-targets -- -D warnings
+      - run: cargo clippy --locked --features team --all-targets -- -D warnings
+      - run: cargo clippy --locked --features team --release -- -D warnings
+      - run: cargo build --locked --features team --release
       - run: python3 tools/test-macos-device-keys.py --allow-hosted-keychain-test target/release/vivac
       # The team keys' native tests: a real device and root keychain, the
       # lock markers the framework writes, and the cross refusals.
@@ -53,4 +56,4 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.89.0
-      - run: cargo check --locked --all-targets
+      - run: cargo check --locked --features team --all-targets

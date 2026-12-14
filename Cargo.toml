@@ -17,10 +17,26 @@ categories = ["command-line-utilities", "development-tools"]
 # The native key-store probe keeps its experimental graph outside the product.
 exclude = ["docs/img/*.png", "tools/native-key-store-probe/**"]
 
+[features]
+default = []
+# Team mode: device keys, the team protocol and the Linux custody. Off by
+# default only until team mode is released; then it joins `default`, so that
+# joining a team never asks for another build (d4495).
+team = [
+    "dep:ed25519-dalek",
+    "dep:zeroize",
+    "dep:vivac-team-core",
+    "dep:ssh-key",
+    "dep:md-5",
+    "dep:security-framework",
+    "dep:security-framework-sys",
+    "dep:core-foundation",
+]
+
 [dependencies]
 # Verify bounded enrollment proofs with the maintained signature implementation.
-ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["fast", "zeroize"] }
-zeroize = "=1.9.1"
+ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["fast", "zeroize"], optional = true }
+zeroize = { version = "=1.9.1", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.9"
@@ -79,9 +95,9 @@ vivac-team-core = { path = "crates/team-core" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Encode and validate the attended OpenSSH credential on Linux.
-ssh-key = { version = "=0.6.7", default-features = false, features = ["std", "encryption"] }
+ssh-key = { version = "=0.6.7", default-features = false, features = ["std", "encryption"], optional = true }
 # Match the distribution's package checksums in the Linux provider.
-md-5 = { version = "=0.11.0", default-features = false }
+md-5 = { version = "=0.11.0", default-features = false, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
@@ -89,12 +105,12 @@ libc = "0.2.191"
 # The signing entry points of the platform custodies take the team codec's own
 # types, so a caller cannot hand them bytes the codec never decoded.
 [target.'cfg(any(windows, target_os = "macos", target_os = "linux"))'.dependencies]
-vivac-team-core = { path = "crates/team-core", version = "=0.25.2" }
+vivac-team-core = { path = "crates/team-core", version = "=0.25.2", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-security-framework = { version = "=3.7.0", default-features = false }
-security-framework-sys = { version = "=2.17.0", default-features = false }
-core-foundation = "=0.10.1"
+security-framework = { version = "=3.7.0", default-features = false, optional = true }
+security-framework-sys = { version = "=2.17.0", default-features = false, optional = true }
+core-foundation = { version = "=0.10.1", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 # Compare volume and 128-bit file identities through the maintained OS binding.
