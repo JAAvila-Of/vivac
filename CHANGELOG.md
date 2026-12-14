@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.2](https://github.com/JAAvila-Of/vivac/compare/v0.25.1...v0.25.2) - 2026-12-14
+
+### Documentation
+
+- *(readme)* one getting started section, details back to docs ([#408](https://github.com/JAAvila-Of/vivac/pull/408))
+- *(setup)* explain when to choose project setup or --user ([#405](https://github.com/JAAvila-Of/vivac/pull/405))
+
+### Fixed
+
+- *(lane)* name what the folder holds outside git ([#410](https://github.com/JAAvila-Of/vivac/pull/410))
+- *(brief)* bring back trimmed sections that still fit ([#409](https://github.com/JAAvila-Of/vivac/pull/409))
+- *(doctor)* see user-level setup beside unrelated harness files ([#407](https://github.com/JAAvila-Of/vivac/pull/407))
+
 ## [0.25.1](https://github.com/JAAvila-Of/vivac/compare/v0.25.0...v0.25.1) - 2026-12-12
 
 ### Upgrading
