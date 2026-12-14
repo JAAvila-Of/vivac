@@ -206,9 +206,10 @@ vivac lane finish <lane> --yes <code>  # closes exactly that list
 The first step lists what would close: the open and parked tasks, questions,
 goals, findings and assumptions born in that lane. It also lists what stays
 open because its work goes on in another lane: a node with open work below it
-that another lane started, or one on the stack of a lane that is not finished. Then it names what deleting the folder would lose, for each of the
-lane's repositories and their worktrees: changes not committed and commits on
-no remote. It also names what git does not keep: the paths each repository
+that another lane started, or one on the stack of a lane that is not finished.
+Then it names what deleting the folder would lose, for each of the lane's
+repositories and their worktrees: changes not committed and commits on no
+remote. It also names what git does not keep: the paths each repository
 ignores, and the files and folders the lane's folder holds outside every
 repository. Folders a build makes again, such as `bin`, `obj` or
 `node_modules`, are counted rather than named. Only names are shown, never
