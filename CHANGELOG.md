@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.3](https://github.com/JAAvila-Of/vivac/compare/v0.25.2...v0.25.3) - 2026-12-14
+
+### Added
+
+- *(lane)* keep chosen work open when a lane finishes ([#413](https://github.com/JAAvila-Of/vivac/pull/413))
+
+### Changed
+
+- *(team)* build team mode only with the team feature ([#415](https://github.com/JAAvila-Of/vivac/pull/415))
+
+### Documentation
+
+- *(pillars)* say why SQLite is linked though the log refused it ([#414](https://github.com/JAAvila-Of/vivac/pull/414))
+
+### Fixed
+
+- *(help)* bold every heading and move rare commands to the end ([#411](https://github.com/JAAvila-Of/vivac/pull/411))
+
 ## [0.25.2](https://github.com/JAAvila-Of/vivac/compare/v0.25.1...v0.25.2) - 2026-12-14
 
 ### Documentation
