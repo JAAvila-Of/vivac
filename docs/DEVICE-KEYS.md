@@ -5,6 +5,13 @@ file-based keychain. Linux uses a provisioned account store with an attended
 OpenSSH creation flow. Each creates an Ed25519 credential for future device
 enrollment. Enrollment, membership and content keys are separate operations.
 
+**These commands exist only in a vivac built with the `team` feature**
+(`cargo install vivac --features team`). Release archives and a plain
+`cargo install vivac` leave team mode out until it is released, and then it
+comes by default. Without the feature, `vivac device-key` is refused with exit
+code 2. A machine already provisioned with the Linux custody needs a build with
+the feature to keep using it: a build without it does not reach that custody.
+
 ## Commands
 
 `vivac device-key create <absolute-new-directory> [--json]` creates a complete

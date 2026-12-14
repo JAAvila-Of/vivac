@@ -220,10 +220,11 @@ creation. `vivac device-key create-linux` keeps creating device keys only.
 **Test-only creation.** Acceptance needs root credentials before the bootstrap
 client exists. A cargo feature, `linux-root-lab`, adds a hidden command,
 `vivac device-key lab-create-linux-root`, that runs the same attended producer for a
-root credential. The feature is off by default, like the server's laboratory
-features: release archives do not contain the command, and neither does a crates.io
-install unless the feature is requested explicitly. A test checks that a default
-build rejects the command as unknown. A binary built with the feature creates root
+root credential. It turns on the `team` feature it lives in. The feature is off by
+default, like the server's laboratory features: release archives do not contain
+the command, and neither does a crates.io install unless the feature is requested
+explicitly. A test checks that a build with `team` and without this feature
+rejects the command as unknown. A binary built with the feature creates root
 credentials indistinguishable from product ones; it is for tests only, and a root
 key's trust never comes from how it was created but from the fingerprint the
 organization publishes. The deny job already resolves every feature; the
