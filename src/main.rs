@@ -459,6 +459,8 @@ const USAGE: &str = r#"vivac - provenance of work
                                               close the open work born in a
                                               lane; without --yes, only list
                                               it and the code --yes takes
+          [--keep <id>]      repeatable: leave that node open, and the
+                             lane's own nodes above it
     vivac lane reopen [<lane>]                undo that finish: the work it
                                               closed comes back as it was
     vivac update                              how this vivac was installed
@@ -1061,7 +1063,7 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
         "relocate" => &["lane-name"],
         // `--yes` here is followed by the code the list printed
         // (`Args::positional_after`), and stays a switch everywhere else.
-        "lane" => &["yes"],
+        "lane" => &["yes", "keep"],
         // `update` takes no flags at all: it prepares installing a new
         // vivac, not a node's own fields. Listed on its own so it reads
         // next to its own dispatch further down, rather than folded into
@@ -1457,7 +1459,7 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
             Some("finish") => lane_finish::finish(&root, &located, a),
             Some("reopen") => lane_finish::reopen(&root, &located, a),
             _ => Err(Failure::usage(
-                "usage: vivac lane finish [<lane>] [--yes <code>]\n       \
+                "usage: vivac lane finish [<lane>] [--keep <id>]... [--yes <code>]\n       \
                  vivac lane reopen [<lane>]",
             )),
         };

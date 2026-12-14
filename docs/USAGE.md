@@ -297,7 +297,8 @@ version or a later one on every machine that opens it.
 
 ```sh
 vivac lane finish                       the list of what would close; writes nothing
-vivac lane finish <lane> --yes <code>   close exactly that list
+vivac lane finish --keep <id>           the same, leaving that node open; repeatable
+vivac lane finish <lane> --yes <code>   close exactly that list, with the same --keeps
 vivac lane reopen <lane>                put back what that finish closed
 ```
 

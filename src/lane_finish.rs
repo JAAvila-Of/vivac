@@ -19,7 +19,7 @@ use crate::store::{Located, Store};
 use select::Selection;
 use unsaved::{Ignored, Unsaved};
 
-const USAGE: &str = "usage: vivac lane finish [<lane>] [--yes <code>]";
+const USAGE: &str = "usage: vivac lane finish [<lane>] [--keep <id>]... [--yes <code>]";
 const REOPEN_USAGE: &str = "usage: vivac lane reopen [<lane>]";
 
 /// What `resolve` says about the command it is resolving a lane for.
@@ -39,7 +39,7 @@ const REOPEN: Verb = Verb {
     nothing: "reopened",
 };
 
-/// `vivac lane finish [<lane>] [--yes <code>]`.
+/// `vivac lane finish [<lane>] [--keep <id>]... [--yes <code>]`.
 pub fn finish(root: &Path, located: &Located, a: &Args) -> Result<i32, Failure> {
     let code_at = a.positional_after("yes").filter(|&at| at > 0);
     if a.has("yes") && code_at.is_none() {
@@ -69,6 +69,8 @@ pub fn finish(root: &Path, located: &Located, a: &Args) -> Result<i32, Failure> 
     let lane = resolve(&ctx.tree, located, words.first().copied(), &FINISH)?;
     refuse(&ctx.tree, root, &lane)?;
     let word = lane_word(&ctx.tree, &lane);
+    let keep = kept_by_hand(&ctx.tree, &lane, &a.list("keep"))?;
+    let again = again_with(&ctx.tree, &word, &keep);
     let folder = folder_of(root, located, &lane);
     let losses = folder
         .as_deref()
@@ -76,10 +78,13 @@ pub fn finish(root: &Path, located: &Located, a: &Args) -> Result<i32, Failure> 
         .unwrap_or_default();
 
     let Some(given) = given else {
-        let selection = choose(&ctx, &lane)?;
+        let selection = choose(&ctx, &lane, &keep)?;
         let code = select::code(&lane, &ctx.tree, &selection);
         print_list(&ctx.tree, &word, &selection, &losses, false);
-        outln!("  To finish it:  vivac lane finish {word} --yes {code}");
+        if !selection.close.is_empty() {
+            outln!("  To keep one open:  vivac lane finish {word} --keep <id>");
+        }
+        outln!("  To finish it:  {again} --yes {code}");
         return Ok(0);
     };
     drop(ctx);
@@ -91,12 +96,13 @@ pub fn finish(root: &Path, located: &Located, a: &Args) -> Result<i32, Failure> 
     refuse_unjoined(&ctx)?;
     ctx.lock_for_write()?;
     refuse(&ctx.tree, root, &lane)?;
-    let selection = choose(&ctx, &lane)?;
+    let keep = kept_by_hand(&ctx.tree, &lane, &a.list("keep"))?;
+    let selection = choose(&ctx, &lane, &keep)?;
     let code = select::code(&lane, &ctx.tree, &selection);
     if code != given {
         outln!("  That is not the code of what lane {word} would close now. The list now:");
         print_list(&ctx.tree, &word, &selection, &losses, false);
-        outln!("  To finish it:  vivac lane finish {word} --yes {code}");
+        outln!("  To finish it:  {again} --yes {code}");
         outln!("  Nothing was closed.");
         return Ok(1);
     }
@@ -139,6 +145,9 @@ pub fn finish(root: &Path, located: &Located, a: &Args) -> Result<i32, Failure> 
 /// Each node it closed that still stands closed with the lane goes back to the
 /// state it had; one that someone moved since stays where it is.
 pub fn reopen(root: &Path, located: &Located, a: &Args) -> Result<i32, Failure> {
+    if a.has("keep") {
+        return Err(Failure::usage(REOPEN_USAGE));
+    }
     let words: Vec<&str> = a.positionals.iter().skip(1).map(String::as_str).collect();
     if words.len() > 1 {
         return Err(Failure::usage(REOPEN_USAGE));
@@ -281,14 +290,61 @@ fn resolve(
 /// `main` from the move on: what `main` wrote before the move was written
 /// from the tree's own folder and belongs to the product, so it stays open
 /// (`d4464`).
-fn choose(ctx: &crate::ops::Ctx, lane: &str) -> Result<Selection, Failure> {
-    let mut selection = select::select(&ctx.tree, lane);
+fn choose(ctx: &crate::ops::Ctx, lane: &str, keep: &[u64]) -> Result<Selection, Failure> {
+    let mut selection = select::select(&ctx.tree, lane, keep);
     if lane == crate::lane::MAIN && ctx.tree.main_claimed {
         let before = born_before_the_claim(ctx)?;
         selection.close.retain(|num| !before.contains(num));
         selection.kept.retain(|(num, _)| !before.contains(num));
+        selection.asked.retain(|num| !before.contains(num));
     }
     Ok(selection)
+}
+
+/// The nodes `--keep` names, ascending and once each. One that finishing the
+/// lane would not close anyway is refused, saying why: keeping it would do
+/// nothing, and a person who typed it expected it to (`d4499`).
+fn kept_by_hand(tree: &Tree, lane: &str, typed: &[String]) -> Result<Vec<u64>, Failure> {
+    let mut keep = Vec::new();
+    for id in typed {
+        let node = tree
+            .resolve(id)
+            .ok_or_else(|| Failure::usage(format!("No such node: {id}.")))?;
+        if !select::closes_with(tree, node, lane) {
+            let alias = node.alias();
+            let born = node.born_lane(tree);
+            let why = if born != lane {
+                format!(
+                    "it was born in lane {}, and only the lane's own work closes with it",
+                    select::lane_label(tree, born)
+                )
+            } else if !select::KINDS.contains(&node.kind) {
+                format!("a {} is never closed by finishing a lane", node.kind.word())
+            } else {
+                "it is not open".to_string()
+            };
+            return Err(Failure::usage(format!("--keep {alias}: {why}.")));
+        }
+        keep.push(node.num);
+    }
+    keep.sort_unstable();
+    keep.dedup();
+    Ok(keep)
+}
+
+/// The command that lists or finishes the lane again with the same `--keep`s,
+/// which the code covers: without them it names another list.
+fn again_with(tree: &Tree, word: &str, keep: &[u64]) -> String {
+    let mut line = format!("vivac lane finish {word}");
+    for alias in keep
+        .iter()
+        .filter_map(|&num| tree.node_by_num(num))
+        .map(|n| n.alias())
+    {
+        line.push_str(" --keep ");
+        line.push_str(&alias);
+    }
+    line
 }
 
 /// The nodes created before the first `lane.claimed`.
@@ -585,6 +641,20 @@ fn print_list(tree: &Tree, word: &str, selection: &Selection, losses: &Losses, p
         let norms = crate::ops::norms_closing_with(tree, &selection.close);
         for line in crate::outcome::expiring_norms_text(&norms, past) {
             outln!("{line}");
+        }
+    }
+    if !selection.asked.is_empty() {
+        if past {
+            outln!("  Left open, as you asked:");
+        } else {
+            outln!("  Stays open, as you asked:");
+        }
+        for n in selection
+            .asked
+            .iter()
+            .filter_map(|&num| tree.node_by_num(num))
+        {
+            outln!("      {:<6} {}", n.alias(), n.title(tree));
         }
     }
     if !selection.kept.is_empty() {

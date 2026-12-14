@@ -14,10 +14,18 @@ pub(crate) struct Selection {
     /// A node that would have closed but cannot, with the lane (its declared
     /// name, or the first six characters of its id) where its work goes on.
     pub kept: Vec<(u64, String)>,
+    /// A node that would have closed and stays open because the person kept
+    /// it with `--keep`, or holds one they kept below it (`d4499`).
+    pub asked: Vec<u64>,
 }
 
 fn is_live(state: State) -> bool {
     matches!(state, State::Active | State::Suspended)
+}
+
+/// Whether finishing `lane` would close `node` were nothing holding it open.
+pub(crate) fn closes_with(tree: &Tree, node: &crate::model::Node, lane: &str) -> bool {
+    node.born_lane(tree) == lane && is_closable_kind(node.kind) && is_live(node.state)
 }
 
 /// The kinds of work a finished lane closes, in the order its list shows
@@ -35,7 +43,7 @@ fn is_closable_kind(kind: Kind) -> bool {
 }
 
 /// What a person reads for a lane: its declared name, else the head of its id.
-fn lane_label(tree: &Tree, lane: &str) -> String {
+pub(crate) fn lane_label(tree: &Tree, lane: &str) -> String {
     match tree.lanes.get(lane) {
         Some(state) if !state.name.is_empty() => state.name.clone(),
         _ => lane.chars().take(6).collect(),
@@ -59,7 +67,9 @@ fn mark_upwards(tree: &Tree, from: Option<u64>, label: &str, marked: &mut HashMa
     }
 }
 
-pub(crate) fn select(tree: &Tree, lane: &str) -> Selection {
+/// What closes with `lane`, leaving open what another lane goes on with and
+/// what the person `keep`s, each with the lane's own nodes above it.
+pub(crate) fn select(tree: &Tree, lane: &str, keep: &[u64]) -> Selection {
     let mut nodes: Vec<_> = tree.nodes_iter().collect();
     nodes.sort_by_key(|n| n.num);
 
@@ -86,13 +96,27 @@ pub(crate) fn select(tree: &Tree, lane: &str) -> Selection {
         }
     }
 
+    // A kept node holds up what it hangs from, the same as live work born in
+    // another lane: an open node under a closed one would read as orphaned.
+    let mut held = std::collections::HashSet::new();
+    for &num in keep {
+        let mut cur = Some(num);
+        while let Some(at) = cur {
+            if !held.insert(at) {
+                break;
+            }
+            cur = tree.node_by_num(at).and_then(|n| n.parent);
+        }
+    }
+
     let mut selection = Selection::default();
     for node in &nodes {
-        if node.born_lane(tree) != lane || !is_closable_kind(node.kind) || !is_live(node.state) {
+        if !closes_with(tree, node, lane) {
             continue;
         }
         match marked.get(&node.num) {
             Some(label) => selection.kept.push((node.num, label.clone())),
+            None if held.contains(&node.num) => selection.asked.push(node.num),
             None => selection.close.push(node.num),
         }
     }
@@ -194,7 +218,7 @@ mod tests {
         log.born(LANE, 4, Kind::Finding, Some(1));
         log.born(LANE, 5, Kind::Assumption, Some(1));
         log.state(3, State::Suspended);
-        let s = select(&log.tree(), LANE);
+        let s = select(&log.tree(), LANE, &[]);
         assert_eq!(s.close, vec![1, 2, 3, 4, 5]);
         assert!(s.kept.is_empty());
     }
@@ -207,7 +231,7 @@ mod tests {
         log.born(LANE, 3, Kind::Constraint, Some(1));
         log.born(LANE, 4, Kind::Pillar, Some(1));
         log.born(LANE, 5, Kind::Rule, Some(1));
-        let s = select(&log.tree(), LANE);
+        let s = select(&log.tree(), LANE, &[]);
         assert_eq!(s.close, vec![1]);
         assert!(s.kept.is_empty());
     }
@@ -220,7 +244,7 @@ mod tests {
         log.born(LANE, 3, Kind::Task, Some(2));
         log.born(LANE, 4, Kind::Task, Some(1));
         log.born(OTHER, 5, Kind::Task, Some(3));
-        let s = select(&log.tree(), LANE);
+        let s = select(&log.tree(), LANE, &[]);
         assert_eq!(s.close, vec![4]);
         let label = "lane-b".to_string();
         assert_eq!(
@@ -236,7 +260,7 @@ mod tests {
         log.born(LANE, 2, Kind::Task, Some(1));
         log.born(LANE, 3, Kind::Task, None);
         log.stack(OTHER, 2);
-        let s = select(&log.tree(), LANE);
+        let s = select(&log.tree(), LANE, &[]);
         assert_eq!(s.close, vec![3]);
         let label = "lane-b".to_string();
         assert_eq!(s.kept, vec![(1, label.clone()), (2, label)]);
@@ -250,7 +274,7 @@ mod tests {
         log.born(OTHER, 3, Kind::Constraint, Some(1));
         log.born(OTHER, 4, Kind::Rule, Some(1));
         log.born(OTHER, 5, Kind::Pillar, Some(1));
-        let s = select(&log.tree(), LANE);
+        let s = select(&log.tree(), LANE, &[]);
         assert_eq!(s.close, vec![1]);
         assert!(s.kept.is_empty());
     }
@@ -267,7 +291,7 @@ mod tests {
                 closed: vec![],
             },
         );
-        let s = select(&log.tree(), LANE);
+        let s = select(&log.tree(), LANE, &[]);
         assert_eq!(s.close, vec![1]);
         assert!(s.kept.is_empty());
     }
@@ -278,7 +302,7 @@ mod tests {
         log.born(LANE, 1, Kind::Goal, None);
         log.born(OTHER, 2, Kind::Task, Some(1));
         log.born(OTHER, 3, Kind::Goal, None);
-        let s = select(&log.tree(), LANE);
+        let s = select(&log.tree(), LANE, &[]);
         assert!(s.close.is_empty());
         assert_eq!(s.kept, vec![(1, "lane-b".to_string())]);
     }
@@ -296,7 +320,7 @@ mod tests {
                 repos: vec![],
             },
         );
-        let s = select(&log.tree(), LANE);
+        let s = select(&log.tree(), LANE, &[]);
         assert_eq!(s.kept, vec![(1, "docs".to_string())]);
     }
 
@@ -310,8 +334,21 @@ mod tests {
         log.state(1, State::Done);
         log.state(2, State::Abandoned);
         log.state(3, State::WithLane);
-        let s = select(&log.tree(), LANE);
+        let s = select(&log.tree(), LANE, &[]);
         assert_eq!(s.close, vec![4]);
+    }
+
+    #[test]
+    fn a_kept_node_and_the_lanes_nodes_above_it_stay_open() {
+        let mut log = Log(vec![]);
+        log.born(LANE, 1, Kind::Goal, None);
+        log.born(LANE, 2, Kind::Finding, Some(1));
+        log.born(LANE, 3, Kind::Task, Some(1));
+        log.born(LANE, 4, Kind::Task, Some(2));
+        let s = select(&log.tree(), LANE, &[2]);
+        assert_eq!(s.asked, vec![1, 2]);
+        assert_eq!(s.close, vec![3, 4]);
+        assert!(s.kept.is_empty());
     }
 
     #[test]
@@ -320,20 +357,21 @@ mod tests {
         log.born(LANE, 1, Kind::Task, None);
         log.born(LANE, 2, Kind::Task, None);
         let tree = log.tree();
-        let both = select(&tree, LANE);
+        let both = select(&tree, LANE, &[]);
         let one = Selection {
             close: vec![1],
-            kept: vec![],
+            ..Selection::default()
         };
         let first = code(LANE, &tree, &both);
         assert_eq!(first.len(), 8);
         assert!(first.chars().all(|c| c.is_ascii_hexdigit()));
-        assert_eq!(first, code(LANE, &tree, &select(&tree, LANE)));
+        assert_eq!(first, code(LANE, &tree, &select(&tree, LANE, &[])));
         assert_ne!(first, code(LANE, &tree, &one));
         assert_ne!(first, code(OTHER, &tree, &both));
         let with_kept = Selection {
             close: both.close.clone(),
             kept: vec![(9, "elsewhere".to_string())],
+            ..Selection::default()
         };
         assert_eq!(first, code(LANE, &tree, &with_kept));
     }

@@ -199,8 +199,8 @@ When the work in a folder is over, tell the agent the lane is finished. It runs
 the command in two steps:
 
 ```sh
-vivac lane finish                      # the list; writes nothing
-vivac lane finish <lane> --yes <code>  # closes exactly that list
+vivac lane finish [--keep <id>]...                      # the list; writes nothing
+vivac lane finish <lane> [--keep <id>]... --yes <code>  # closes exactly that list
 ```
 
 The first step lists what would close: the open and parked tasks, questions,
@@ -215,9 +215,15 @@ repository. Folders a build makes again, such as `bin`, `obj` or
 `node_modules`, are counted rather than named. Only names are shown, never
 sizes or contents. That warns and never blocks.
 
+Being born in a lane does not make work the lane's own. A finding about the
+product, such as keys kept in a repository, stays true after the folder goes.
+Name it with `--keep <id>`, once for each node, and it stays open where it was
+born, with the lane's own nodes above it. The list shows it apart.
+
 The second step needs the code the list printed. If what would close changed
 in between, nothing closes and the new list comes back with a new code, so
-what closes is always what you saw.
+what closes is always what you saw. The code covers the `--keep`s too: repeat
+them with `--yes`, as the list's last line does.
 
 What closes is marked **closed with its lane**, not done: the tree says the
 work stopped there, not that it was finished. Norms and decisions are never
