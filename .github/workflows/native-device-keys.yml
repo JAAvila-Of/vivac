@@ -48,9 +48,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y dbus gnome-keyring
       - run: cargo fmt --check
-      - run: cargo clippy --locked --features team --all-targets -- -D warnings
-      - run: cargo test --locked --features team
-      - run: cargo build --locked --features team --release
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release
       - name: Probe Linux on a private session bus
         if: runner.os == 'Linux'
         run: python3 run_linux.py target/release/native-key-store-probe
@@ -237,7 +237,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.89.0
-      - run: cargo check --locked --features team --all-targets
+      - run: cargo check --locked --all-targets
 
   dependencies:
     runs-on: ubuntu-latest

@@ -6,6 +6,9 @@ use std::io;
 
 pub(crate) const SUPPORTED: bool = cfg!(any(target_os = "linux", target_os = "macos", windows));
 
+// Only the private-storage checks below call it, and outside the tests only
+// team mode calls those.
+#[cfg(any(test, feature = "team"))]
 #[cfg(all(
     target_os = "macos",
     any(target_arch = "x86_64", target_arch = "aarch64")

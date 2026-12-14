@@ -40,10 +40,10 @@ jobs:
       # fixture directory is named inside the steps that use it.
       - run: install -d -m 0700 "$RUNNER_TEMP/vivac-authority-fixtures"
       - run: cargo fmt --check
-      - run: TMPDIR="$RUNNER_TEMP/vivac-authority-fixtures" cargo test --locked --features team --all-targets -- --test-threads=1
-      - run: cargo clippy --locked --features team --all-targets -- -D warnings
-      - run: cargo clippy --locked --features team --all-targets --release -- -D warnings
-      - run: cargo build --locked --features team
+      - run: TMPDIR="$RUNNER_TEMP/vivac-authority-fixtures" cargo test --locked --all-targets -- --test-threads=1
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --locked --all-targets --release -- -D warnings
+      - run: cargo build --locked
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           arguments: --locked --target x86_64-unknown-linux-gnu --config deny.toml

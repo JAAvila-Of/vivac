@@ -182,10 +182,35 @@ fn classify_source(source: &str) -> Option<CargoInstall> {
 fn cargo_install_from_json(json: &str) -> Option<CargoInstall> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
     let installs = v.get("installs")?.as_object()?;
-    let key = installs
-        .keys()
-        .find(|k| k.split_whitespace().next() == Some("vivac"))?;
-    classify_source(key_source(key)?)
+    let (key, entry) = installs
+        .iter()
+        .find(|(k, _)| k.split_whitespace().next() == Some("vivac"))?;
+    let mut install = classify_source(key_source(key)?)?;
+    install.command.push_str(&feature_flags(entry));
+    Some(install)
+}
+
+/// The feature flags `.crates2.json` recorded for the install, as `cargo
+/// install` takes them back: replacing a `--features team` install without
+/// them would quietly drop team mode (`d4495`).
+fn feature_flags(entry: &serde_json::Value) -> String {
+    let mut flags = String::new();
+    let named: Vec<&str> = entry
+        .get("features")
+        .and_then(|f| f.as_array())
+        .map(|f| f.iter().filter_map(|x| x.as_str()).collect())
+        .unwrap_or_default();
+    if !named.is_empty() {
+        flags.push_str(" --features ");
+        flags.push_str(&named.join(","));
+    }
+    if entry.get("all_features").and_then(|x| x.as_bool()) == Some(true) {
+        flags.push_str(" --all-features");
+    }
+    if entry.get("no_default_features").and_then(|x| x.as_bool()) == Some(true) {
+        flags.push_str(" --no-default-features");
+    }
+    flags
 }
 
 /// `d802`: a cargo install lives at `<prefix>/bin/vivac[.exe]`, with
@@ -1026,6 +1051,27 @@ mod tests {
         assert_eq!(c.command, "cargo install vivac");
         assert_eq!(c.described_as, "from crates.io");
         assert_eq!(c.plan_source, "crates.io");
+    }
+
+    /// An install made with features is replaced with the same features:
+    /// dropping `team` would take team mode, and a provisioned custody,
+    /// away from a machine that asked for it (`d4495`).
+    #[test]
+    fn an_install_keeps_its_feature_flags() {
+        let json = r#"{"installs":{"vivac 0.25.2 (registry+https://github.com/rust-lang/crates.io-index)":{"bins":["vivac"],"features":["team"],"all_features":false,"no_default_features":false}}}"#;
+        let c = cargo_install_from_json(json).expect("should be a cargo install");
+        assert_eq!(c.command, "cargo install vivac --features team");
+        let json = r#"{"installs":{"vivac 0.25.2 (path+file:///H:/src/vivac)":{"bins":["vivac"],"features":["team","x"],"all_features":false,"no_default_features":true}}}"#;
+        let c = cargo_install_from_json(json).expect("should be a cargo install");
+        assert!(
+            c.command
+                .ends_with(" --features team,x --no-default-features"),
+            "{}",
+            c.command
+        );
+        let json = r#"{"installs":{"vivac 0.25.2 (sparse+https://index.crates.io/)":{"bins":["vivac"],"features":[],"all_features":true,"no_default_features":false}}}"#;
+        let c = cargo_install_from_json(json).expect("should be a cargo install");
+        assert_eq!(c.command, "cargo install vivac --all-features");
     }
 
     #[test]
