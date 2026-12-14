@@ -1660,3 +1660,76 @@ fn scope_work_in_a_finished_folder_refuses_before_asking() {
     assert!(!says(&out, "no terminal"), "{out}");
     assert_eq!(t.log(), log);
 }
+
+/// A lane holding a clone of the tree's `Web` in which git ignores
+/// `evidence/` and two build folders, beside a file and a folder of the
+/// lane's own that no repository holds.
+fn lane_with_files_git_does_not_keep(t: &Sandbox, folder: &str) -> Sandbox {
+    let b = lane(t, folder, "docs", |dir| {
+        git(
+            dir,
+            &["clone", "-q", t.0.join("Web").to_str().unwrap(), "Web"],
+        );
+        let web = dir.join("Web");
+        std::fs::write(
+            web.join(".git").join("info").join("exclude"),
+            "evidence/\nbin/\nobj/\n",
+        )
+        .unwrap();
+        for (sub, file) in [
+            ("evidence", "run.txt"),
+            ("bin", "app.dll"),
+            ("src/obj", "x.o"),
+        ] {
+            std::fs::create_dir_all(web.join(sub)).unwrap();
+            std::fs::write(web.join(sub).join(file), "x").unwrap();
+        }
+        std::fs::write(dir.join("guide.pdf"), "pdf").unwrap();
+        std::fs::create_dir_all(dir.join("outputs")).unwrap();
+        std::fs::write(dir.join("outputs").join("data.csv"), "1").unwrap();
+    });
+    b
+}
+
+#[test]
+fn what_git_does_not_keep_is_named_and_build_output_is_counted() {
+    let t = tree_with_web("lf-outside-git");
+    let b = lane_with_files_git_does_not_keep(&t, "lf-outside-git-lane");
+
+    let list = b.ok(&["lane", "finish"]);
+
+    assert!(says(&list, "Web: nothing a remote does not have"), "{list}");
+    assert!(says(&list, "ignored by git: evidence/"), "{list}");
+    assert!(says(&list, "2 build folders"), "{list}");
+    assert!(!list.contains("bin/"), "{list}");
+    assert!(!list.contains("obj/"), "{list}");
+    assert!(says(&list, "outside its repositories:"), "{list}");
+    assert!(says(&list, "guide.pdf"), "{list}");
+    assert!(says(&list, "outputs/"), "{list}");
+    assert!(!list.contains(".vivac"), "{list}");
+    let out = finish(&b, None);
+    assert!(says(&out, "guide.pdf"), "{out}");
+}
+
+#[test]
+fn a_lane_without_repositories_still_names_its_files() {
+    let t = tree("lf-no-repos");
+    let b = lane(&t, "lf-no-repos-lane", "docs", |dir| {
+        std::fs::write(dir.join("notes.md"), "notes").unwrap();
+    });
+
+    let list = b.ok(&["lane", "finish"]);
+
+    assert!(says(&list, "Deleting its folder would lose:"), "{list}");
+    assert!(says(&list, "outside its repositories: notes.md"), "{list}");
+}
+
+#[test]
+fn an_empty_lane_folder_says_nothing_about_losing() {
+    let t = tree("lf-bare");
+    let b = lane(&t, "lf-bare-lane", "docs", |_| {});
+
+    let list = b.ok(&["lane", "finish"]);
+
+    assert!(!says(&list, "Deleting its folder would lose"), "{list}");
+}
