@@ -1,4 +1,4 @@
-#![cfg(target_os = "linux")]
+#![cfg(all(target_os = "linux", feature = "team"))]
 
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;

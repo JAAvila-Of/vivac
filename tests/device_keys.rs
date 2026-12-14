@@ -1,3 +1,5 @@
+#![cfg(feature = "team")]
+
 mod common;
 
 use common::Sandbox;

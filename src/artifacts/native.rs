@@ -120,6 +120,7 @@ pub(crate) fn same_directory(first: &Dir, second: &Dir) -> Result<(), Failure> {
     Ok(())
 }
 
+#[cfg(feature = "team")]
 #[cfg(windows)]
 pub(crate) fn verify_named_directory(
     parent: &Dir,
@@ -244,6 +245,7 @@ fn require_private_metadata(metadata: &cap_std::fs::Metadata) -> Result<(), Fail
     Ok(())
 }
 
+#[cfg(any(test, feature = "team"))]
 #[cfg(any(
     test,
     windows,
@@ -287,6 +289,7 @@ pub(crate) fn verify_private_directory(directory: &Dir) -> Result<(), Failure> {
     }
 }
 
+#[cfg(any(test, feature = "team"))]
 #[cfg(any(
     test,
     windows,
@@ -330,6 +333,7 @@ pub(crate) fn verify_private_file(file: &cap_std::fs::File) -> Result<(), Failur
     }
 }
 
+#[cfg(any(test, feature = "team"))]
 #[cfg(windows)]
 pub(crate) fn create_private_file(parent: &Dir, name: &str) -> Result<cap_std::fs::File, Failure> {
     windows::create_file(parent, name)
@@ -536,6 +540,7 @@ mod windows {
         }
         Ok(Allocation(descriptor))
     }
+    #[cfg(any(test, feature = "team"))]
     pub(super) fn verify_private(
         object: &impl AsRawHandle,
         protected: bool,
@@ -619,6 +624,7 @@ mod windows {
         Ok(dir)
     }
 
+    #[cfg(any(test, feature = "team"))]
     pub(super) fn create_file(parent: &Dir, name: &str) -> Result<cap_std::fs::File, Failure> {
         let (file, descriptor) = create_handle(parent, name, FILE_NON_DIRECTORY_FILE)?;
         let file = cap_std::fs::File::from_std(file);

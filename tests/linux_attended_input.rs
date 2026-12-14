@@ -1,4 +1,4 @@
-#![cfg(target_os = "linux")]
+#![cfg(all(target_os = "linux", feature = "team"))]
 
 // The disposable helpers exercise terminal interaction with a foreground PTY.
 // This target exercises the input and encryption code in Vivac's test graph.
