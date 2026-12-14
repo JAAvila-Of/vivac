@@ -285,6 +285,12 @@ cost actually sits -- not in where the bytes live, but in a node owning its
 strings, so that folding allocates one per field -- and no storage engine
 fixes that.
 
+The binary does link SQLite now, `libsqlite3-sys` with its bundled C source,
+because custody of SQLite applications (Pillar 3) has to open a delivered
+database to inspect it, and again to verify a revision it kept. That pays the C
+compiler and the crates for a different need. It does not reopen the log's
+choice, which rested on the measurement and still does.
+
 ### What the budget forbids
 
 - **No network on the write path.** Ever. `push` is the binary writing to a
