@@ -208,11 +208,12 @@ goals, findings and assumptions born in that lane. It also lists what stays
 open because its work goes on in another lane: a node with open work below it
 that another lane started, or one on the stack of a lane that is not finished.
 Then it names what deleting the folder would lose, for each of the lane's
-repositories and their worktrees: changes not committed and commits on no
-remote. It also names what git does not keep: the paths each repository
+repositories and their worktrees: changes not committed, stashes, and commits
+on no remote. It also names what git does not keep: the paths each repository
 ignores, and the files and folders the lane's folder holds outside every
 repository. Folders a build makes again, such as `bin`, `obj` or
-`node_modules`, are counted rather than named. Only names are shown, never
+`node_modules`, are counted rather than named, and a folder with no file in
+it is left out, since deleting it loses nothing. Only names are shown, never
 sizes or contents. That warns and never blocks.
 
 Being born in a lane does not make work the lane's own. A finding about the
@@ -253,6 +254,35 @@ with their reason and date, and leaves alone anything someone changed since.
 
 The folder that holds the tree cannot be finished: the tree lives there.
 
+### Review quiet lanes
+
+```sh
+vivac lane review
+```
+
+asks git about every lane nobody has opened a session in, written to, joined
+or reopened for 30 days, and about every lane whose folder is gone, and gives
+each one line as it answers, the quietest first:
+
+```
+  gone      old-spike      quiet 90 days · 3 open      vivac lane finish old-spike
+  ready     add-api        quiet 41 days · 0 open      vivac lane finish add-api
+  holding   fix-report     quiet 62 days · 12 open · outside git: inventory/
+```
+
+**ready** means deleting the folder would lose nothing: no uncommitted
+changes, no stash, no commits on no remote, nothing git ignores but build
+folders, and nothing outside its repositories. **holding** says what would be lost, counting
+repositories and worktrees rather than commits, since worktrees of one
+repository share theirs. A repository with no remote, or one git did not
+answer about, holds the lane too, and so does a lane whose folder this
+machine never recorded: what could not be checked is never called safe. Open work never holds a lane on its own. Finishing closes it as *closed
+with its lane*, which says it stopped there, not that it was done.
+
+It writes nothing and never finishes anything. A lane it calls ready still
+goes through `vivac lane finish <lane>`, whose list and code are what `--yes`
+confirms. Like that list, it shows names, never sizes or contents.
+
 ### Move a tree
 
 ```sh
@@ -279,7 +309,7 @@ across the origin, destination and registry.
 
 ## What you see
 
-Five surfaces, and each one exists because something happened that you would
+Six surfaces, and each one exists because something happened that you would
 otherwise have found out about later.
 
 **The header** names the lane you are in, on every brief.
@@ -340,6 +370,18 @@ window is still open.
 
 **`vivac why <id>`** says where each node was born: the lane, the repository
 and the branch. When that branch is not the one you are on now, it says so.
+
+**`N lanes quiet for 30 days or more`** is one line, for lanes nobody has opened
+a session in or written to for that long, and for lanes whose folder is gone. A
+finished lane and the folder that holds the tree are never counted. The work in
+a folder usually ends somewhere vivac cannot see, a deploy or a merge on another
+remote, so the tree never hears of it and the folder stays on disk. The line is
+read from the tree alone and never asks git, which keeps the brief fast. What
+each of those lanes would lose is the job of the command it points at:
+
+```sh
+vivac lane review
+```
 
 ## What it does not do
 

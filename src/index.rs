@@ -136,7 +136,11 @@ const MAGIC: u64 = u64::from_le_bytes(*b"vivacIDX");
 // date it finished, and the ids of the nodes that finished with it, written
 // last. A version-26 lane record ends where they begin, so it is refused
 // rather than read as a lane nobody finished.
-const FORMAT_VERSION: u32 = 27;
+// Version 28 widens each lane record with the instant it was last declared
+// or reopened, written last, as a presence byte and a string: the floor
+// under how long `lane review` calls a lane quiet. A version-27 lane record
+// ends where it begins, so it is refused.
+const FORMAT_VERSION: u32 = 28;
 const ULID_LEN: usize = 26;
 const SPAN_LEN: usize = 8;
 const FLAG_RECORD_LEN: usize = 1 + SPAN_LEN;
@@ -1549,6 +1553,8 @@ fn write_lane(buf: &mut Vec<u8>, key: &str, s: &LaneState) {
     for node in &s.finished_nodes {
         write_str(buf, node);
     }
+    write_bool(buf, s.last_opened.is_some());
+    write_str(buf, s.last_opened.as_deref().unwrap_or(""));
 }
 
 fn parse_lanes(bytes: &[u8], header: &Header) -> Option<BTreeMap<String, LaneState>> {
@@ -1606,6 +1612,9 @@ fn parse_lanes(bytes: &[u8], header: &Header) -> Option<BTreeMap<String, LaneSta
         for _ in 0..finished_count {
             finished_nodes.push(c.str()?);
         }
+        let opened_present = c.bool_()?;
+        let opened_text = c.str()?;
+        let last_opened = opened_present.then_some(opened_text);
         out.insert(
             key,
             LaneState {
@@ -1634,6 +1643,7 @@ fn parse_lanes(bytes: &[u8], header: &Header) -> Option<BTreeMap<String, LaneSta
                 last_capture,
                 finished,
                 finished_nodes,
+                last_opened,
             },
         );
     }
@@ -3876,6 +3886,28 @@ mod tests {
             .lanes
             .values()
             .any(|s| s.last_session_start.is_some() && s.last_capture.is_some()));
+    }
+
+    #[test]
+    fn a_lanes_last_opening_round_trips_through_encode() {
+        let mut tree = Tree::default();
+        tree.apply(
+            1,
+            "2026-12-15T10:00:00Z",
+            "b",
+            &Body::LaneDeclared {
+                lane: "b".to_string(),
+                name: "docs".to_string(),
+                repos: vec![],
+            },
+        );
+        let bytes = encode(&tree, 0, 0, 0, None);
+        let header = Header::parse(&bytes).unwrap();
+        let loaded = build_tree(&bytes, &header).unwrap();
+        assert_eq!(
+            loaded.lanes["b"].last_opened.as_deref(),
+            Some("2026-12-15T10:00:00Z")
+        );
     }
 
     #[test]

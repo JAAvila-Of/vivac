@@ -17,7 +17,7 @@ use crate::model::Tree;
 use crate::output::outln;
 use crate::store::{Located, Store};
 use select::Selection;
-use unsaved::{Ignored, Unsaved};
+pub(crate) use unsaved::{Ignored, Unsaved};
 
 const USAGE: &str = "usage: vivac lane finish [<lane>] [--keep <id>]... [--yes <code>]";
 const REOPEN_USAGE: &str = "usage: vivac lane reopen [<lane>]";
@@ -290,7 +290,11 @@ fn resolve(
 /// `main` from the move on: what `main` wrote before the move was written
 /// from the tree's own folder and belongs to the product, so it stays open
 /// (`d4464`).
-fn choose(ctx: &crate::ops::Ctx, lane: &str, keep: &[u64]) -> Result<Selection, Failure> {
+pub(crate) fn choose(
+    ctx: &crate::ops::Ctx,
+    lane: &str,
+    keep: &[u64],
+) -> Result<Selection, Failure> {
     let mut selection = select::select(&ctx.tree, lane, keep);
     if lane == crate::lane::MAIN && ctx.tree.main_claimed {
         let before = born_before_the_claim(ctx)?;
@@ -395,7 +399,7 @@ fn refuse(tree: &Tree, root: &Path, lane: &str) -> Result<(), Failure> {
 
 /// How a command line names `lane`: its declared name when that name is
 /// its alone, else its id. Quoted when a shell would split it.
-fn lane_word(tree: &Tree, lane: &str) -> String {
+pub(crate) fn lane_word(tree: &Tree, lane: &str) -> String {
     let name = tree
         .lanes
         .get(lane)
@@ -407,7 +411,7 @@ fn lane_word(tree: &Tree, lane: &str) -> String {
 
 /// The lane's folder when it still exists: the one the command ran in, or
 /// the one the registry last saw for it.
-fn folder_of(root: &Path, located: &Located, lane: &str) -> Option<PathBuf> {
+pub(crate) fn folder_of(root: &Path, located: &Located, lane: &str) -> Option<PathBuf> {
     let folder = if here(located) == lane {
         Some(located.lane_dir.clone())
     } else {
@@ -436,23 +440,23 @@ fn mark_folder(dir: &Path, lane: &str, date: Option<String>) -> Result<(), Strin
 }
 
 /// One line of what deleting the lane's folder would lose.
-struct Loss {
+pub(crate) struct Loss {
     /// The repository's path relative to the lane's folder, or a site's
     /// folder name.
-    name: String,
+    pub(crate) name: String,
     /// The repository a site is a worktree of.
-    site_of: Option<String>,
-    unsaved: Unsaved,
-    ignored: Ignored,
+    pub(crate) site_of: Option<String>,
+    pub(crate) unsaved: Unsaved,
+    pub(crate) ignored: Ignored,
 }
 
 /// What deleting the lane's folder would lose: each repository and
 /// worktree, and what the folder holds outside all of them.
 #[derive(Default)]
-struct Losses {
-    repos: Vec<Loss>,
+pub(crate) struct Losses {
+    pub(crate) repos: Vec<Loss>,
     /// Relative to the lane's folder, a folder ending in `/`.
-    outside: Vec<String>,
+    pub(crate) outside: Vec<String>,
 }
 
 impl Losses {
@@ -464,7 +468,7 @@ impl Losses {
 /// What each repository the lane declared, and each worktree of those
 /// repositories, holds that no other copy has, and what the folder holds
 /// outside them. Asks git.
-fn losses_in(tree: &Tree, lane: &str, dir: &Path) -> Losses {
+pub(crate) fn losses_in(tree: &Tree, lane: &str, dir: &Path) -> Losses {
     let Some(state) = tree.lanes.get(lane) else {
         return Losses::default();
     };
@@ -592,10 +596,14 @@ fn loss_text(unsaved: &Unsaved) -> String {
         Unsaved::Work {
             uncommitted,
             unpushed,
+            stashed,
         } => {
             let mut parts = Vec::new();
             if *uncommitted {
                 parts.push("uncommitted changes".to_string());
+            }
+            if *stashed {
+                parts.push("stashed changes".to_string());
             }
             match unpushed {
                 None => parts.push("no remote to compare its commits with".to_string()),
@@ -694,7 +702,7 @@ fn print_list(tree: &Tree, word: &str, selection: &Selection, losses: &Losses, p
 const NAMES_SHOWN: usize = 6;
 
 /// The first few `names`, and how many more there are.
-fn some_names(names: &[String]) -> String {
+pub(crate) fn some_names(names: &[String]) -> String {
     let mut text = names
         .iter()
         .take(NAMES_SHOWN)

@@ -42,6 +42,7 @@ mod import;
 mod index;
 mod lane;
 mod lane_finish;
+mod lane_review;
 #[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_admission_storage.rs"]
 #[allow(
@@ -464,6 +465,9 @@ const USAGE: &str = r#"vivac - provenance of work
                              lane's own nodes above it
     vivac lane reopen [<lane>]                undo that finish: the work it
                                               closed comes back as it was
+    vivac lane review                         which lanes quiet for 30 days
+                                              can be finished, and what
+                                              holds the rest
     vivac update                              how this vivac was installed
                                               and the command to replace
                                               it; on Windows, sets the
@@ -1073,7 +1077,7 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
         "relocate" => &["lane-name"],
         // `--yes` here is followed by the code the list printed
         // (`Args::positional_after`), and stays a switch everywhere else.
-        "lane" => &["yes", "keep"],
+        "lane" => &["yes", "keep", "now"],
         // `update` takes no flags at all: it prepares installing a new
         // vivac, not a node's own fields. Listed on its own so it reads
         // next to its own dispatch further down, rather than folded into
@@ -1465,13 +1469,18 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
     }
     // Out of MCP (`d4463`): a person sees the list before anything closes.
     if cmd == "lane" {
+        const LANE_USAGE: &str =
+            "usage: vivac lane finish [<lane>] [--keep <id>]... [--yes <code>]\n       \
+                                  vivac lane reopen [<lane>]\n       \
+                                  vivac lane review";
         return match a.positional(0) {
+            // Only `review` reads a clock; elsewhere `--now` would be
+            // accepted and silently ignored.
+            Some("finish" | "reopen") if a.has("now") => Err(Failure::usage(LANE_USAGE)),
             Some("finish") => lane_finish::finish(&root, &located, a),
             Some("reopen") => lane_finish::reopen(&root, &located, a),
-            _ => Err(Failure::usage(
-                "usage: vivac lane finish [<lane>] [--keep <id>]... [--yes <code>]\n       \
-                 vivac lane reopen [<lane>]",
-            )),
+            Some("review") => lane_review::review(&root, &located, a),
+            _ => Err(Failure::usage(LANE_USAGE)),
         };
     }
     // `relocate` moves data outright rather than updating or undoing a

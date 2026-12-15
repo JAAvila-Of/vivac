@@ -19,6 +19,9 @@ pub(crate) enum Unsaved {
         /// Commits reachable from a branch and from no remote branch; `None`
         /// when the repository has no remote to count against.
         unpushed: Option<usize>,
+        /// A stash exists: changes kept aside that no branch and no remote
+        /// holds, so neither `status` nor the count above sees them.
+        stashed: bool,
     },
     /// Git could not be asked, so nothing can be said about it.
     Unknown,
@@ -83,8 +86,8 @@ fn output_within(command: &mut Command, limit: Duration) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-/// What a repository holds that no other copy has, in git's own terms.
-/// Stashes are not reported; what git ignores is [`ignored`]'s.
+/// What a repository holds that no other copy has, in git's own terms,
+/// stashes included; what git ignores is [`ignored`]'s.
 pub(crate) fn unsaved(repo: &Path) -> Unsaved {
     let Some(status) = git_output(repo, &["status", "--porcelain", "--untracked-files=all"]) else {
         return Unsaved::Unknown;
@@ -114,12 +117,17 @@ pub(crate) fn unsaved(repo: &Path) -> Unsaved {
         };
         Some(count)
     };
-    if !uncommitted && unpushed == Some(0) {
+    let Some(stashes) = git_output(repo, &["stash", "list"]) else {
+        return Unsaved::Unknown;
+    };
+    let stashed = !stashes.trim().is_empty();
+    if !uncommitted && unpushed == Some(0) && !stashed {
         Unsaved::Clean
     } else {
         Unsaved::Work {
             uncommitted,
             unpushed,
+            stashed,
         }
     }
 }
@@ -213,7 +221,8 @@ pub(crate) fn ignored(repo: &Path, skip: Option<&str>) -> Ignored {
 /// holds one of them is looked into instead of named; a repository nobody
 /// declared comes back apart, so its own state can be asked. The folder's
 /// own `.vivac` and symbolic links are left out: deleting a link loses
-/// nothing it points at. Nothing here starts `git`.
+/// nothing it points at. A folder with no file in it at any depth is left
+/// out too: deleting it loses nothing. Nothing here starts `git`.
 pub(crate) fn outside(dir: &Path, held: &[PathBuf]) -> (Vec<String>, Vec<PathBuf>) {
     // One spelling for both sides, so a worktree whose path git wrote with
     // other separators or case still matches the entry that holds it.
@@ -259,10 +268,25 @@ fn walk_outside(
             walk_outside(&path, &format!("{prefix}{name}/"), held, names, undeclared);
         } else if path.join(".git").exists() {
             undeclared.push(path);
-        } else {
+        } else if holds_a_file(&path) {
             names.push(format!("{prefix}{name}/"));
         }
     }
+}
+
+/// Whether deleting `dir` would lose a file: true at the first one found at
+/// any depth, so a large folder stops early. A symbolic link is not one, the
+/// same as above, and a folder that cannot be read counts as holding one:
+/// what could not be looked at is never called empty.
+fn holds_a_file(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return true;
+    };
+    entries.flatten().any(|entry| match entry.file_type() {
+        Ok(kind) if kind.is_symlink() => false,
+        Ok(kind) if kind.is_dir() => holds_a_file(&entry.path()),
+        _ => true,
+    })
 }
 
 /// The roots of the repository's linked worktrees that still exist, read
@@ -357,7 +381,8 @@ mod tests {
             unsaved(&repo),
             Unsaved::Work {
                 uncommitted: true,
-                unpushed: Some(0)
+                unpushed: Some(0),
+                stashed: false
             }
         );
     }
@@ -387,7 +412,8 @@ mod tests {
             unsaved(&repo),
             Unsaved::Work {
                 uncommitted: false,
-                unpushed: Some(2)
+                unpushed: Some(2),
+                stashed: false
             }
         );
     }
@@ -416,7 +442,8 @@ mod tests {
             unsaved(&repo),
             Unsaved::Work {
                 uncommitted: false,
-                unpushed: Some(1)
+                unpushed: Some(1),
+                stashed: false
             }
         );
     }
@@ -431,7 +458,34 @@ mod tests {
             unsaved(&repo),
             Unsaved::Work {
                 uncommitted: true,
-                unpushed: Some(0)
+                unpushed: Some(0),
+                stashed: false
+            }
+        );
+    }
+
+    #[test]
+    fn a_stash_is_reported_though_status_and_branches_say_nothing() {
+        let root = temp_dir("stash");
+        let repo = pushed_repo(&root);
+        std::fs::write(repo.join("f.txt"), "changed").unwrap();
+        git(
+            &repo,
+            &[
+                "-c",
+                "user.email=t@example.com",
+                "-c",
+                "user.name=t",
+                "stash",
+                "-q",
+            ],
+        );
+        assert_eq!(
+            unsaved(&repo),
+            Unsaved::Work {
+                uncommitted: false,
+                unpushed: Some(0),
+                stashed: true
             }
         );
     }
@@ -445,7 +499,8 @@ mod tests {
             unsaved(&repo),
             Unsaved::Work {
                 uncommitted: false,
-                unpushed: None
+                unpushed: None,
+                stashed: false
             }
         );
     }
@@ -538,6 +593,29 @@ mod tests {
         );
         assert_eq!(undeclared.len(), 1);
         assert!(undeclared[0].ends_with("Other"), "{undeclared:?}");
+    }
+
+    #[test]
+    fn an_empty_folder_tree_outside_is_not_named() {
+        let root = temp_dir("outside-empty");
+        std::fs::create_dir_all(root.join(".claude").join("skills")).unwrap();
+
+        let (names, undeclared) = outside(&root, &[]);
+
+        assert!(names.is_empty(), "{names:?}");
+        assert!(undeclared.is_empty(), "{undeclared:?}");
+    }
+
+    #[test]
+    fn a_folder_with_one_file_deep_inside_is_named() {
+        let root = temp_dir("outside-deep");
+        let deep = root.join("docs").join("a").join("b");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("note.txt"), "n").unwrap();
+
+        let (names, _) = outside(&root, &[]);
+
+        assert_eq!(names, vec!["docs/".to_string()]);
     }
 
     #[test]

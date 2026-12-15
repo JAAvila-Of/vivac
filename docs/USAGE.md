@@ -300,6 +300,7 @@ vivac lane finish                       the list of what would close; writes not
 vivac lane finish --keep <id>           the same, leaving that node open; repeatable
 vivac lane finish <lane> --yes <code>   close exactly that list, with the same --keeps
 vivac lane reopen <lane>                put back what that finish closed
+vivac lane review                       quiet lanes: which can be finished, what holds the rest
 ```
 
 The agent runs it when the person says a lane is finished: the list first,

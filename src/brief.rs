@@ -1184,7 +1184,7 @@ pub(crate) fn gone_lane_ids(root: &Path) -> Option<Vec<String>> {
 /// this far: nothing reaches the registry until there is at least one
 /// lane with a stack and a `seq_wrote` newer than this one's own
 /// (`f623`).
-fn other_lanes<'t>(a: &'t Tree, root: &Path) -> Vec<LaneFocus<'t>> {
+fn other_lanes<'t>(a: &'t Tree, gone: &GoneLanes) -> Vec<LaneFocus<'t>> {
     let here = a.lane();
     let own_seq = a.lanes.get(here).map(|s| s.seq_wrote).unwrap_or(0);
     let mut rows: Vec<LaneFocus> = lanes_with_a_stack(a)
@@ -1194,7 +1194,7 @@ fn other_lanes<'t>(a: &'t Tree, root: &Path) -> Vec<LaneFocus<'t>> {
     if rows.is_empty() {
         return rows;
     }
-    let Some(gone) = gone_lane_ids(root) else {
+    let Some(gone) = gone.get() else {
         // Nothing to check a folder against: a lane this cannot vouch for
         // as still there does not get shown as one that is.
         return Vec::new();
@@ -1202,6 +1202,48 @@ fn other_lanes<'t>(a: &'t Tree, root: &Path) -> Vec<LaneFocus<'t>> {
     rows.retain(|r| !gone.iter().any(|g| g == r.id));
     rows.sort_by(|x, y| y.seq.cmp(&x.seq).then_with(|| x.id.cmp(y.id)));
     rows
+}
+
+/// [`gone_lane_ids`], read at most once per brief and only when a section
+/// asks: QUIET LANES and OTHER LANES both need it, and each asks only when
+/// it has a lane to check (`f623`).
+struct GoneLanes<'r> {
+    root: &'r Path,
+    read: std::cell::OnceCell<Option<Vec<String>>>,
+}
+
+impl<'r> GoneLanes<'r> {
+    fn new(root: &'r Path) -> Self {
+        GoneLanes {
+            root,
+            read: std::cell::OnceCell::new(),
+        }
+    }
+
+    fn get(&self) -> Option<&[String]> {
+        self.read
+            .get_or_init(|| gone_lane_ids(self.root))
+            .as_deref()
+    }
+}
+
+/// The brief's line for quiet lanes, or nothing when there are none. The
+/// registry is read only when the tree has another lane that could be
+/// quiet, the same care `other_lanes` takes (`f623`).
+fn quiet_lanes_block(a: &Tree, root: &Path, now: &str, gone: &GoneLanes) -> Vec<String> {
+    let own = crate::lane_review::own_lane(root);
+    if !a
+        .lanes
+        .iter()
+        .any(|(id, s)| *id != own && s.finished.is_none())
+    {
+        return Vec::new();
+    }
+    let quiet = crate::lane_review::quiet_lanes(a, &own, now, gone.get().unwrap_or_default());
+    if quiet.is_empty() {
+        return Vec::new();
+    }
+    vec![crate::lane_review::brief_line(quiet.len())]
 }
 
 const OTHER_LANES_TITLE: &str = "OTHER LANES since you last wrote here";
@@ -1912,13 +1954,23 @@ pub fn to_text(
         "vivac flagged",
     ));
 
+    let gone = GoneLanes::new(root);
+    // 10b. Lanes nobody has worked in for a while (`d4503`): a count read
+    // from the tree and the registry, never from git, and the command that
+    // asks git about each one.
+    s.push(Section::loose_with(
+        quiet_lanes_block(a, root, &today, &gone),
+        "QUIET LANES",
+        "vivac lane review",
+    ));
+
     // 11. OTHER LANES (`t594` §5.3): the last section of the brief, so the
     // budget trims it first (`emit`'s own search runs from the bottom).
     // Decided here, ahead of `emit`, rather than by that same generic
     // clearing: every other truncable section vanishes whole when the
     // budget will not have it, and this one is not allowed to -- falling
     // in silence would be worse than not being there at all.
-    let other = other_lanes(a, root);
+    let other = other_lanes(a, &gone);
     if !other.is_empty() {
         let full = heading(OTHER_LANES_TITLE, other_lanes_rows(a, &other));
         let full_tokens: usize = full.iter().map(|l| tokens(l) + 1).sum();
