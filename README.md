@@ -386,6 +386,7 @@ tools twice. [Which to choose](docs/SETUP.md#project-setup-or-user-setup) ·
 | **You open a session inside a worktree** | nothing | It becomes a lane of its own the first time something writes from it |
 | **An agent creates a worktree** from a session opened elsewhere | nothing | It is a site of the session's lane, not a lane. Its files get the norms of the repository it came from, the brief lists it, and `vivac reconcile` says what changed in it. Delete it and the site is gone |
 | **You finished the work in a lane** | tell the agent; it runs `vivac lane finish`, shows you the list, then `--yes <code>` | Its open work closes with the lane. The list first names any norm that stops reaching sessions with it, and what deleting the folder would lose, in git and outside it. Work that outlives the folder stays open with `--keep <id>`. Then the folder can go. `vivac lane reopen` undoes it |
+| **Lanes you stopped working in** | the brief counts lanes quiet for 30 days; `vivac lane review` | One line per lane: ready to finish because deleting its folder loses nothing, or what holds it. Reads git, writes nothing, and never finishes a lane for you. |
 | **The tree should live in another folder** | `vivac relocate <destination>` | The folder it leaves becomes one of its lanes |
 | **Several products** | `vivac init` in each | One tree each. `vivac find "<text>" --everywhere` searches them all, and `vivac web` shows them all |
 | **Which lanes exist, and what each is on** | `vivac stack --lanes` | |

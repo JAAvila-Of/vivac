@@ -254,6 +254,35 @@ with their reason and date, and leaves alone anything someone changed since.
 
 The folder that holds the tree cannot be finished: the tree lives there.
 
+### Review quiet lanes
+
+```sh
+vivac lane review
+```
+
+asks git about every lane nobody has opened a session in or written to for 30
+days, and about every lane whose folder is gone, and gives each one line as it
+answers, the quietest first:
+
+```
+  gone      old-spike      quiet 90 days · 3 open      vivac lane finish old-spike
+  ready     add-api        quiet 41 days · 0 open      vivac lane finish add-api
+  holding   fix-report     quiet 62 days · 12 open · outside git: inventory/
+```
+
+**ready** means deleting the folder would lose nothing: no uncommitted
+changes, no commits on no remote, nothing git ignores but build folders, and
+nothing outside its repositories. **holding** says what would be lost, counting
+repositories and worktrees rather than commits, since worktrees of one
+repository share theirs. A repository with no remote, or one git did not
+answer about, holds the lane too: what could not be checked is never called
+safe. Open work never holds a lane on its own. Finishing closes it as *closed
+with its lane*, which says it stopped there, not that it was done.
+
+It writes nothing and never finishes anything. A lane it calls ready still
+goes through `vivac lane finish <lane>`, whose list and code are what `--yes`
+confirms. Like that list, it shows names, never sizes or contents.
+
 ### Move a tree
 
 ```sh

@@ -1208,10 +1208,7 @@ fn other_lanes<'t>(a: &'t Tree, root: &Path) -> Vec<LaneFocus<'t>> {
 /// registry is read only when the tree has another lane that could be
 /// quiet, the same care `other_lanes` takes (`f623`).
 fn quiet_lanes_block(a: &Tree, root: &Path, now: &str) -> Vec<String> {
-    let own = crate::lane::read(&root.join(crate::store::DIR))
-        .ok()
-        .flatten()
-        .map_or_else(|| crate::lane::MAIN.to_string(), |l| l.id);
+    let own = crate::lane_review::own_lane(root);
     if !a
         .lanes
         .iter()
