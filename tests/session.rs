@@ -2570,6 +2570,14 @@ fn artifact_delivery_guidance_survives_a_tiny_budget_without_capturing_files() {
         assert!(block.contains("Custody is not human approval."), "{block}");
         let words = block.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(words.contains("visual/interactive previews"), "{block}");
+        assert!(
+            words.contains("even if another artifact tool is offered"),
+            "{block}"
+        );
+        assert!(
+            words.contains("only when asked to publish or share"),
+            "{block}"
+        );
         assert!(words.contains("what they do and their producer"), "{block}");
         assert!(words.contains("explicit delivery selection"), "{block}");
         if let Some(full_block) = &full_block {
