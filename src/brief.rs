@@ -1204,6 +1204,29 @@ fn other_lanes<'t>(a: &'t Tree, root: &Path) -> Vec<LaneFocus<'t>> {
     rows
 }
 
+/// The brief's line for quiet lanes, or nothing when there are none. The
+/// registry is read only when the tree has another lane that could be
+/// quiet, the same care `other_lanes` takes (`f623`).
+fn quiet_lanes_block(a: &Tree, root: &Path, now: &str) -> Vec<String> {
+    let own = crate::lane::read(&root.join(crate::store::DIR))
+        .ok()
+        .flatten()
+        .map_or_else(|| crate::lane::MAIN.to_string(), |l| l.id);
+    if !a
+        .lanes
+        .iter()
+        .any(|(id, s)| *id != own && s.finished.is_none())
+    {
+        return Vec::new();
+    }
+    let gone = gone_lane_ids(root).unwrap_or_default();
+    let quiet = crate::lane_review::quiet_lanes(a, &own, now, &gone);
+    if quiet.is_empty() {
+        return Vec::new();
+    }
+    vec![crate::lane_review::brief_line(quiet.len())]
+}
+
 const OTHER_LANES_TITLE: &str = "OTHER LANES since you last wrote here";
 
 /// OTHER LANES's own rows: three spaces, the lane, three spaces, its
@@ -1910,6 +1933,15 @@ pub fn to_text(
         heading("UNTOUCHED FOR A WHILE", stale_ones),
         "UNTOUCHED FOR A WHILE",
         "vivac flagged",
+    ));
+
+    // 10b. Lanes nobody has worked in for a while (`d4503`): a count read
+    // from the tree and the registry, never from git, and the command that
+    // asks git about each one.
+    s.push(Section::loose_with(
+        quiet_lanes_block(a, root, &today),
+        "QUIET LANES",
+        "vivac lane review",
     ));
 
     // 11. OTHER LANES (`t594` §5.3): the last section of the brief, so the

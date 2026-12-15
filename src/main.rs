@@ -42,6 +42,7 @@ mod import;
 mod index;
 mod lane;
 mod lane_finish;
+mod lane_review;
 #[cfg(all(target_os = "linux", feature = "team"))]
 #[path = "device_keys/linux_admission_storage.rs"]
 #[allow(

@@ -280,7 +280,7 @@ across the origin, destination and registry.
 
 ## What you see
 
-Five surfaces, and each one exists because something happened that you would
+Six surfaces, and each one exists because something happened that you would
 otherwise have found out about later.
 
 **The header** names the lane you are in, on every brief.
@@ -341,6 +341,18 @@ window is still open.
 
 **`vivac why <id>`** says where each node was born: the lane, the repository
 and the branch. When that branch is not the one you are on now, it says so.
+
+**`N lanes quiet for 30 days or more`** is one line, for lanes nobody has opened
+a session in or written to for that long, and for lanes whose folder is gone. A
+finished lane and the folder that holds the tree are never counted. The work in
+a folder usually ends somewhere vivac cannot see, a deploy or a merge on another
+remote, so the tree never hears of it and the folder stays on disk. The line is
+read from the tree alone and never asks git, which keeps the brief fast. What
+each of those lanes would lose is the job of the command it points at:
+
+```sh
+vivac lane review
+```
 
 ## What it does not do
 
