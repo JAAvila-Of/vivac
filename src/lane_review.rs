@@ -21,35 +21,40 @@ pub(crate) fn own_lane(root: &Path) -> String {
         .map_or_else(|| crate::lane::MAIN.to_string(), |l| l.id)
 }
 
-/// A lane that has gone quiet: no session started and nothing captured in
-/// it for [`DORMANT_DAYS`] days, or one whose folder is gone.
+/// A lane that has gone quiet: no session started, nothing captured and no
+/// declaration or reopening in it for [`DORMANT_DAYS`] days, or one whose
+/// folder is gone.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct QuietLane {
     pub id: String,
-    /// Days since its last session start or capture; `None` when it has
-    /// recorded neither.
+    /// Days since its last session start, capture, declaration or reopening;
+    /// `None` when it has recorded none of them.
     pub days: Option<i64>,
     /// The registry no longer finds its folder.
     pub gone: bool,
 }
 
 /// The quiet lanes of `tree`, the longest quiet first, and before all of
-/// them those that never started a session or captured anything. `own` is
-/// the lane of the folder that holds the tree, which cannot be finished and
-/// so is never listed; a finished lane is never listed either. `gone` names the lanes whose folder is missing,
-/// listed whatever their days.
+/// them those that recorded none of those instants. `own` is the lane of
+/// the folder that holds the tree, which cannot be finished and so is never
+/// listed; a finished lane is never listed either. `gone` names the lanes
+/// whose folder is missing, listed whatever their days.
 pub(crate) fn quiet_lanes(tree: &Tree, own: &str, now: &str, gone: &[String]) -> Vec<QuietLane> {
     let mut quiet: Vec<QuietLane> = tree
         .lanes
         .iter()
         .filter(|(id, state)| id.as_str() != own && state.finished.is_none())
         .filter_map(|(id, state)| {
-            // The later of the two instants is what counts, so the smaller count.
-            let days = [&state.last_session_start, &state.last_capture]
-                .into_iter()
-                .flatten()
-                .filter_map(|at| crate::clock::days_between(at, now))
-                .min();
+            // The latest instant is what counts, so the smallest count.
+            let days = [
+                &state.last_session_start,
+                &state.last_capture,
+                &state.last_opened,
+            ]
+            .into_iter()
+            .flatten()
+            .filter_map(|at| crate::clock::days_between(at, now))
+            .min();
             let gone = gone.iter().any(|g| g == id);
             let quiet = days.is_none_or(|d| d >= DORMANT_DAYS as i64);
             (gone || quiet).then(|| QuietLane {
@@ -104,6 +109,7 @@ pub(crate) fn verdict(losses: &Losses) -> Verdict {
             }
         )
     });
+    let stashed = count(&|l| matches!(l.unsaved, Unsaved::Work { stashed: true, .. }));
     let unpushed =
         count(&|l| matches!(l.unsaved, Unsaved::Work { unpushed: Some(n), .. } if n > 0));
     let no_remote = count(&|l| matches!(l.unsaved, Unsaved::Work { unpushed: None, .. }));
@@ -127,6 +133,7 @@ pub(crate) fn verdict(losses: &Losses) -> Verdict {
     let mut parts = Vec::new();
     for (k, words) in [
         (uncommitted, "uncommitted changes in"),
+        (stashed, "stashed changes in"),
         (unpushed, "commits on no remote in"),
         (no_remote, "no remote in"),
         (unknown, "git did not answer in"),
@@ -204,7 +211,10 @@ pub fn review(root: &Path, located: &Located, a: &Args) -> Result<i32, Failure> 
         let open = crate::lane_finish::choose(&ctx, &q.id, &[])?.close.len();
         let verdict = match folder {
             Some(dir) => verdict(&crate::lane_finish::losses_in(tree, &q.id, dir)),
-            None => Verdict::Gone,
+            None if q.gone => Verdict::Gone,
+            // The registry never recorded a folder for it on this machine:
+            // nothing says it is gone, so nothing says it is safe either.
+            None => Verdict::Holding(vec!["its folder is not known here".to_string()]),
         };
         let quiet = match q.days {
             None => "no recorded activity".to_string(),
@@ -277,6 +287,7 @@ mod tests {
         Unsaved::Work {
             uncommitted,
             unpushed,
+            stashed: false,
         }
     }
 
@@ -310,6 +321,26 @@ mod tests {
                 "uncommitted changes in 1 repo".to_string(),
                 "commits on no remote in 3 repos".to_string(),
             ])
+        );
+    }
+
+    #[test]
+    fn a_stash_holds_the_lane() {
+        let losses = Losses {
+            repos: vec![loss(
+                Unsaved::Work {
+                    uncommitted: false,
+                    unpushed: Some(0),
+                    stashed: true,
+                },
+                built(0),
+            )],
+            outside: Vec::new(),
+        };
+
+        assert_eq!(
+            verdict(&losses),
+            Verdict::Holding(vec!["stashed changes in 1 repo".to_string()])
         );
     }
 
@@ -422,6 +453,21 @@ mod tests {
 
         assert_eq!(ids(&quiet), vec!["never", "older", "old"]);
         assert_eq!(quiet[0].days, None);
+    }
+
+    #[test]
+    fn a_lane_joined_or_reopened_a_day_ago_is_not_quiet() {
+        let joined = LaneState {
+            last_opened: Some("2027-03-30T12:00:00Z".to_string()),
+            ..LaneState::default()
+        };
+        let reopened = LaneState {
+            last_opened: Some("2027-03-30T12:00:00Z".to_string()),
+            ..started("2026-01-01T12:00:00Z")
+        };
+        let tree = with(&[("joined", joined), ("reopened", reopened)]);
+
+        assert!(quiet_lanes(&tree, "main", NOW, &[]).is_empty());
     }
 
     #[test]

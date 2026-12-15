@@ -208,8 +208,8 @@ goals, findings and assumptions born in that lane. It also lists what stays
 open because its work goes on in another lane: a node with open work below it
 that another lane started, or one on the stack of a lane that is not finished.
 Then it names what deleting the folder would lose, for each of the lane's
-repositories and their worktrees: changes not committed and commits on no
-remote. It also names what git does not keep: the paths each repository
+repositories and their worktrees: changes not committed, stashes, and commits
+on no remote. It also names what git does not keep: the paths each repository
 ignores, and the files and folders the lane's folder holds outside every
 repository. Folders a build makes again, such as `bin`, `obj` or
 `node_modules`, are counted rather than named, and a folder with no file in
@@ -260,9 +260,9 @@ The folder that holds the tree cannot be finished: the tree lives there.
 vivac lane review
 ```
 
-asks git about every lane nobody has opened a session in or written to for 30
-days, and about every lane whose folder is gone, and gives each one line as it
-answers, the quietest first:
+asks git about every lane nobody has opened a session in, written to, joined
+or reopened for 30 days, and about every lane whose folder is gone, and gives
+each one line as it answers, the quietest first:
 
 ```
   gone      old-spike      quiet 90 days · 3 open      vivac lane finish old-spike
@@ -271,12 +271,12 @@ answers, the quietest first:
 ```
 
 **ready** means deleting the folder would lose nothing: no uncommitted
-changes, no commits on no remote, nothing git ignores but build folders, and
-nothing outside its repositories. **holding** says what would be lost, counting
+changes, no stash, no commits on no remote, nothing git ignores but build
+folders, and nothing outside its repositories. **holding** says what would be lost, counting
 repositories and worktrees rather than commits, since worktrees of one
 repository share theirs. A repository with no remote, or one git did not
-answer about, holds the lane too: what could not be checked is never called
-safe. Open work never holds a lane on its own. Finishing closes it as *closed
+answer about, holds the lane too, and so does a lane whose folder this
+machine never recorded: what could not be checked is never called safe. Open work never holds a lane on its own. Finishing closes it as *closed
 with its lane*, which says it stopped there, not that it was done.
 
 It writes nothing and never finishes anything. A lane it calls ready still

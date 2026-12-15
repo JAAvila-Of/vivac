@@ -3549,6 +3549,9 @@ started
 starting
 starts
 startup
+stash
+stashed
+stashes
 stat
 state
 statement

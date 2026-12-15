@@ -546,6 +546,10 @@ pub struct LaneState {
     pub finished: Option<String>,
     /// The node ids that last `lane.finished` closed with the lane.
     pub finished_nodes: Vec<String>,
+    /// The `ts` of this lane's last `lane.declared` or `lane.reopened`:
+    /// when its folder came into the tree, or came back. A lane is never
+    /// quiet for longer than it has been there.
+    pub last_opened: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -1174,6 +1178,7 @@ impl Tree {
                 let s = ensure_lane(&mut self.lanes, lane);
                 s.name = name.clone();
                 s.repos = repos.clone();
+                s.last_opened = Some(ts.to_string());
             }
             // Only ever written for `main` (`d597`), and this is the only
             // thing that sets it.
@@ -1197,6 +1202,7 @@ impl Tree {
                 let s = ensure_lane(&mut self.lanes, reopened);
                 s.finished = None;
                 s.finished_nodes.clear();
+                s.last_opened = Some(ts.to_string());
             }
             Body::WhereChanged { repos } => {
                 // Touches the lane the same way `LaneDeclared` does, purely
@@ -2262,6 +2268,43 @@ mod tests {
     /// deliberately ignores them (§4.3) and that exclusion is right for the
     /// stop and wrong for this: "did that lane write after I did?" counts
     /// any event at all.
+    #[test]
+    fn a_declared_lane_and_one_reopened_from_elsewhere_are_both_opened() {
+        let mut t = Tree::default();
+        t.apply(
+            1,
+            "2026-12-01T10:00:00Z",
+            "b",
+            &Body::LaneDeclared {
+                lane: "b".to_string(),
+                name: "docs".to_string(),
+                repos: vec![],
+            },
+        );
+        assert_eq!(
+            t.lanes["b"].last_opened.as_deref(),
+            Some("2026-12-01T10:00:00Z")
+        );
+
+        t.apply(
+            2,
+            "2026-12-15T10:00:00Z",
+            "main",
+            &Body::LaneReopened {
+                lane: "b".to_string(),
+            },
+        );
+        assert_eq!(
+            t.lanes["b"].last_opened.as_deref(),
+            Some("2026-12-15T10:00:00Z"),
+            "the lane the event names, not the one that wrote it"
+        );
+        assert_eq!(
+            t.lanes.get("main").and_then(|s| s.last_opened.clone()),
+            None
+        );
+    }
+
     #[test]
     fn every_event_moves_its_lanes_last_write() {
         let mut t = Tree::default();

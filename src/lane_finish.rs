@@ -596,10 +596,14 @@ fn loss_text(unsaved: &Unsaved) -> String {
         Unsaved::Work {
             uncommitted,
             unpushed,
+            stashed,
         } => {
             let mut parts = Vec::new();
             if *uncommitted {
                 parts.push("uncommitted changes".to_string());
+            }
+            if *stashed {
+                parts.push("stashed changes".to_string());
             }
             match unpushed {
                 None => parts.push("no remote to compare its commits with".to_string()),

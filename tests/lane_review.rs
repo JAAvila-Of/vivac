@@ -290,3 +290,49 @@ fn now_is_refused_where_nothing_reads_it() {
 
     assert_eq!(code, 2, "{out}");
 }
+
+#[test]
+fn a_lane_this_machine_has_no_folder_for_holds_and_is_not_gone() {
+    let t = tree("lr-unknown");
+    let b = lane(&t, "lr-unknown-lane", "docs", |dir| {
+        repo(&dir.join("Web"));
+    });
+    let file = t.global_home().join("projects");
+    let mut v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    for entry in v["projects"].as_object_mut().unwrap().values_mut() {
+        entry["lanes"].as_object_mut().unwrap().clear();
+    }
+    std::fs::write(&file, serde_json::to_string(&v).unwrap()).unwrap();
+
+    let out = t.ok(&["lane", "review", "--now", LATER]);
+    let line = line_of(&out, "docs");
+
+    assert!(line.trim_start().starts_with("holding"), "{out}");
+    assert!(line.contains("its folder is not known here"), "{out}");
+    assert!(!line.contains("vivac lane finish"), "{out}");
+    assert!(b.0.exists());
+}
+
+#[test]
+fn a_lane_just_joined_is_not_quiet() {
+    let t = tree("lr-joined");
+    let b = Sandbox::new_empty_in("lr-joined-lane", t.global_home());
+    b.ok(&[
+        "init",
+        "--yes",
+        "--join",
+        t.0.to_str().unwrap(),
+        "--lane-name",
+        "docs",
+    ]);
+
+    let out = t.ok(&["lane", "review"]);
+    let brief = t.ok(&["brief"]);
+
+    assert!(
+        out.contains("No lane has been quiet for 30 days or more."),
+        "{out}"
+    );
+    assert!(!brief.contains("quiet for"), "{brief}");
+}
