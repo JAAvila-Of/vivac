@@ -212,7 +212,8 @@ repositories and their worktrees: changes not committed and commits on no
 remote. It also names what git does not keep: the paths each repository
 ignores, and the files and folders the lane's folder holds outside every
 repository. Folders a build makes again, such as `bin`, `obj` or
-`node_modules`, are counted rather than named. Only names are shown, never
+`node_modules`, are counted rather than named, and a folder with no file in
+it is left out, since deleting it loses nothing. Only names are shown, never
 sizes or contents. That warns and never blocks.
 
 Being born in a lane does not make work the lane's own. A finding about the

@@ -494,6 +494,21 @@ fn a_lane_with_nothing_open_still_finishes() {
 }
 
 #[test]
+fn an_empty_folder_is_not_listed_as_lost() {
+    let t = tree("lf-empty-folder");
+    let b = lane(&t, "lf-empty-folder-lane", "docs", |dir| {
+        std::fs::create_dir_all(dir.join(".claude").join("skills")).unwrap();
+        std::fs::create_dir_all(dir.join("outputs")).unwrap();
+        std::fs::write(dir.join("outputs").join("r.txt"), "r").unwrap();
+    });
+
+    let list = b.ok(&["lane", "finish"]);
+
+    assert!(says(&list, "outputs/"), "{list}");
+    assert!(!list.contains(".claude"), "{list}");
+}
+
+#[test]
 fn finish_outside_a_tree_writes_nothing() {
     let s = Sandbox::new_empty("lf-outside");
     let (out, code) = s.run(&["lane", "finish"]);
