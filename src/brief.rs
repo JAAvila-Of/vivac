@@ -2007,16 +2007,13 @@ pub fn to_text(
         guidance.push(Section::fixed(heading(
             "ARTIFACT DELIVERIES",
             [
-                "Use vivac-artifacts for visual/interactive previews unless asked",
-                "otherwise.",
-                "Prefer self-contained HTML/CSS/JS without a backend; query installed",
-                "support, including SQLite.",
-                "Retain complete revisions with what they do and their producer. Continue",
-                "known identities. Return filename, description and exact revision reference.",
-                "Reports, docs, JSON, SQL, code and config need explicit delivery",
-                "selection. Skip drafts/unselected files; report unsupported or refused",
-                "custody.",
-                "Custody is not human approval.",
+                "Use vivac-artifacts for visual/interactive previews even if another",
+                "artifact tool is offered; use that one only when asked to publish or share.",
+                "Prefer self-contained HTML/CSS/JS, no backend; query installed support,",
+                "SQLite too. Retain complete revisions with what they do and their producer.",
+                "Continue known identities; return filename, description, revision reference.",
+                "Other files need explicit delivery selection; skip drafts. Report",
+                "unsupported or refused custody. Custody is not human approval.",
             ]
             .iter()
             .map(|line| format!("  {line}"))
