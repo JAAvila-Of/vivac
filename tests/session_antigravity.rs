@@ -356,7 +356,7 @@ fn prompt_on_the_first_call_of_a_turn_hands_over_what_there_is_to_say() {
     assert!(stderr.is_empty(), "{stderr}");
     let text = injected(&stdout);
     assert!(
-        text.contains("Another session is working in this lane"),
+        text.contains("Another session ran a hook in this lane"),
         "{text}"
     );
     // The app never shows this text to the person, so it asks the model to.

@@ -283,7 +283,7 @@ fn start_with_unreadable_input_is_rejected_by_name_in_plain_text() {
 
 #[test]
 fn a_collision_tells_each_of_the_two_sessions_once_in_plain_text() {
-    let notice = "Another session is working in this lane";
+    let notice = "Another session ran a hook in this lane";
     let w = Workspace::new("prompt-collision");
     let (first_opening, _, code) = w.start("first");
     assert_eq!(code, 0);

@@ -95,7 +95,7 @@ anything is written.
 
 | File | What it gets |
 |---|---|
-| `.claude/settings.json` | `SessionStart` and `SubagentStart` run `vivac session start --hook --context claude-fallback`, which delivers the opening only when the module did not; `UserPromptSubmit` runs `vivac session guard --hook` to report an unverified opening receipt without blocking work, then `vivac session prompt --hook` for custody, capture reminders and the norms of work your message names; `PreToolUse` on `Read`, `Write`, `Edit`, `MultiEdit` and `NotebookEdit` runs `vivac session tool --hook` for the norms of the file; `Stop` runs `vivac session end --hook` |
+| `.claude/settings.json` | `SessionStart` and `SubagentStart` run `vivac session start --hook --context claude-fallback`, which delivers the opening only when the module did not; `UserPromptSubmit` runs `vivac session guard --hook` to report an unverified opening receipt without blocking work, then `vivac session prompt --hook` for custody, capture reminders and the norms of work your message names; `PreToolUse` on `Read`, `Write`, `Edit`, `MultiEdit` and `NotebookEdit` runs `vivac session tool --hook` for the norms of the file; `Stop` runs `vivac session end --hook`; `SessionEnd` runs `vivac session ended --hook`, so the lane stops counting a session as soon as Claude Code closes it |
 | `.claude/skills/vivac-opening/` | the experimental opening module: `.claude-plugin/plugin.json`, `hooks/hooks.json`, `hooks/register.mjs`, and an ownership receipt, `.vivac-owned.json` |
 | `.mcp.json` | the server, which runs `vivac mcp` |
 | `.claude/skills/vivac-migrate/` | the skill an agent follows to bring another record into the tree — see [Migrating](MIGRATING.md) |

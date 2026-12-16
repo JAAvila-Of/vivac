@@ -1328,6 +1328,7 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
                     matches!(a.opt("context"), Some("antigravity" | "opencode"))
                 }
                 Some("tool") => a.opt("context") == Some("opencode"),
+                Some("ended") => a.opt("context") == Some("opencode"),
                 _ => false,
             })
     {
@@ -1362,6 +1363,15 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
         return Err(Failure::usage(
             "--dry-run goes with session end, without --hook: it shows what closing would do.",
         ));
+    }
+    // `session ended` reads no tree and writes only the store: the harness says
+    // a session is over, and that is all it does.
+    if cmd == "session" && a.positional(0) == Some("ended") {
+        if !a.has("hook") {
+            return Err(Failure::usage("session ended requires --hook."));
+        }
+        session::ended(a.opt("context"));
+        return Ok(0);
     }
     if cmd == "session" && a.positional(0) == Some("guard") {
         if !a.has("hook") {

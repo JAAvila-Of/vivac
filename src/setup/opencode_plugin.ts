@@ -20,7 +20,7 @@ const TURN_ENDS = new Set([
 ])
 
 // What the binary prints, or undefined when it could not be run at all.
-function vivac(command: "start" | "prompt" | "tool" | "end", payload: object): Promise<string | undefined> {
+function vivac(command: "start" | "prompt" | "tool" | "end" | "ended", payload: object): Promise<string | undefined> {
   return new Promise((resolve) => {
     let out = ""
     let settled = false
@@ -112,6 +112,12 @@ export default Plugin.define({
         const sessionID: string | undefined = event?.data?.sessionID
         const known = sessionID ? sessions.get(sessionID) : undefined
         if (!sessionID || !known) continue
+        // Unmeasured: the name comes from the OpenCode binary. Without it the 30-minute rule applies.
+        if (event.type === "session.deleted") {
+          sessions.delete(sessionID)
+          if (!(await known).child) void vivac("ended", { sessionID })
+          continue
+        }
         if (TURN_ENDS.has(event.type)) {
           const s = await known
           if (s.child) continue

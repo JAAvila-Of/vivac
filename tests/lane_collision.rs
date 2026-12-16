@@ -12,9 +12,9 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
 const BIN: &str = env!("CARGO_BIN_EXE_vivac");
-const NOTICE: &str = "  Another session is working in this lane (seen 10 min ago): stack and focus are shared. Start each agent in its own worktree to keep them apart.";
+const NOTICE: &str = "  Another session ran a hook in this lane 10 min ago: stack and focus are shared. If it is still open, start each agent in its own worktree to keep them apart.";
 /// What the person sees in Claude Code and Codex, as the hook's `systemMessage` (`d4243`).
-const SHOWN: &str = "vivac: another session worked in this lane 10 min ago and shares its stack and focus. Start each agent in its own worktree to keep them apart.";
+const SHOWN: &str = "vivac: another session ran a hook in this lane 10 min ago and shares its stack and focus. If it is still open, start each agent in its own worktree to keep them apart.";
 
 fn unique(name: &str) -> PathBuf {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -123,22 +123,35 @@ impl Fixture {
     /// Starts `session` from `dir`, which keeps its folder, gives it one
     /// turn, then sets the modified time of the file it kept to `age` ago.
     fn plant(&self, session: &str, dir: &Path, age: Duration) {
-        self.plant_session(session, dir, age, true);
+        self.plant_session(session, dir, age, true, None);
+    }
+
+    /// [`Fixture::plant`] with the transcript path the harness puts in every
+    /// payload of the session.
+    fn plant_with_transcript(&self, session: &str, dir: &Path, age: Duration, record: &Path) {
+        self.plant_session(session, dir, age, true, Some(record));
     }
 
     /// [`Fixture::plant`] without the turn: a session the harness started
     /// and nobody ever wrote to.
     fn plant_quiet(&self, session: &str, dir: &Path, age: Duration) {
-        self.plant_session(session, dir, age, false);
+        self.plant_session(session, dir, age, false, None);
     }
 
-    fn plant_session(&self, session: &str, dir: &Path, age: Duration, turn: bool) {
+    fn plant_session(
+        &self,
+        session: &str,
+        dir: &Path,
+        age: Duration,
+        turn: bool,
+        record: Option<&Path>,
+    ) {
         let before = self.kept();
         let (out, code) = run(
             dir,
             &self.home,
             &["session", "start", "--hook"],
-            &payload("SessionStart", Some("startup"), Some(session)),
+            &payload_with("SessionStart", Some("startup"), Some(session), record),
         );
         assert_eq!(code, 0, "{out}");
         let added: Vec<String> = self
@@ -152,7 +165,7 @@ impl Fixture {
                 dir,
                 &self.home,
                 &["session", "prompt", "--hook"],
-                &payload("UserPromptSubmit", None, Some(session)),
+                &payload_with("UserPromptSubmit", None, Some(session), record),
             );
             assert_eq!(code, 0, "{out}");
         }
@@ -194,7 +207,19 @@ impl Drop for Fixture {
 }
 
 fn payload(event: &str, source: Option<&str>, session: Option<&str>) -> String {
+    payload_with(event, source, session, None)
+}
+
+fn payload_with(
+    event: &str,
+    source: Option<&str>,
+    session: Option<&str>,
+    record: Option<&Path>,
+) -> String {
     let mut v = serde_json::json!({ "hook_event_name": event });
+    if let Some(record) = record {
+        v["transcript_path"] = record.to_str().unwrap().into();
+    }
     if let Some(source) = source {
         v["source"] = source.into();
     }
@@ -220,7 +245,7 @@ fn turn(out: &str) -> (Option<String>, String) {
 }
 
 fn notice_count(out: &str) -> usize {
-    out.matches("Another session is working in this lane")
+    out.matches("Another session ran a hook in this lane")
         .count()
 }
 
@@ -549,4 +574,308 @@ fn a_session_that_never_had_a_turn_is_not_counted_until_it_has_one() {
     let next = f.prompt(Some("own"));
     assert_eq!(notice_count(&next), 1, "{next}");
     assert!(turn(&next).0.is_some(), "{next}");
+}
+/// A transcript file a harness would have written, inside the fixture.
+fn transcript(f: &Fixture, name: &str) -> PathBuf {
+    let path = f.base.join(name);
+    std::fs::write(&path, "{}\n").unwrap();
+    path
+}
+
+/// Where Antigravity keeps the record of conversation `id` in `product`, on
+/// the fixture's machine: its user's home folder is where the harness looks.
+fn antigravity_record(f: &Fixture, product: &str, id: &str) -> PathBuf {
+    let home = common::isolation_at(&f.home)
+        .into_iter()
+        .find(|(name, _)| *name == "HOME")
+        .unwrap()
+        .1;
+    home.join(".gemini")
+        .join(product)
+        .join("brain")
+        .join(id)
+        .join(".system_generated")
+        .join("logs")
+        .join("transcript.jsonl")
+}
+
+fn write_record(path: &Path) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, "{}\n").unwrap();
+}
+
+/// An Antigravity conversation's hook, as its payload names the record.
+fn antigravity_hook(f: &Fixture, command: &str, id: &str, record: &Path) -> (String, i32) {
+    let payload = serde_json::json!({
+        "hookEventName": if command == "start" { "SessionStart" } else { "UserPromptSubmit" },
+        "conversationId": id,
+        "cwd": f.root.to_str().unwrap(),
+        "invocationNum": 0,
+        "transcriptPath": record.to_str().unwrap(),
+    })
+    .to_string();
+    run(
+        &f.root,
+        &f.home,
+        &["session", command, "--hook", "--context", "antigravity"],
+        &payload,
+    )
+}
+
+/// An Antigravity conversation that started and had a turn, last heard of
+/// `age` ago.
+fn plant_antigravity(f: &Fixture, id: &str, age: Duration, record: &Path) {
+    let before = f.kept();
+    for command in ["start", "prompt"] {
+        let (out, code) = antigravity_hook(f, command, id, record);
+        assert_eq!(code, 0, "{out}");
+    }
+    let added: Vec<String> = f
+        .kept()
+        .into_iter()
+        .filter(|n| !before.contains(n))
+        .collect();
+    assert_eq!(added.len(), 1, "{added:?}");
+    std::fs::File::options()
+        .write(true)
+        .open(f.home.join("sessions").join(&added[0]))
+        .unwrap()
+        .set_modified(SystemTime::now() - age)
+        .unwrap();
+}
+
+/// Every file the hooks keep in the store, whatever its name.
+fn store_files(f: &Fixture) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(f.home.join("sessions"))
+        .map(|d| {
+            d.flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+fn holds_a_record(f: &Fixture) -> bool {
+    store_files(f)
+        .iter()
+        .any(|n| n.ends_with(".alive") || n.ends_with(".transcript"))
+}
+
+const ONE_OTHER: &str = "  1 other session in this lane ran a hook 10 min ago.\n";
+const NO_OTHER: &str = "  No other session in this lane ran a hook in the last 30 min.\n";
+
+#[test]
+fn an_antigravity_session_whose_record_is_deleted_stops_counting_at_once() {
+    for product in ["antigravity", "antigravity-ide", "antigravity-cli"] {
+        let f = Fixture::new("alive-deleted");
+        let record = antigravity_record(&f, product, "conv-1");
+        write_record(&record);
+        plant_antigravity(&f, "conv-1", TEN_MINUTES, &record);
+        assert_eq!(others(&f, Some("own")), ONE_OTHER, "{product}");
+        std::fs::remove_file(&record).unwrap();
+        assert_eq!(others(&f, Some("own")), NO_OTHER, "{product}");
+        let out = f.start(Some("own"));
+        assert_eq!(notice_count(&out), 0, "{product}: {out}");
+        let out = f.prompt(Some("own"));
+        assert_eq!(notice_count(&out), 0, "{product}: {out}");
+        assert_eq!(turn(&out).0, None, "{product}: {out}");
+    }
+}
+
+#[test]
+fn what_is_kept_for_an_antigravity_session_is_its_product_and_identifier_only() {
+    let f = Fixture::new("alive-content");
+    let record = antigravity_record(&f, "antigravity-ide", "conv-1");
+    write_record(&record);
+    plant_antigravity(&f, "conv-1", TEN_MINUTES, &record);
+    let name = f.kept().pop().unwrap();
+    let kept =
+        std::fs::read_to_string(f.home.join("sessions").join(format!("{name}.alive"))).unwrap();
+    assert_eq!(kept, "antigravity-ide\nconv-1\n");
+    let home = record
+        .to_str()
+        .unwrap()
+        .split(".gemini")
+        .next()
+        .unwrap()
+        .to_owned();
+    for file in store_files(&f) {
+        let text = std::fs::read_to_string(f.home.join("sessions").join(&file)).unwrap();
+        assert!(!text.contains("transcript.jsonl"), "{file}");
+        assert!(!text.contains(".gemini"), "{file}");
+        assert!(!text.contains(&home), "{file}");
+    }
+}
+
+#[test]
+fn a_record_that_is_not_where_antigravity_keeps_its_own_is_never_recorded() {
+    let f = Fixture::new("alive-shape");
+    let elsewhere = transcript(&f, "elsewhere.jsonl");
+    plant_antigravity(&f, "a", TEN_MINUTES, &elsewhere);
+    let other_product = antigravity_record(&f, "gemini-cli", "b");
+    write_record(&other_product);
+    plant_antigravity(&f, "b", TEN_MINUTES, &other_product);
+    // The file of another conversation is not this one's.
+    let other_session = antigravity_record(&f, "antigravity", "c");
+    write_record(&other_session);
+    plant_antigravity(&f, "d", TEN_MINUTES, &other_session);
+    // An identifier that climbs out of its folder is no identifier.
+    let upward = antigravity_record(&f, "antigravity", "../up");
+    write_record(&upward);
+    plant_antigravity(&f, "../up", TEN_MINUTES, &upward);
+    assert!(!holds_a_record(&f), "{:?}", store_files(&f));
+    // Without a record, the thirty minutes are all there is.
+    for file in [&elsewhere, &other_product, &other_session, &upward] {
+        std::fs::remove_file(file).unwrap();
+    }
+    assert!(
+        others(&f, Some("own")).starts_with("  4 other sessions"),
+        "{}",
+        others(&f, Some("own"))
+    );
+}
+
+#[test]
+fn an_antigravity_record_not_written_yet_is_never_recorded_and_the_thirty_minutes_stay() {
+    let f = Fixture::new("alive-not-yet");
+    let record = antigravity_record(&f, "antigravity", "conv-1");
+    plant_antigravity(&f, "conv-1", TEN_MINUTES, &record);
+    assert!(!holds_a_record(&f), "{:?}", store_files(&f));
+    assert_eq!(others(&f, Some("own")), ONE_OTHER);
+    write_record(&record);
+    std::fs::remove_file(&record).unwrap();
+    assert_eq!(others(&f, Some("own")), ONE_OTHER);
+    assert!(f.start(Some("own")).lines().any(|l| l == NOTICE));
+    let g = Fixture::new("alive-not-yet-stale");
+    let record = antigravity_record(&g, "antigravity", "conv-1");
+    plant_antigravity(&g, "conv-1", Duration::from_secs(31 * 60), &record);
+    assert_eq!(notice_count(&g.start(Some("own"))), 0);
+}
+
+#[test]
+fn the_transcript_path_of_claude_code_and_codex_is_never_recorded() {
+    let f = Fixture::new("alive-claude");
+    let record = transcript(&f, "other.jsonl");
+    f.plant_with_transcript("other", &f.root, TEN_MINUTES, &record);
+    assert!(!holds_a_record(&f), "{:?}", store_files(&f));
+    for file in store_files(&f) {
+        let text = std::fs::read_to_string(f.home.join("sessions").join(&file)).unwrap();
+        assert!(!text.contains("other.jsonl"), "{file}");
+    }
+    // Deleting it ends nothing: Claude Code ends through its own hook.
+    std::fs::remove_file(&record).unwrap();
+    assert_eq!(others(&f, Some("own")), ONE_OTHER);
+    let (out, code) = run(
+        &f.root,
+        &f.home,
+        &["session", "start", "--hook", "--context", "codex"],
+        &payload_with(
+            "SessionStart",
+            Some("startup"),
+            Some("codex"),
+            Some(&record),
+        ),
+    );
+    assert_eq!(code, 0, "{out}");
+    assert!(!holds_a_record(&f), "{:?}", store_files(&f));
+}
+
+fn ended(f: &Fixture, dir: &Path, session: &str) -> (String, i32) {
+    run(
+        dir,
+        &f.home,
+        &["session", "ended", "--hook"],
+        &payload("SessionEnd", None, Some(session)),
+    )
+}
+
+#[test]
+fn session_ended_stops_the_session_counting_at_once_and_a_later_hook_counts_it_again() {
+    let f = Fixture::new("ended");
+    f.plant("other", &f.root, TEN_MINUTES);
+    let (out, code) = ended(&f, &f.root, "other");
+    assert_eq!((out.as_str(), code), ("", 0));
+    assert_eq!(
+        others(&f, Some("own")),
+        "  No other session in this lane ran a hook in the last 30 min.\n"
+    );
+    let out = f.start(Some("own"));
+    assert_eq!(notice_count(&out), 0, "{out}");
+    // The conversation was picked up again: its next hook is the proof.
+    let (out, code) = run(
+        &f.root,
+        &f.home,
+        &["session", "prompt", "--hook"],
+        &payload("UserPromptSubmit", None, Some("other")),
+    );
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        !store_files(&f).iter().any(|n| n.ends_with(".ended")),
+        "{:?}",
+        store_files(&f)
+    );
+    assert_eq!(
+        others(&f, Some("own")),
+        "  1 other session in this lane ran a hook 0 min ago.\n"
+    );
+}
+
+#[test]
+fn session_ended_is_quiet_with_no_tree_no_store_no_session_or_garbage() {
+    let f = Fixture::new("ended-quiet");
+    let bare = f.base.join("no-tree");
+    std::fs::create_dir_all(&bare).unwrap();
+    let empty_home = f.base.join("empty-home");
+    for (dir, home, input) in [
+        (&bare, &empty_home, payload("SessionEnd", None, Some("x"))),
+        (&f.root, &empty_home, payload("SessionEnd", None, Some("x"))),
+        (&f.root, &f.home, payload("SessionEnd", None, None)),
+        (
+            &f.root,
+            &f.home,
+            payload("SessionEnd", None, Some("unknown")),
+        ),
+        (&f.root, &f.home, "not json".to_string()),
+        (&f.root, &f.home, String::new()),
+    ] {
+        let (out, code) = run(dir, home, &["session", "ended", "--hook"], &input);
+        assert_eq!((out.as_str(), code), ("", 0), "{input}");
+    }
+    assert!(!empty_home.join("sessions").exists());
+    assert!(store_files(&f).is_empty(), "{:?}", store_files(&f));
+}
+
+#[test]
+fn session_ended_is_a_hook_and_nothing_else() {
+    let f = Fixture::new("ended-hook-only");
+    let (out, code) = run(&f.root, &f.home, &["session", "ended"], "");
+    assert_ne!(code, 0, "{out}");
+}
+
+#[test]
+fn opencode_names_the_ended_session_in_its_own_field() {
+    let f = Fixture::new("ended-opencode");
+    f.plant("other", &f.root, TEN_MINUTES);
+    // A payload in the other harness's shape names no session of ours.
+    let (out, code) = run(
+        &f.root,
+        &f.home,
+        &["session", "ended", "--hook", "--context", "opencode"],
+        &payload("SessionEnd", None, Some("other")),
+    );
+    assert_eq!((out.as_str(), code), ("", 0));
+    assert_eq!(notice_count(&f.start(Some("own"))), 1);
+    let (out, code) = run(
+        &f.root,
+        &f.home,
+        &["session", "ended", "--hook", "--context", "opencode"],
+        r#"{"sessionID":"other","directory":"."}"#,
+    );
+    assert_eq!((out.as_str(), code), ("", 0));
+    assert_eq!(
+        others(&f, Some("own")),
+        "  No other session in this lane ran a hook in the last 30 min.\n"
+    );
 }

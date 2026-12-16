@@ -373,3 +373,48 @@ fn an_old_opencode_user_level_setup_is_listed_as_user_level() {
     assert!(out.contains(NO_TERMINAL), "{out}");
     assert_eq!(m.snapshot(), before);
 }
+
+#[test]
+fn a_claude_setup_without_the_session_end_hook_is_listed_for_refresh_and_a_refresh_adds_it() {
+    let m = Machine::new("session-end-project");
+    let dir = m.project("no-end-hook");
+    m.ok(&dir, &["setup", "claude-code", "--yes"]);
+    let settings = dir.join(".claude").join("settings.json");
+    drop_hook_event(&settings, "SessionEnd");
+    let before = m.snapshot();
+
+    let out = m.ok(&dir, &["setup", "--refresh"]);
+    let row = out
+        .lines()
+        .find(|l| l.trim_start().starts_with("update"))
+        .unwrap_or_else(|| panic!("no update row:\n{out}"));
+    assert!(row.contains("no-end-hook"), "{row}");
+    assert_eq!(m.snapshot(), before, "a refresh without a terminal wrote");
+
+    m.ok(&dir, &["setup", "claude-code", "--yes"]);
+    let text = std::fs::read_to_string(&settings).unwrap();
+    assert_eq!(
+        text.matches("vivac session ended --hook").count(),
+        1,
+        "{text}"
+    );
+    let out = m.ok(&dir, &["setup", "--refresh"]);
+    assert!(out.contains("Setup is current"), "{out}");
+}
+
+#[test]
+fn a_user_level_claude_setup_without_the_session_end_hook_is_listed_for_refresh() {
+    let m = Machine::new("session-end-user");
+    let cwd = m.folder("elsewhere");
+    m.ok(&cwd, &["setup", "claude-code", "--user", "--yes"]);
+    drop_hook_event(&m.claude.join("settings.json"), "SessionEnd");
+    let out = m.ok(&cwd, &["setup", "--refresh"]);
+    let row = out
+        .lines()
+        .find(|l| l.trim_start().starts_with("update"))
+        .unwrap_or_else(|| panic!("no update row:\n{out}"));
+    assert!(
+        row.contains("claude-code user-level setup, written by an earlier vivac"),
+        "{row}"
+    );
+}

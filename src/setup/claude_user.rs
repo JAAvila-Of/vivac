@@ -321,6 +321,9 @@ fn hooks_item(settings: &super::claude_code::JsonFile, needs: &HookNeeds) -> Pla
             "vivac session start --hook --context claude-fallback",
         );
     }
+    if needs.ended_missing() {
+        item = item.with_sub("SessionEnd", "vivac session ended --hook");
+    }
     item
 }
 
@@ -438,6 +441,9 @@ fn undo(dir: &Path, a: &Args) -> Result<i32, Failure> {
     }
     if taken.tool {
         settings_item = settings_item.with_sub("PreToolUse", "the tool hook");
+    }
+    if taken.ended {
+        settings_item = settings_item.with_sub("SessionEnd", "the end-of-session hook");
     }
     let (skill_verb, skill_what) = if skill_ours {
         ("remove", "the skill setup wrote")
