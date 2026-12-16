@@ -621,6 +621,20 @@ pub(crate) fn configured(here: &Path, name: &str) -> bool {
         .all(|check| check.status == "ok")
 }
 
+/// The harness's name for people when its own folder is on this machine,
+/// which is the one sign of it vivac reads without running it.
+fn installed_without_vivac(name: &str) -> Option<&'static str> {
+    let (display, dir) = match name {
+        "claude-code" => ("Claude Code", super::claude_user::config_dir()),
+        "codex" => ("Codex", super::codex_user::home_dir()),
+        "antigravity" => ("Antigravity", super::antigravity_user::config_dir()),
+        "opencode" => ("OpenCode", super::opencode_user::config_dir()),
+        _ => return None,
+    };
+    dir.filter(|dir| std::fs::metadata(dir).is_ok_and(|metadata| metadata.is_dir()))
+        .map(|_| display)
+}
+
 pub(crate) fn run(cwd: &Path, args: &Args) -> Result<i32, Failure> {
     let chosen = args.positional(0);
     if !args.extra(1).is_empty()
@@ -738,9 +752,36 @@ pub(crate) fn run(cwd: &Path, args: &Args) -> Result<i32, Failure> {
             );
             continue;
         }
+        if name == "opencode"
+            && !present
+            && (chosen.is_none() || chosen == Some(name))
+            && super::opencode_user::installed()
+        {
+            found = true;
+            report.add(
+                "opencode",
+                "ok",
+                "user-level setup: the plugin and the server are in OpenCode's configuration folder; no project files are needed",
+                None,
+            );
+            continue;
+        }
         if chosen == Some(name) || (chosen.is_none() && present) {
             found = true;
             harness(here, name, &mut report);
+        } else if chosen.is_none() {
+            // Not set up here nor for the user: worth a line only where the
+            // harness itself is on this machine.
+            if let Some(display) = installed_without_vivac(name) {
+                report.add(
+                    name,
+                    "warning",
+                    &format!(
+                        "{display} is installed on this machine and vivac is not set up for it"
+                    ),
+                    Some(&format!("vivac setup {name} --user")),
+                );
+            }
         }
     }
     if !found {

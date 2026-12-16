@@ -496,3 +496,68 @@ fn claude_user_undo_takes_the_skills_when_opencode_has_its_own() {
         assert!(m.skill(name).is_file(), "{name}");
     }
 }
+
+#[test]
+fn doctor_calls_a_user_level_opencode_setup_user_level() {
+    let m = Machine::new("doctor-user");
+    let cwd = m.folder("tree");
+    m.ok(&cwd, &["init", "--yes"]);
+    m.ok(&cwd, &["setup", "opencode", "--user", "--yes"]);
+    let (out, _) = m.run(&cwd, &["doctor"]);
+    let line = out
+        .lines()
+        .find(|l| l.contains("opencode:"))
+        .unwrap_or_else(|| panic!("no opencode line:\n{out}"));
+    assert!(line.contains("[ok]"), "{out}");
+    assert!(line.contains("user-level setup"), "{out}");
+}
+
+#[test]
+fn doctor_warns_about_a_harness_installed_without_vivac() {
+    let m = Machine::new("doctor-warns");
+    let cwd = m.folder("tree");
+    m.ok(&cwd, &["init", "--yes"]);
+    let (out, code) = m.run(&cwd, &["doctor"]);
+    let flat = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flat.contains("OpenCode is installed on this machine and vivac is not set up for it"),
+        "{out}"
+    );
+    assert!(out.contains("vivac setup opencode --user"), "{out}");
+    let (json_out, json_code) = m.run(&cwd, &["doctor", "--json"]);
+    assert_eq!(json_code, code, "{json_out}");
+    let report: serde_json::Value = serde_json::from_str(json_out.trim()).unwrap();
+    let warning = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "opencode")
+        .unwrap_or_else(|| panic!("{json_out}"));
+    assert_eq!(warning["status"], "warning");
+}
+
+#[test]
+fn doctor_does_not_warn_where_the_project_setup_is_present() {
+    let m = Machine::new("doctor-project");
+    let cwd = m.folder("tree");
+    m.ok(&cwd, &["init", "--yes"]);
+    m.ok(&cwd, &["setup", "opencode", "--yes"]);
+    let (out, _) = m.run(&cwd, &["doctor"]);
+    let out = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        !out.contains("OpenCode is installed on this machine"),
+        "{out}"
+    );
+}
+
+#[test]
+fn doctor_says_nothing_of_a_harness_that_is_not_installed() {
+    let m = Machine::new("doctor-none");
+    let cwd = m.folder("tree");
+    m.ok(&cwd, &["init", "--yes"]);
+    std::fs::remove_dir_all(&m.opencode).unwrap();
+    std::fs::remove_dir_all(&m.claude).unwrap();
+    let (out, _) = m.run(&cwd, &["doctor"]);
+    let out = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(!out.contains("is installed on this machine"), "{out}");
+}
