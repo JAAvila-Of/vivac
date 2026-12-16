@@ -26,6 +26,7 @@ mod init;
 pub mod json;
 mod local_sources;
 mod opencode;
+mod opencode_user;
 mod refresh;
 // Setup activation is withheld until native opening safety is verified.
 #[allow(dead_code)]
@@ -250,11 +251,7 @@ pub fn dispatch(cwd: &Path, a: &Args) -> Result<i32, Failure> {
             Harness::ClaudeCode => claude_user::run(a),
             Harness::Codex => codex_user::run(a),
             Harness::Antigravity => antigravity_user::run(a),
-            Harness::Opencode => Err(Failure::usage(
-                "vivac setup opencode has no --user mode: OpenCode already reads the project \
-                 configuration of the parent folder, so run vivac setup opencode in the folder \
-                 that holds the tree.",
-            )),
+            Harness::Opencode => opencode_user::run(a),
         };
     }
     let code = match h {
