@@ -22,8 +22,12 @@ use std::path::{Path, PathBuf};
 
 const SETTINGS_LABEL: &str = "settings.json";
 
-/// Why `--undo` keeps the skills while OpenCode's user-level setup reads them.
-const OPENCODE_READS: &str = "shared with OpenCode's user setup, which reads them from here";
+/// Said after `--undo` when OpenCode's user setup read the skills it took.
+const OPENCODE_READ: &str = "OpenCode's user setup read these skills from here. Give it its own copy:\n  vivac setup opencode --user";
+
+/// Said after setup when OpenCode's user setup holds copies of the same
+/// skills, which OpenCode now reads twice.
+const OPENCODE_COPIES: &str = "OpenCode's user setup holds its own copy of these skills, and OpenCode now reads both. Drop its copy:\n  vivac setup opencode --user";
 const MIGRATE_LABEL: &str = "skills/vivac-migrate/SKILL.md";
 const BUNDLE_LABEL: &str = "skills/vivac-opening";
 
@@ -281,6 +285,9 @@ fn apply(dir: &Path, a: &Args) -> Result<i32, Failure> {
         ])
     );
     print_project_trees();
+    if super::opencode_user::holds_own_copies(dir) {
+        outln!("\n{OPENCODE_COPIES}");
+    }
     Ok(0)
 }
 
@@ -331,15 +338,14 @@ struct UndoInspection {
     taken: super::claude_code::HooksTaken,
     custom_commands: bool,
     skill_ours: bool,
-    /// OpenCode's user-level setup reads the skills from here: they stay.
-    opencode_reads: bool,
 }
 
 impl UndoInspection {
     fn nothing_to_undo(&self) -> bool {
         !self.taken.any()
             && !self.skill_ours
-            && (self.opencode_reads || !self.agents_skill.ours() && !self.artifacts_skill.ours())
+            && !self.agents_skill.ours()
+            && !self.artifacts_skill.ours()
             && self.bundle.writes.is_empty()
             && !self.bundle_kept
     }
@@ -361,8 +367,7 @@ fn inspect_undo(dir: &Path) -> Result<UndoInspection, Failure> {
     let mut remaining = settings_root.clone();
     let taken = take_off_hooks(&mut remaining);
     let custom_commands = HookNeeds::read(&settings_root).is_err();
-    let opencode_reads = super::opencode_user::reads_skills_from(dir);
-    let skill_ours = !opencode_reads && skill_raw.as_deref().is_some_and(skill_fingerprint_intact);
+    let skill_ours = skill_raw.as_deref().is_some_and(skill_fingerprint_intact);
     Ok(UndoInspection {
         bundle,
         bundle_kept,
@@ -376,7 +381,6 @@ fn inspect_undo(dir: &Path) -> Result<UndoInspection, Failure> {
         taken,
         custom_commands,
         skill_ours,
-        opencode_reads,
     })
 }
 
@@ -388,6 +392,7 @@ pub(super) fn set_up_in(dir: &Path) -> bool {
 
 fn undo(dir: &Path, a: &Args) -> Result<i32, Failure> {
     let found = inspect_undo(dir)?;
+    let opencode_read = super::opencode_user::reads_skills_from(dir);
     let nothing_to_undo = found.nothing_to_undo();
     let UndoInspection {
         bundle,
@@ -402,7 +407,6 @@ fn undo(dir: &Path, a: &Args) -> Result<i32, Failure> {
         taken,
         custom_commands,
         skill_ours,
-        opencode_reads,
     } = found;
     if nothing_to_undo {
         if custom_commands {
@@ -437,8 +441,6 @@ fn undo(dir: &Path, a: &Args) -> Result<i32, Failure> {
     }
     let (skill_verb, skill_what) = if skill_ours {
         ("remove", "the skill setup wrote")
-    } else if opencode_reads && skill_raw.is_some() {
-        ("keep", OPENCODE_READS)
     } else if skill_raw.is_some() {
         ("keep", "changed since setup wrote it; left as it is")
     } else {
@@ -447,16 +449,8 @@ fn undo(dir: &Path, a: &Args) -> Result<i32, Failure> {
     let mut items = vec![
         settings_item,
         PlanItem::new(skill_verb, MIGRATE_LABEL, skill_what),
-        if opencode_reads {
-            agents_skill.shared_plan(OPENCODE_READS)
-        } else {
-            agents_skill.undo_plan()
-        },
-        if opencode_reads {
-            artifacts_skill.shared_plan(OPENCODE_READS)
-        } else {
-            artifacts_skill.undo_plan()
-        },
+        agents_skill.undo_plan(),
+        artifacts_skill.undo_plan(),
     ];
     items.extend(bundle_items(&bundle, dir));
     if bundle_kept {
@@ -518,16 +512,12 @@ fn undo(dir: &Path, a: &Args) -> Result<i32, Failure> {
             skill_raw.unwrap().into_bytes(),
         ));
     }
-    if !opencode_reads {
-        agents_skill.delete(&mut writes);
-        artifacts_skill.delete(&mut writes);
-    }
+    agents_skill.delete(&mut writes);
+    artifacts_skill.delete(&mut writes);
     let applied = bundle.with_writes(writes)?.commit()?;
     print_bundle_cleanup(&applied);
-    if !opencode_reads {
-        agents_skill.clean_empty_directory();
-        artifacts_skill.clean_empty_directory();
-    }
+    agents_skill.clean_empty_directory();
+    artifacts_skill.clean_empty_directory();
     if skill_ours {
         super::claude_code::remove_if_empty(dir.join(MIGRATE_LABEL).parent());
     }
@@ -536,6 +526,9 @@ fn undo(dir: &Path, a: &Args) -> Result<i32, Failure> {
         outln!("\nThe edited opening bundle was kept and may still execute.");
     } else {
         outln!("\nUndone.");
+    }
+    if opencode_read && !dir.join(MIGRATE_LABEL).exists() {
+        outln!("\n{OPENCODE_READ}");
     }
     Ok(0)
 }

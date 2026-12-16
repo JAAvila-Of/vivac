@@ -61,6 +61,7 @@ impl Machine {
             .env("CLAUDE_CONFIG_DIR", &self.config)
             .env("HOME", &self.base)
             .env("USERPROFILE", &self.base)
+            .env("XDG_CONFIG_HOME", self.base.join(".config"))
             .env("TZ", "UTC")
             .env_remove("CLAUDE_PROJECT_DIR")
             .args(args);

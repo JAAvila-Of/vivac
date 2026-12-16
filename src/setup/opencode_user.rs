@@ -77,24 +77,46 @@ pub(super) fn readable_skill(name: &str) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-/// Whether the user-level setup reads skills from `claude_dir`, Claude
-/// Code's configuration folder, instead of holding its own: Claude Code's
-/// `--undo` keeps them then.
+/// Whether a user-level setup is here, intact or not, and reads at least
+/// one skill from `claude_dir`, Claude Code's configuration folder, instead of
+/// holding its own. Claude Code's `--undo` says so when it takes them.
 pub(super) fn reads_skills_from(claude_dir: &Path) -> bool {
-    let (Some(dir), Some(home)) = (config_dir(), crate::store::home_dir()) else {
-        return false;
-    };
-    if !installed() || !same_dir(claude_dir, &home.join(".claude")) {
-        return false;
-    }
-    SKILLS.into_iter().any(|name| {
-        !dir.join("skills").join(name).join("SKILL.md").exists()
-            && claude_dir
-                .join("skills")
-                .join(name)
-                .join("SKILL.md")
-                .is_file()
+    set_up_beside(claude_dir).is_some_and(|dir| {
+        SKILLS.into_iter().any(|name| {
+            !dir.join("skills").join(name).join("SKILL.md").exists()
+                && claude_dir
+                    .join("skills")
+                    .join(name)
+                    .join("SKILL.md")
+                    .is_file()
+        })
     })
+}
+
+/// Whether a user-level setup is here and holds its own copy of a skill that
+/// `claude_dir` holds too: OpenCode then reads both, until this setup runs
+/// again and drops its copy.
+pub(super) fn holds_own_copies(claude_dir: &Path) -> bool {
+    set_up_beside(claude_dir).is_some_and(|dir| {
+        SKILLS.into_iter().any(|name| {
+            dir.join("skills").join(name).join("SKILL.md").is_file()
+                && claude_dir
+                    .join("skills")
+                    .join(name)
+                    .join("SKILL.md")
+                    .is_file()
+        })
+    })
+}
+
+/// OpenCode's configuration folder, when a user-level setup is there and
+/// `claude_dir` is the folder OpenCode reads skills from.
+fn set_up_beside(claude_dir: &Path) -> Option<PathBuf> {
+    let home = crate::store::home_dir()?;
+    if !same_dir(claude_dir, &home.join(".claude")) {
+        return None;
+    }
+    config_dir().filter(|dir| opencode::set_up_in(dir, &opencode::USER))
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {

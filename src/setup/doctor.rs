@@ -622,16 +622,32 @@ pub(crate) fn configured(here: &Path, name: &str) -> bool {
 }
 
 /// The harness's name for people when its own folder is on this machine,
-/// which is the one sign of it vivac reads without running it.
+/// which is the one sign of it vivac reads without running it, and nothing
+/// of its user-level setup is there.
 fn installed_without_vivac(name: &str) -> Option<&'static str> {
-    let (display, dir) = match name {
-        "claude-code" => ("Claude Code", super::claude_user::config_dir()),
-        "codex" => ("Codex", super::codex_user::home_dir()),
-        "antigravity" => ("Antigravity", super::antigravity_user::config_dir()),
-        "opencode" => ("OpenCode", super::opencode_user::config_dir()),
+    let (display, dir, set_up): (_, _, fn(&Path) -> bool) = match name {
+        "claude-code" => (
+            "Claude Code",
+            super::claude_user::config_dir(),
+            super::claude_user::set_up_in,
+        ),
+        "codex" => ("Codex", super::codex_user::home_dir(), |dir| {
+            super::codex::set_up_in(dir, &super::codex::USER, false)
+        }),
+        "antigravity" => (
+            "Antigravity",
+            super::antigravity_user::config_dir(),
+            |dir| super::antigravity::set_up_in(dir, &super::antigravity::USER, false),
+        ),
+        "opencode" => ("OpenCode", super::opencode_user::config_dir(), |dir| {
+            super::opencode::set_up_in(dir, &super::opencode::USER)
+        }),
         _ => return None,
     };
+    // A user setup that is there but stale is not "no vivac": refresh is
+    // what it needs, and this line would send the person the wrong way.
     dir.filter(|dir| std::fs::metadata(dir).is_ok_and(|metadata| metadata.is_dir()))
+        .filter(|dir| !set_up(dir))
         .map(|_| display)
 }
 

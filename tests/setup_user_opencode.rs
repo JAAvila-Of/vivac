@@ -457,18 +457,74 @@ fn a_copy_setup_made_goes_once_claude_holds_the_skills() {
 }
 
 #[test]
-fn claude_user_undo_keeps_the_skills_opencode_reads() {
-    let m = Machine::new("claude-undo-keeps");
+fn claude_user_undo_takes_its_skills_and_says_how_opencode_gets_its_own() {
+    let m = Machine::new("claude-undo-says");
     let cwd = m.folder("no-tree");
     m.ok(&cwd, &["setup", "claude-code", "--user", "--yes"]);
     m.ok(&cwd, &["setup", "opencode", "--user", "--yes"]);
     let out = m.ok(&cwd, &["setup", "claude-code", "--user", "--undo", "--yes"]);
-    assert!(out.contains("shared with OpenCode's user setup"), "{out}");
     for name in SKILLS {
-        assert!(m.claude_skill(name).is_file(), "{name}: {out}");
+        assert!(!m.claude_skill(name).exists(), "{name}: {out}");
     }
-    let settings = std::fs::read_to_string(m.claude.join("settings.json")).unwrap_or_default();
-    assert!(!settings.contains("vivac session"), "{settings}");
+    let flat = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flat.contains("OpenCode's user setup read these skills from here"),
+        "{out}"
+    );
+    assert!(flat.contains("vivac setup opencode --user"), "{out}");
+
+    // What refresh then offers is OpenCode's own copy, never Claude Code back.
+    let (preview, _) = m.run(&cwd, &["setup", "--refresh", "--dry-run"]);
+    assert!(
+        !preview.contains("claude-code user-level setup"),
+        "{preview}"
+    );
+    assert!(preview.contains("opencode user-level setup"), "{preview}");
+}
+
+#[test]
+fn claude_user_setup_points_at_the_copies_opencode_holds() {
+    let m = Machine::new("claude-after");
+    let cwd = m.folder("no-tree");
+    m.ok(&cwd, &["setup", "opencode", "--user", "--yes"]);
+    let out = m.ok(&cwd, &["setup", "claude-code", "--user", "--yes"]);
+    let flat = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flat.contains("OpenCode's user setup holds its own copy of these skills"),
+        "{out}"
+    );
+    let (preview, _) = m.run(&cwd, &["setup", "--refresh", "--dry-run"]);
+    assert!(preview.contains("opencode user-level setup"), "{preview}");
+}
+
+#[test]
+fn claude_user_undo_takes_the_skills_even_from_a_stale_opencode_setup_and_says_so() {
+    let m = Machine::new("claude-undo-stale");
+    let cwd = m.folder("no-tree");
+    m.ok(&cwd, &["setup", "claude-code", "--user", "--yes"]);
+    m.ok(&cwd, &["setup", "opencode", "--user", "--yes"]);
+    std::fs::write(m.config(), "{}\n").unwrap();
+    let out = m.ok(&cwd, &["setup", "claude-code", "--user", "--undo", "--yes"]);
+    let flat = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flat.contains("OpenCode's user setup read these skills from here"),
+        "{out}"
+    );
+}
+
+#[test]
+fn doctor_does_not_call_a_stale_user_setup_missing() {
+    let m = Machine::new("doctor-stale");
+    let cwd = m.folder("tree");
+    m.ok(&cwd, &["init", "--yes"]);
+    m.ok(&cwd, &["setup", "opencode", "--user", "--yes"]);
+    std::fs::write(m.config(), "{}\n").unwrap();
+    let (out, _) = m.run(&cwd, &["doctor"]);
+    let flat = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        !flat.contains("OpenCode is installed on this machine"),
+        "{out}"
+    );
 }
 
 #[test]

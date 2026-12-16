@@ -64,6 +64,7 @@ impl Machine {
             .env("CLAUDE_CONFIG_DIR", self.home().join(".claude"))
             .env("HOME", self.home())
             .env("USERPROFILE", self.home())
+            .env("XDG_CONFIG_HOME", self.home().join(".config"))
             .env("TZ", "UTC")
             .args(args);
         command

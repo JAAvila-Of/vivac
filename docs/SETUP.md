@@ -285,9 +285,9 @@ changes them itself.
 `vivac setup claude-code --user --undo` removes only what it wrote: its hook
 entries, the three skills and the opening bundle, by the same ownership rules
 as above, so an edited file is kept and reported. It leaves the rest of
-`settings.json` in place, and the configuration folder itself. While
-OpenCode's user setup reads the skills from this folder, it keeps them and
-says so. `vivac doctor` reports a tree with no project files as set up at user
+`settings.json` in place, and the configuration folder itself. When
+OpenCode's user setup was reading the skills from this folder, it says so,
+with the command that gives OpenCode its own copy. `vivac doctor` reports a tree with no project files as set up at user
 level when it finds the hooks and the bundle there.
 
 `vivac doctor` also names each harness whose own configuration folder is on
@@ -373,9 +373,13 @@ does not exist:
 OpenCode also reads the skills under `~/.claude/skills` and `~/.agents/skills`,
 so with Claude Code's user setup in place it already has all three. Setup does
 not copy a skill OpenCode finds there, and removes a copy it made earlier once
-the other one is there, so OpenCode never holds two skills of one name. Those
-are the folders in the home folder: `CLAUDE_CONFIG_DIR` does not move what
-OpenCode reads, so with it set elsewhere the skills are copied.
+the other one is there. Each setup keeps to its own folder, so the two can
+disagree for a while: set up Claude Code after OpenCode and OpenCode reads the
+skills twice, undo Claude Code's and it reads none. Each of them says so, with
+the command that fixes it, `vivac setup opencode --user`, and
+`vivac setup --refresh` (which `vivac update` runs) does it too. Those are the
+folders in the home folder: `CLAUDE_CONFIG_DIR` does not move what OpenCode
+reads, so with it set elsewhere the skills are copied.
 
 **Remove the project setup from the trees you use this way.** While a tree
 keeps `.opencode/plugins/vivac.ts`, the plugin runs twice there and the agent
