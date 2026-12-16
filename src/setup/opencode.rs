@@ -17,7 +17,9 @@
 //! The skills are shared. Whichever of the harnesses is undone leaves them
 //! while another is still set up, and [`installed`] is how the others ask.
 
-use super::antigravity::{json_removal, json_write, migration_skill_item, verb};
+use super::antigravity::{
+    json_removal, json_taking_off, json_write, migration_skill_item_at, verb,
+};
 use super::claude_code::{
     close_with, print_plan, read_json, remove_if_empty, skill_fingerprint_intact, skill_state,
     skill_text, DRY_RUN_LINE,
@@ -34,6 +36,45 @@ use std::path::{Path, PathBuf};
 pub(super) const PLUGIN_LABEL: &str = ".opencode/plugins/vivac.ts";
 pub(super) const CONFIG_LABEL: &str = "opencode.json";
 const JSONC_LABEL: &str = "opencode.jsonc";
+
+/// Where the pieces go: a project's folder, or OpenCode's own configuration
+/// folder. The paths are relative to that folder.
+pub(super) struct Place {
+    pub(super) plugin: &'static str,
+    config: &'static str,
+    jsonc: &'static str,
+    pub(super) skill: &'static str,
+    pub(super) agents_label: &'static str,
+    pub(super) artifacts_label: &'static str,
+    /// A project file that setup leaves empty is removed with it; a file in
+    /// the person's own configuration folder stays even then.
+    removes_emptied_files: bool,
+    /// A project's skills are the other harnesses' too; the ones in OpenCode's
+    /// own folder are OpenCode's alone.
+    shares_skills: bool,
+}
+
+pub(super) const PROJECT: Place = Place {
+    plugin: PLUGIN_LABEL,
+    config: CONFIG_LABEL,
+    jsonc: JSONC_LABEL,
+    skill: super::codex::SKILL_LABEL,
+    agents_label: super::agents_skill::CODEX_LABEL,
+    artifacts_label: super::artifacts_skill::CODEX_LABEL,
+    removes_emptied_files: true,
+    shares_skills: true,
+};
+
+pub(super) const USER: Place = Place {
+    plugin: "plugins/vivac.ts",
+    config: CONFIG_LABEL,
+    jsonc: JSONC_LABEL,
+    skill: "skills/vivac-migrate/SKILL.md",
+    agents_label: super::agents_skill::USER_LABEL,
+    artifacts_label: super::artifacts_skill::USER_LABEL,
+    removes_emptied_files: false,
+    shares_skills: false,
+};
 
 const PLUGIN_TEXT: &str = include_str!("opencode_plugin.ts");
 
@@ -120,8 +161,21 @@ pub(super) fn server_is_current(root: &Value) -> bool {
 /// Whether the plugin setup writes is there, as written. The other harnesses
 /// ask before they take the shared skills away.
 pub(super) fn installed(here: &Path) -> bool {
-    std::fs::read_to_string(paths(here).plugin)
+    std::fs::read_to_string(paths(here, &PROJECT).plugin)
         .is_ok_and(|text| plugin_state(&text) != PluginState::Foreign)
+}
+
+/// Whether the setup of `place` is in `dir` and intact: the current plugin
+/// and the server entry setup writes.
+pub(super) fn intact_in(dir: &Path, place: &Place) -> bool {
+    let target = paths(dir, place);
+    let plugin_current = std::fs::read_to_string(&target.plugin)
+        .is_ok_and(|text| plugin_state(&text) == PluginState::Current);
+    plugin_current
+        && read_json(&target.config)
+            .value
+            .as_ref()
+            .is_some_and(server_is_current)
 }
 
 /// `root` without the server setup wrote, and without `mcp` once that leaves
@@ -197,9 +251,9 @@ fn jsonc_conflict() -> String {
     )
 }
 
-fn plugin_conflict() -> String {
+fn plugin_conflict(label: &str) -> String {
     format!(
-        "  {PLUGIN_LABEL} is already there, and setup did not write it. setup never\n  \
+        "  {label} is already there, and setup did not write it. setup never\n  \
          overwrites it: move it away, then run setup again."
     )
 }
@@ -209,10 +263,10 @@ struct Paths {
     config: PathBuf,
 }
 
-fn paths(root: &Path) -> Paths {
+fn paths(root: &Path, place: &Place) -> Paths {
     Paths {
-        plugin: root.join(".opencode").join("plugins").join("vivac.ts"),
-        config: root.join(CONFIG_LABEL),
+        plugin: root.join(place.plugin),
+        config: root.join(place.config),
     }
 }
 
@@ -231,7 +285,7 @@ const TRAILING_PARAGRAPH: &str = "The plugin runs vivac in every session, and th
 
 /// Everything one setup run reads before it decides anything. Reading
 /// writes nothing, so `--refresh` asks it too.
-struct Inspection {
+pub(super) struct Inspection {
     target: Paths,
     config: super::claude_code::JsonFile,
     plugin_raw: Option<String>,
@@ -261,24 +315,96 @@ impl Inspection {
         )
     }
 
-    fn nothing_to_write(&self) -> bool {
+    pub(super) fn nothing_to_write(&self) -> bool {
         !self.server_missing()
             && !self.plugin_writes()
             && !self.skill_missing_or_replaceable()
             && !self.agents_skill.needs_write()
             && !self.artifacts_skill.needs_write()
     }
+
+    /// One line for each piece, under the labels of `place`.
+    pub(super) fn plan_items(&self, place: &Place) -> Vec<PlanItem> {
+        let plugin_item = match self.plugin {
+            None => PlanItem::new(
+                "create",
+                place.plugin,
+                "the plugin that runs the session hooks",
+            ),
+            Some(PluginState::Previous) => {
+                PlanItem::new("replace", place.plugin, "the copy an earlier vivac wrote")
+            }
+            _ => PlanItem::new("keep", place.plugin, "already the current plugin"),
+        };
+        let server_missing = self.server_missing();
+        let mut config_item = PlanItem::new(
+            verb(self.config.exists, server_missing),
+            place.config,
+            if server_missing {
+                "the \"vivac\" server"
+            } else {
+                "already has the \"vivac\" server"
+            },
+        );
+        if server_missing {
+            config_item = config_item.with_sub("run", "vivac mcp");
+        }
+        vec![
+            plugin_item,
+            config_item,
+            migration_skill_item_at(&self.skill_file_state, place.skill),
+            self.agents_skill.plan(),
+            self.artifacts_skill.plan(),
+        ]
+    }
+
+    /// Every file this run writes, each checked against what was read.
+    pub(super) fn writes(&self) -> Vec<super::PlannedWrite> {
+        let mut writes = Vec::new();
+        if self.plugin_writes() {
+            writes.push(super::PlannedWrite::write(
+                self.target.plugin.clone(),
+                PLUGIN_TEXT.to_string(),
+                self.plugin_raw.clone().map(String::into_bytes),
+            ));
+        }
+        if self.server_missing() {
+            let mut new_config = self.config_root.clone();
+            let mut servers = new_config
+                .get("mcp")
+                .cloned()
+                .unwrap_or_else(|| Value::object(vec![]));
+            servers.set("vivac", our_server());
+            new_config.set("mcp", servers);
+            writes.push(json_write(
+                &self.target.config,
+                &self.config,
+                &self.config_root,
+                &new_config,
+            ));
+        }
+        if self.skill_missing_or_replaceable() {
+            writes.push(super::PlannedWrite::write(
+                self.skill_path.clone(),
+                skill_text(),
+                self.skill_raw.clone().map(String::into_bytes),
+            ));
+        }
+        self.agents_skill.write(&mut writes);
+        self.artifacts_skill.write(&mut writes);
+        writes
+    }
 }
 
 /// Refuses with every conflict at once, before anything is decided.
-fn inspect(here: &Path) -> Result<Inspection, Failure> {
-    let target = paths(here);
+pub(super) fn inspect(here: &Path, place: &Place) -> Result<Inspection, Failure> {
+    let target = paths(here, place);
     let config = read_json(&target.config);
     let plugin_raw = std::fs::read_to_string(&target.plugin).ok();
-    let skill_path = here.join(super::codex::SKILL_LABEL);
+    let skill_path = here.join(place.skill);
     let skill_raw = std::fs::read_to_string(&skill_path).ok();
-    let agents_skill = super::agents_skill::Skill::read(here, super::agents_skill::CODEX_LABEL);
-    let artifacts_skill = super::artifacts_skill::read(here, super::artifacts_skill::CODEX_LABEL);
+    let agents_skill = super::agents_skill::Skill::read(here, place.agents_label);
+    let artifacts_skill = super::artifacts_skill::read(here, place.artifacts_label);
 
     let mut conflicts: Vec<String> = Vec::new();
     if let Some(conflict) = agents_skill.conflict() {
@@ -309,13 +435,13 @@ fn inspect(here: &Path) -> Result<Inspection, Failure> {
             }
         }
     }
-    if here.join(JSONC_LABEL).exists() {
+    if here.join(place.jsonc).exists() {
         conflicts.push(jsonc_conflict());
     }
 
     let plugin = plugin_raw.as_deref().map(plugin_state);
     if plugin == Some(PluginState::Foreign) {
-        conflicts.push(plugin_conflict());
+        conflicts.push(plugin_conflict(place.plugin));
     }
 
     let skill_file_state = match &skill_raw {
@@ -347,67 +473,17 @@ fn inspect(here: &Path) -> Result<Inspection, Failure> {
 }
 
 /// What a setup run would do in `here`, written nowhere.
-pub(super) fn pending(here: &Path) -> Result<super::Pending, Failure> {
-    super::pending_of(inspect(here), Inspection::nothing_to_write)
+pub(super) fn pending(here: &Path, place: &Place) -> Result<super::Pending, Failure> {
+    super::pending_of(inspect(here, place), Inspection::nothing_to_write)
 }
 
 fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
     let here = &roots.here;
-    let found = inspect(here)?;
-    let nothing_to_write = found.nothing_to_write();
-    let server_missing = found.server_missing();
-    let plugin_writes = found.plugin_writes();
-    let skill_missing_or_replaceable = found.skill_missing_or_replaceable();
-    let Inspection {
-        target,
-        config,
-        plugin_raw,
-        skill_path,
-        skill_raw,
-        agents_skill,
-        artifacts_skill,
-        config_root,
-        plugin,
-        skill_file_state,
-        ..
-    } = found;
-
-    let plugin_item = match plugin {
-        None => PlanItem::new(
-            "create",
-            PLUGIN_LABEL,
-            "the plugin that runs the session hooks",
-        ),
-        Some(PluginState::Previous) => {
-            PlanItem::new("replace", PLUGIN_LABEL, "the copy an earlier vivac wrote")
-        }
-        _ => PlanItem::new("keep", PLUGIN_LABEL, "already the current plugin"),
-    };
-    let mut config_item = PlanItem::new(
-        verb(config.exists, server_missing),
-        CONFIG_LABEL,
-        if server_missing {
-            "the \"vivac\" server"
-        } else {
-            "already has the \"vivac\" server"
-        },
-    );
-    if server_missing {
-        config_item = config_item.with_sub("run", "vivac mcp");
-    }
+    let found = inspect(here, &PROJECT)?;
     let plan_block = format!(
         "{}{}",
         heading(Stream::Out, "vivac setup opencode", here),
-        render_items(
-            Stream::Out,
-            &[
-                plugin_item,
-                config_item,
-                migration_skill_item(&skill_file_state),
-                agents_skill.plan(),
-                artifacts_skill.plan(),
-            ],
-        )
+        render_items(Stream::Out, &found.plan_items(&PROJECT))
     );
 
     if a.has("dry-run") {
@@ -418,7 +494,7 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
         return Ok(0);
     }
 
-    if nothing_to_write {
+    if found.nothing_to_write() {
         tree::note_registry(roots);
         outln!(
             "{}",
@@ -448,38 +524,7 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
         return Ok(0);
     }
 
-    let mut writes = Vec::new();
-    if plugin_writes {
-        writes.push(super::PlannedWrite::write(
-            target.plugin.clone(),
-            PLUGIN_TEXT.to_string(),
-            plugin_raw.clone().map(String::into_bytes),
-        ));
-    }
-    if server_missing {
-        let mut new_config = config_root.clone();
-        let mut servers = new_config
-            .get("mcp")
-            .cloned()
-            .unwrap_or_else(|| Value::object(vec![]));
-        servers.set("vivac", our_server());
-        new_config.set("mcp", servers);
-        writes.push(json_write(
-            &target.config,
-            &config,
-            &config_root,
-            &new_config,
-        ));
-    }
-    if skill_missing_or_replaceable {
-        writes.push(super::PlannedWrite::write(
-            skill_path,
-            skill_text(),
-            skill_raw.clone().map(String::into_bytes),
-        ));
-    }
-    agents_skill.write(&mut writes);
-    artifacts_skill.write(&mut writes);
+    let writes = found.writes();
     super::commit(&writes)?;
 
     tree::note_registry(roots);
@@ -497,7 +542,7 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
 }
 
 /// What `--undo` reads before it decides anything, and what of it is setup's.
-struct UndoInspection {
+pub(super) struct UndoInspection {
     target: Paths,
     config: super::claude_code::JsonFile,
     plugin_raw: Option<String>,
@@ -517,7 +562,7 @@ struct UndoInspection {
 }
 
 impl UndoInspection {
-    fn nothing_to_undo(&self) -> bool {
+    pub(super) fn nothing_to_undo(&self) -> bool {
         !self.server_ours
             && !self.plugin_ours
             && !self.skill_ours
@@ -526,25 +571,25 @@ impl UndoInspection {
     }
 }
 
-fn inspect_undo(here: &Path) -> Result<UndoInspection, Failure> {
-    let target = paths(here);
+pub(super) fn inspect_undo(here: &Path, place: &Place) -> Result<UndoInspection, Failure> {
+    let target = paths(here, place);
     let config = read_json(&target.config);
     let plugin_raw = std::fs::read_to_string(&target.plugin).ok();
-    let skill_path = here.join(super::codex::SKILL_LABEL);
+    let skill_path = here.join(place.skill);
     let skill_raw = std::fs::read_to_string(&skill_path).ok();
-    let agents_skill = super::agents_skill::Skill::read(here, super::agents_skill::CODEX_LABEL);
-    let artifacts_skill = super::artifacts_skill::read(here, super::artifacts_skill::CODEX_LABEL);
+    let agents_skill = super::agents_skill::Skill::read(here, place.agents_label);
+    let artifacts_skill = super::artifacts_skill::read(here, place.artifacts_label);
 
     if let Some((line, column)) = config.parse_error {
         return Err(Failure::Model(format!(
             "{}\n\n  Nothing written.",
-            super::claude_code::unreadable_conflict(CONFIG_LABEL, line, column)
+            super::claude_code::unreadable_conflict(place.config, line, column)
         )));
     }
     if config.not_object {
         return Err(Failure::Model(format!(
             "{}\n\n  Nothing written.",
-            super::claude_code::not_object_conflict(CONFIG_LABEL)
+            super::claude_code::not_object_conflict(place.config)
         )));
     }
 
@@ -559,7 +604,10 @@ fn inspect_undo(here: &Path) -> Result<UndoInspection, Failure> {
     let plugin_ours = matches!(plugin, Some(PluginState::Current | PluginState::Previous));
 
     // The skills are the other harnesses' too: they stay while one is set up.
-    let shared_reason = super::skills_shared_with(here, super::Harness::Opencode);
+    let shared_reason = place
+        .shares_skills
+        .then(|| super::skills_shared_with(here, super::Harness::Opencode))
+        .flatten();
     let shared = shared_reason.is_some();
     let skill_intact = skill_raw.as_deref().is_some_and(skill_fingerprint_intact);
     let skill_ours = !shared && skill_intact;
@@ -587,108 +635,29 @@ fn inspect_undo(here: &Path) -> Result<UndoInspection, Failure> {
 
 /// Whether `--undo` would find anything of setup's in `here`: the same read
 /// `--undo` makes.
-pub(super) fn set_up_in(here: &Path) -> bool {
-    inspect_undo(here).is_ok_and(|found| !found.nothing_to_undo())
+pub(super) fn set_up_in(here: &Path, place: &Place) -> bool {
+    inspect_undo(here, place).is_ok_and(|found| !found.nothing_to_undo())
 }
 
 /// Whether the read `--undo` makes succeeds and finds nothing of setup's in
 /// `here`. A read that fails is not this: damaged files are still to be
 /// reported, not taken for somebody else's.
-pub(super) fn holds_nothing_of_setup(here: &Path) -> bool {
-    inspect_undo(here).is_ok_and(|found| found.nothing_to_undo())
+pub(super) fn holds_nothing_of_setup(here: &Path, place: &Place) -> bool {
+    inspect_undo(here, place).is_ok_and(|found| found.nothing_to_undo())
 }
 
 /// `--undo`: takes off what this harness wrote and leaves the rest. Like the
 /// other harnesses' it reads `here` alone: undoing what an earlier setup
 /// wrote is always safe, whatever the tree above is doing.
 fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
-    let found = inspect_undo(here)?;
-    let nothing_to_undo = found.nothing_to_undo();
-    let UndoInspection {
-        target,
-        config,
-        plugin_raw,
-        skill_path,
-        skill_raw,
-        agents_skill,
-        artifacts_skill,
-        config_root,
-        server_ours,
-        plugin_ours,
-        shared_reason,
-        shared,
-        skill_intact,
-        skill_ours,
-        agents_ours: _,
-        artifacts_ours: _,
-    } = found;
-
-    if nothing_to_undo {
+    let found = inspect_undo(here, &PROJECT)?;
+    if found.nothing_to_undo() {
         outln!("Nothing to undo: none of what setup writes is here.");
         return Ok(0);
     }
 
-    let after_config = without_our_server(&config_root);
-    let is_empty = |value: &Value| value.as_object().is_some_and(<[(String, Value)]>::is_empty);
-
-    let plugin_item = if plugin_ours {
-        PlanItem::new("remove", PLUGIN_LABEL, "the plugin setup wrote")
-    } else if plugin_raw.is_some() {
-        PlanItem::new(
-            "keep",
-            PLUGIN_LABEL,
-            "changed since setup wrote it; left as it is",
-        )
-    } else {
-        PlanItem::new("keep", PLUGIN_LABEL, "left as it is")
-    };
-    let config_item = if server_ours && is_empty(&after_config) {
-        PlanItem::new(
-            "remove",
-            CONFIG_LABEL,
-            "the \"vivac\" server; nothing else is left, so it goes",
-        )
-    } else if server_ours {
-        PlanItem::new("remove", CONFIG_LABEL, "the \"vivac\" server")
-    } else {
-        PlanItem::new("keep", CONFIG_LABEL, "left as it is")
-    };
-    let skill_item = if skill_ours {
-        PlanItem::new("remove", super::codex::SKILL_LABEL, "the skill setup wrote")
-    } else if shared && skill_intact {
-        PlanItem::new(
-            "keep",
-            super::codex::SKILL_LABEL,
-            shared_reason.as_deref().unwrap_or_default(),
-        )
-    } else if skill_raw.is_some() {
-        PlanItem::new(
-            "keep",
-            super::codex::SKILL_LABEL,
-            "changed since setup wrote it; left as it is",
-        )
-    } else {
-        PlanItem::new("keep", super::codex::SKILL_LABEL, "left as it is")
-    };
     let mut s = heading(Stream::Out, "vivac setup opencode --undo", here);
-    s.push_str(&render_items(
-        Stream::Out,
-        &[
-            plugin_item,
-            config_item,
-            skill_item,
-            if shared {
-                agents_skill.shared_plan(shared_reason.as_deref().unwrap_or_default())
-            } else {
-                agents_skill.undo_plan()
-            },
-            if shared {
-                artifacts_skill.shared_plan(shared_reason.as_deref().unwrap_or_default())
-            } else {
-                artifacts_skill.undo_plan()
-            },
-        ],
-    ));
+    s.push_str(&render_items(Stream::Out, &found.plan_items(&PROJECT)));
 
     if a.has("dry-run") {
         outln!("{}", close_with(&s, DRY_RUN_LINE));
@@ -709,46 +678,124 @@ fn undo(here: &Path, a: &Args) -> Result<i32, Failure> {
         return Ok(0);
     }
 
-    let mut writes = Vec::new();
-    if plugin_ours {
-        writes.push(super::PlannedWrite::delete(
-            target.plugin.clone(),
-            plugin_raw.clone().unwrap().into_bytes(),
-        ));
-    }
-    if server_ours {
-        writes.push(json_removal(
-            &target.config,
-            &config,
-            &config_root,
-            &after_config,
-        ));
-    }
-    if skill_ours {
-        writes.push(super::PlannedWrite::delete(
-            skill_path,
-            skill_raw.clone().unwrap().into_bytes(),
-        ));
-    }
-    if !shared {
-        agents_skill.delete(&mut writes);
-        artifacts_skill.delete(&mut writes);
-    }
-    super::commit(&writes)?;
-    if !shared {
-        agents_skill.clean_empty_directory();
-        artifacts_skill.clean_empty_directory();
-    }
-    if skill_ours {
-        remove_if_empty(here.join(super::codex::SKILL_LABEL).parent());
-    }
-    if plugin_ours {
-        remove_if_empty(target.plugin.parent());
-        remove_if_empty(target.plugin.parent().and_then(Path::parent));
-    }
+    super::commit(&found.writes(&PROJECT))?;
+    found.clean_up(here, &PROJECT);
 
     outln!("\nUndone. The tree in .vivac/ is untouched.");
     Ok(0)
+}
+
+impl UndoInspection {
+    /// One line for each piece, under the labels of `place`.
+    pub(super) fn plan_items(&self, place: &Place) -> Vec<PlanItem> {
+        let after_config = without_our_server(&self.config_root);
+        let is_empty = |value: &Value| value.as_object().is_some_and(<[(String, Value)]>::is_empty);
+        let plugin_item = if self.plugin_ours {
+            PlanItem::new("remove", place.plugin, "the plugin setup wrote")
+        } else if self.plugin_raw.is_some() {
+            PlanItem::new(
+                "keep",
+                place.plugin,
+                "changed since setup wrote it; left as it is",
+            )
+        } else {
+            PlanItem::new("keep", place.plugin, "left as it is")
+        };
+        let config_item =
+            if self.server_ours && is_empty(&after_config) && place.removes_emptied_files {
+                PlanItem::new(
+                    "remove",
+                    place.config,
+                    "the \"vivac\" server; nothing else is left, so it goes",
+                )
+            } else if self.server_ours {
+                PlanItem::new("remove", place.config, "the \"vivac\" server")
+            } else {
+                PlanItem::new("keep", place.config, "left as it is")
+            };
+        let reason = self.shared_reason.as_deref().unwrap_or_default();
+        let skill_item = if self.skill_ours {
+            PlanItem::new("remove", place.skill, "the skill setup wrote")
+        } else if self.shared && self.skill_intact {
+            PlanItem::new("keep", place.skill, reason)
+        } else if self.skill_raw.is_some() {
+            PlanItem::new(
+                "keep",
+                place.skill,
+                "changed since setup wrote it; left as it is",
+            )
+        } else {
+            PlanItem::new("keep", place.skill, "left as it is")
+        };
+        vec![
+            plugin_item,
+            config_item,
+            skill_item,
+            if self.shared {
+                self.agents_skill.shared_plan(reason)
+            } else {
+                self.agents_skill.undo_plan()
+            },
+            if self.shared {
+                self.artifacts_skill.shared_plan(reason)
+            } else {
+                self.artifacts_skill.undo_plan()
+            },
+        ]
+    }
+
+    /// Every file `--undo` changes, each checked against what was read.
+    pub(super) fn writes(&self, place: &Place) -> Vec<super::PlannedWrite> {
+        let mut writes = Vec::new();
+        if self.plugin_ours {
+            writes.push(super::PlannedWrite::delete(
+                self.target.plugin.clone(),
+                self.plugin_raw.clone().unwrap().into_bytes(),
+            ));
+        }
+        if self.server_ours {
+            let after_config = without_our_server(&self.config_root);
+            let removal = if place.removes_emptied_files {
+                json_removal
+            } else {
+                json_taking_off
+            };
+            writes.push(removal(
+                &self.target.config,
+                &self.config,
+                &self.config_root,
+                &after_config,
+            ));
+        }
+        if self.skill_ours {
+            writes.push(super::PlannedWrite::delete(
+                self.skill_path.clone(),
+                self.skill_raw.clone().unwrap().into_bytes(),
+            ));
+        }
+        if !self.shared {
+            self.agents_skill.delete(&mut writes);
+            self.artifacts_skill.delete(&mut writes);
+        }
+        writes
+    }
+
+    /// The folders `--undo` emptied, removed once the writes are in.
+    pub(super) fn clean_up(&self, here: &Path, place: &Place) {
+        if !self.shared {
+            self.agents_skill.clean_empty_directory();
+            self.artifacts_skill.clean_empty_directory();
+        }
+        if self.skill_ours {
+            remove_if_empty(here.join(place.skill).parent());
+        }
+        if self.plugin_ours {
+            remove_if_empty(self.target.plugin.parent());
+            if place.removes_emptied_files {
+                remove_if_empty(self.target.plugin.parent().and_then(Path::parent));
+            }
+        }
+    }
 }
 
 const FILES_PARAGRAPH: &str =

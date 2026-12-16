@@ -271,11 +271,7 @@ pub(super) fn verb(exists: bool, needs_write: bool) -> &'static str {
     }
 }
 
-pub(super) fn migration_skill_item(state: &SkillState) -> PlanItem {
-    migration_skill_item_at(state, super::codex::SKILL_LABEL)
-}
-
-fn migration_skill_item_at(state: &SkillState, label: &str) -> PlanItem {
+pub(super) fn migration_skill_item_at(state: &SkillState, label: &str) -> PlanItem {
     let (verb, what) = match state {
         SkillState::Missing => ("create", "how an agent brings another memory into vivac"),
         SkillState::Replaceable => ("replace", "the copy an earlier vivac wrote"),
@@ -596,7 +592,7 @@ pub(super) fn json_removal(
 
 /// The write that takes setup's part off a JSON file and keeps the file,
 /// whatever is left in it.
-fn json_taking_off(
+pub(super) fn json_taking_off(
     path: &Path,
     file: &super::claude_code::JsonFile,
     before: &Value,

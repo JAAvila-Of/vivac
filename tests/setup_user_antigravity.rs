@@ -64,6 +64,7 @@ impl Machine {
             .env("CLAUDE_CONFIG_DIR", self.home().join(".claude"))
             .env("HOME", self.home())
             .env("USERPROFILE", self.home())
+            .env("XDG_CONFIG_HOME", self.home().join(".config"))
             .env("TZ", "UTC")
             .args(args);
         command
@@ -606,16 +607,14 @@ fn an_unreadable_registry_is_one_line_and_not_a_failure() {
 }
 
 #[test]
-fn no_harness_refuses_user_mode_as_unavailable_and_opencode_keeps_its_own_refusal() {
+fn no_harness_refuses_user_mode_as_unavailable() {
     let m = Machine::new("others");
     let cwd = m.folder("no-tree");
-    for harness in ["claude-code", "codex", "antigravity"] {
+    for harness in ["claude-code", "codex", "antigravity", "opencode"] {
         let (out, _) = m.run(&cwd, &["setup", harness, "--user", "--dry-run"]);
         assert!(!out.contains("not available"), "{harness}: {out}");
+        assert!(!out.contains("no --user mode"), "{harness}: {out}");
     }
-    let (out, code) = m.run(&cwd, &["setup", "opencode", "--user", "--yes"]);
-    assert_eq!(code, 2, "{out}");
-    assert!(out.contains("no --user mode"), "{out}");
 }
 
 #[test]

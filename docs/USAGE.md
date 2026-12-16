@@ -413,9 +413,11 @@ From node JSON, select the diagnostic subset with
 
 `doctor` checks the configuration in the current lane's folder and reads the
 evidence left by its hooks, without changing any files or starting a harness.
-Without an argument it examines the harnesses with project configuration;
-`doctor claude-code` or `doctor codex` selects one explicitly. It reports
-missing files and commands with a step to fix them. An installed command is
+Without an argument it examines the harnesses with project configuration,
+reports the ones set up at user level, and warns about a harness whose own
+folder is on this machine but has neither setup; `doctor claude-code` or
+`doctor codex` selects one explicitly. It reports missing files and commands
+with a step to fix them. An installed command is
 **configured**, not proof that it ran.
 
 The opening recorded in the log and the last close-hook result identify a

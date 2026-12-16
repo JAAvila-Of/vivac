@@ -21,6 +21,13 @@ use crate::style::{self, Stream};
 use std::path::{Path, PathBuf};
 
 const SETTINGS_LABEL: &str = "settings.json";
+
+/// Said after `--undo` when OpenCode's user setup read the skills it took.
+const OPENCODE_READ: &str = "OpenCode's user setup read these skills from here. Give it its own copy:\n  vivac setup opencode --user";
+
+/// Said after setup when OpenCode's user setup holds copies of the same
+/// skills, which OpenCode now reads twice.
+const OPENCODE_COPIES: &str = "OpenCode's user setup holds its own copy of these skills, and OpenCode now reads both. Drop its copy:\n  vivac setup opencode --user";
 const MIGRATE_LABEL: &str = "skills/vivac-migrate/SKILL.md";
 const BUNDLE_LABEL: &str = "skills/vivac-opening";
 
@@ -278,6 +285,9 @@ fn apply(dir: &Path, a: &Args) -> Result<i32, Failure> {
         ])
     );
     print_project_trees();
+    if super::opencode_user::holds_own_copies(dir) {
+        outln!("\n{OPENCODE_COPIES}");
+    }
     Ok(0)
 }
 
@@ -382,6 +392,7 @@ pub(super) fn set_up_in(dir: &Path) -> bool {
 
 fn undo(dir: &Path, a: &Args) -> Result<i32, Failure> {
     let found = inspect_undo(dir)?;
+    let opencode_read = super::opencode_user::reads_skills_from(dir);
     let nothing_to_undo = found.nothing_to_undo();
     let UndoInspection {
         bundle,
@@ -515,6 +526,9 @@ fn undo(dir: &Path, a: &Args) -> Result<i32, Failure> {
         outln!("\nThe edited opening bundle was kept and may still execute.");
     } else {
         outln!("\nUndone.");
+    }
+    if opencode_read && !dir.join(MIGRATE_LABEL).exists() {
+        outln!("\n{OPENCODE_READ}");
     }
     Ok(0)
 }

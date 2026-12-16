@@ -621,6 +621,36 @@ pub(crate) fn configured(here: &Path, name: &str) -> bool {
         .all(|check| check.status == "ok")
 }
 
+/// The harness's name for people when its own folder is on this machine,
+/// which is the one sign of it vivac reads without running it, and nothing
+/// of its user-level setup is there.
+fn installed_without_vivac(name: &str) -> Option<&'static str> {
+    let (display, dir, set_up): (_, _, fn(&Path) -> bool) = match name {
+        "claude-code" => (
+            "Claude Code",
+            super::claude_user::config_dir(),
+            super::claude_user::set_up_in,
+        ),
+        "codex" => ("Codex", super::codex_user::home_dir(), |dir| {
+            super::codex::set_up_in(dir, &super::codex::USER, false)
+        }),
+        "antigravity" => (
+            "Antigravity",
+            super::antigravity_user::config_dir(),
+            |dir| super::antigravity::set_up_in(dir, &super::antigravity::USER, false),
+        ),
+        "opencode" => ("OpenCode", super::opencode_user::config_dir(), |dir| {
+            super::opencode::set_up_in(dir, &super::opencode::USER)
+        }),
+        _ => return None,
+    };
+    // A user setup that is there but stale is not "no vivac": refresh is
+    // what it needs, and this line would send the person the wrong way.
+    dir.filter(|dir| std::fs::metadata(dir).is_ok_and(|metadata| metadata.is_dir()))
+        .filter(|dir| !set_up(dir))
+        .map(|_| display)
+}
+
 pub(crate) fn run(cwd: &Path, args: &Args) -> Result<i32, Failure> {
     let chosen = args.positional(0);
     if !args.extra(1).is_empty()
@@ -738,9 +768,36 @@ pub(crate) fn run(cwd: &Path, args: &Args) -> Result<i32, Failure> {
             );
             continue;
         }
+        if name == "opencode"
+            && !present
+            && (chosen.is_none() || chosen == Some(name))
+            && super::opencode_user::installed()
+        {
+            found = true;
+            report.add(
+                "opencode",
+                "ok",
+                "user-level setup: the plugin and the server are in OpenCode's configuration folder; no project files are needed",
+                None,
+            );
+            continue;
+        }
         if chosen == Some(name) || (chosen.is_none() && present) {
             found = true;
             harness(here, name, &mut report);
+        } else if chosen.is_none() {
+            // Not set up here nor for the user: worth a line only where the
+            // harness itself is on this machine.
+            if let Some(display) = installed_without_vivac(name) {
+                report.add(
+                    name,
+                    "warning",
+                    &format!(
+                        "{display} is installed on this machine and vivac is not set up for it"
+                    ),
+                    Some(&format!("vivac setup {name} --user")),
+                );
+            }
         }
     }
     if !found {

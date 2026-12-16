@@ -8,7 +8,7 @@
 //! decides, so this holds no second definition of either. A conflict is
 //! listed and never applied: setup does not overwrite what it did not write.
 
-use super::{antigravity, antigravity_user, opencode};
+use super::{antigravity, antigravity_user, opencode, opencode_user};
 use super::{claude_code, claude_user, codex, codex_user, Harness, Pending};
 use crate::args::Args;
 use crate::failure::Failure;
@@ -35,7 +35,7 @@ struct UserLevel {
     pending: fn(&Path) -> Result<Pending, Failure>,
 }
 
-fn user_levels() -> [UserLevel; 3] {
+fn user_levels() -> [UserLevel; 4] {
     [
         UserLevel {
             harness: Harness::ClaudeCode,
@@ -55,6 +55,12 @@ fn user_levels() -> [UserLevel; 3] {
             set_up_in: |dir| antigravity::set_up_in(dir, &antigravity::USER, false),
             pending: |dir| antigravity::pending(dir, &antigravity::USER),
         },
+        UserLevel {
+            harness: Harness::Opencode,
+            dir: opencode_user::config_dir,
+            set_up_in: |dir| opencode::set_up_in(dir, &opencode::USER),
+            pending: opencode_user::pending,
+        },
     ]
 }
 
@@ -69,7 +75,7 @@ fn project_set_up(harness: Harness, folder: &Path) -> bool {
         Harness::ClaudeCode => claude_code::set_up_in(folder),
         Harness::Codex => codex::set_up_in(folder, &codex::PROJECT, shared()),
         Harness::Antigravity => antigravity::set_up_in(folder, &antigravity::PROJECT, shared()),
-        Harness::Opencode => opencode::set_up_in(folder),
+        Harness::Opencode => opencode::set_up_in(folder, &opencode::PROJECT),
     }
 }
 
@@ -83,7 +89,7 @@ pub(super) fn holds_nothing_of_setup(harness: Harness, folder: &Path) -> bool {
         Harness::Antigravity => {
             antigravity::holds_nothing_of_setup(folder, &antigravity::PROJECT, shared())
         }
-        Harness::Opencode => opencode::holds_nothing_of_setup(folder),
+        Harness::Opencode => opencode::holds_nothing_of_setup(folder, &opencode::PROJECT),
     }
 }
 
@@ -93,7 +99,7 @@ fn project_pending(harness: Harness, folder: &Path) -> Result<Pending, Failure> 
         Harness::ClaudeCode => claude_code::pending(folder),
         Harness::Codex => codex::pending(folder, &codex::PROJECT),
         Harness::Antigravity => antigravity::pending(folder, &antigravity::PROJECT),
-        Harness::Opencode => opencode::pending(folder),
+        Harness::Opencode => opencode::pending(folder, &opencode::PROJECT),
     }
 }
 

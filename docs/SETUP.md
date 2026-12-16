@@ -203,7 +203,6 @@ does not:
 | Where it runs | sessions opened in that folder | every session of that harness on this machine, in any folder |
 | Who gets it | anyone who clones the project, if you commit the files | you, on this machine |
 | How often you run it | once in each folder you open the agent in | once per harness on each machine |
-| Harnesses | all four | Claude Code, Codex and Antigravity |
 
 Choose project setup when the configuration should travel with the code. The
 files sit in the repository next to what they serve, so a teammate who clones
@@ -216,9 +215,10 @@ harness except OpenCode reads a parent folder's project configuration. The cost
 is reach: vivac starts in every session of that harness, including in folders
 with no tree. There it exits quietly, but it still starts.
 
-OpenCode has no `--user` mode. It reads the project configuration of the
-parent folder, so project setup in the folder that holds the tree covers the
-repositories below it.
+OpenCode does read the project configuration of a parent folder, so project
+setup in the folder that holds the tree covers the repositories below it. It
+does not cover a lane kept in a folder of its own, outside the tree's folder:
+OpenCode finds nothing there, and `--user` is what reaches it.
 
 Use one or the other for a tree, not both. With both, the agent sees vivac's
 tools twice, and the [section below](#user-level-setup) explains how to remove
@@ -238,6 +238,7 @@ with `vivac scope work`. See
 vivac setup claude-code --user
 vivac setup codex --user
 vivac setup antigravity --user
+vivac setup opencode --user
 ```
 
 For one case: the tree lives in a parent folder that holds several
@@ -247,8 +248,9 @@ project configuration from a repository of its own, but all three read their
 own configuration folder everywhere. `--user` installs there, once, and needs no
 tree: it resolves none, plants none, and runs from any folder. Everywhere
 else, run plain `vivac setup claude-code`, `vivac setup codex` or
-`vivac setup antigravity` in the folder that holds the tree. The rest of this
-section describes Claude Code; Codex and Antigravity follow it.
+`vivac setup antigravity` in the folder that holds the tree. OpenCode, which
+reads a parent folder, needs `--user` for lanes kept outside the tree's folder.
+The rest of this section describes Claude Code; the other three follow it.
 
 It writes only inside Claude Code's configuration folder, `CLAUDE_CONFIG_DIR`
 when that is set and `~/.claude` otherwise, and never touches `~/.claude.json`:
@@ -283,9 +285,15 @@ changes them itself.
 `vivac setup claude-code --user --undo` removes only what it wrote: its hook
 entries, the three skills and the opening bundle, by the same ownership rules
 as above, so an edited file is kept and reported. It leaves the rest of
-`settings.json` in place, and the configuration folder itself. `vivac doctor`
-reports a tree with no project files as set up at user level when it finds the
-hooks and the bundle there.
+`settings.json` in place, and the configuration folder itself. When
+OpenCode's user setup was reading the skills from this folder, it says so,
+with the command that gives OpenCode its own copy. `vivac doctor` reports a tree with no project files as set up at user
+level when it finds the hooks and the bundle there.
+
+`vivac doctor` also names each harness whose own configuration folder is on
+this machine but that has neither setup for the lane, with the `--user`
+command that adds it. A session there runs without vivac and nothing else
+says so. It is a warning, so it does not change the exit code.
 
 #### Codex
 
@@ -349,6 +357,42 @@ when they are left empty (`{}` and `{"mcpServers": {}}`). `vivac doctor`
 reports a tree with no project files as set up at user level when the hook
 group and the server are intact there.
 
+#### OpenCode
+
+`vivac setup opencode --user` writes only inside OpenCode's configuration
+folder, `$XDG_CONFIG_HOME/opencode` when that is set and `~/.config/opencode`
+otherwise, on Windows too, and refuses with "Nothing written" if that folder
+does not exist:
+
+| Where | What |
+|---|---|
+| `plugins/vivac.ts` | the plugin project setup writes, byte for byte |
+| `opencode.json` | the `vivac` server, merged into what is there; an `opencode.jsonc` beside it is refused, as in project mode |
+| `skills/vivac-migrate/`, `skills/vivac-agents/`, `skills/vivac-artifacts/` | the three skills, each only if OpenCode does not already read it elsewhere |
+
+OpenCode also reads the skills under `~/.claude/skills` and `~/.agents/skills`,
+so with Claude Code's user setup in place it already has all three. Setup does
+not copy a skill OpenCode finds there, and removes a copy it made earlier once
+the other one is there. Each setup keeps to its own folder, so the two can
+disagree for a while: set up Claude Code after OpenCode and OpenCode reads the
+skills twice, undo Claude Code's and it reads none. Each of them says so, with
+the command that fixes it, `vivac setup opencode --user`, and
+`vivac setup --refresh` (which `vivac update` runs) does it too. Those are the
+folders in the home folder: `CLAUDE_CONFIG_DIR` does not move what OpenCode
+reads, so with it set elsewhere the skills are copied.
+
+**Remove the project setup from the trees you use this way.** While a tree
+keeps `.opencode/plugins/vivac.ts`, the plugin runs twice there and the agent
+sees the tools twice. The run lists the trees this machine knows that have it,
+with `cd <folder> && vivac setup opencode --undo`, and never changes them
+itself.
+
+`vivac setup opencode --user --undo` removes the plugin, the `vivac` server and
+the skills it wrote, never the ones in `~/.claude/skills`, and keeps
+`opencode.json` and the folder even when they are left empty. `vivac doctor`
+reports a tree with no project files as set up at user level when the plugin
+and the server are intact there.
+
 ### Bringing every setup up to date
 
 ```sh
@@ -357,8 +401,8 @@ vivac setup --refresh [--dry-run]
 
 A new vivac can write more than the one that set a place up: a hook, a skill,
 a changed server entry. `--refresh` looks at every place this machine has a
-setup in, the user level of Claude Code, Codex and Antigravity and each
-folder the registry knows, and lists the ones the current version would write
+setup in, the user level of each of the four harnesses and each folder the
+registry knows, and lists the ones the current version would write
 to. A place counts as set up when its `--undo` would find something to take
 off, and what it would write is read the way `vivac setup <harness>` reads it
 before it asks, so the two cannot disagree. It takes no harness, no `--user`

@@ -79,7 +79,7 @@ fn user_home_beside(vivac_home: &Path) -> PathBuf {
 }
 
 /// [`Sandbox::isolation`] for a test that holds only a `VIVAC_HOME` path:
-/// the same five variables, with `CODEX_HOME` inside the user's home.
+/// the same six variables, with `CODEX_HOME` inside the user's home.
 #[allow(dead_code)]
 pub fn isolation_at(vivac_home: &Path) -> Vec<(&'static str, PathBuf)> {
     let user = user_home_beside(vivac_home);
@@ -87,6 +87,7 @@ pub fn isolation_at(vivac_home: &Path) -> Vec<(&'static str, PathBuf)> {
         ("VIVAC_HOME", vivac_home.to_path_buf()),
         ("CODEX_HOME", user.join(".codex")),
         ("CLAUDE_CONFIG_DIR", user.join(".claude")),
+        ("XDG_CONFIG_HOME", user.join(".config")),
         ("HOME", user.clone()),
         ("USERPROFILE", user),
     ]
@@ -212,7 +213,7 @@ impl Sandbox {
 
     /// Every variable that points a spawned binary at this sandbox instead
     /// of at the machine running the suite: `VIVAC_HOME`, `CODEX_HOME`,
-    /// `CLAUDE_CONFIG_DIR`, `HOME` and `USERPROFILE`. Apply it with
+    /// `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME`, `HOME` and `USERPROFILE`. Apply it with
     /// `Command::envs` at every place a test spawns the binary; a variable
     /// a test needs differently is set after it.
     #[allow(dead_code)]
@@ -221,6 +222,7 @@ impl Sandbox {
             ("VIVAC_HOME", self.1.clone()),
             ("CODEX_HOME", self.0.join(".codex")),
             ("CLAUDE_CONFIG_DIR", self.user_home().join(".claude")),
+            ("XDG_CONFIG_HOME", self.user_home().join(".config")),
             ("HOME", self.user_home()),
             ("USERPROFILE", self.user_home()),
         ]
