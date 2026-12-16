@@ -69,7 +69,7 @@ fn project_set_up(harness: Harness, folder: &Path) -> bool {
         Harness::ClaudeCode => claude_code::set_up_in(folder),
         Harness::Codex => codex::set_up_in(folder, &codex::PROJECT, shared()),
         Harness::Antigravity => antigravity::set_up_in(folder, &antigravity::PROJECT, shared()),
-        Harness::Opencode => opencode::set_up_in(folder),
+        Harness::Opencode => opencode::set_up_in(folder, &opencode::PROJECT),
     }
 }
 
@@ -83,7 +83,7 @@ pub(super) fn holds_nothing_of_setup(harness: Harness, folder: &Path) -> bool {
         Harness::Antigravity => {
             antigravity::holds_nothing_of_setup(folder, &antigravity::PROJECT, shared())
         }
-        Harness::Opencode => opencode::holds_nothing_of_setup(folder),
+        Harness::Opencode => opencode::holds_nothing_of_setup(folder, &opencode::PROJECT),
     }
 }
 
@@ -93,7 +93,7 @@ fn project_pending(harness: Harness, folder: &Path) -> Result<Pending, Failure> 
         Harness::ClaudeCode => claude_code::pending(folder),
         Harness::Codex => codex::pending(folder, &codex::PROJECT),
         Harness::Antigravity => antigravity::pending(folder, &antigravity::PROJECT),
-        Harness::Opencode => opencode::pending(folder),
+        Harness::Opencode => opencode::pending(folder, &opencode::PROJECT),
     }
 }
 
