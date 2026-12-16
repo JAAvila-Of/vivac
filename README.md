@@ -328,6 +328,40 @@ supply chain of a tool that reads their work.
 SQLite is compiled into the binary; no system SQLite or Python installation is
 required at runtime. Release archives include the compiled dependency.
 
+### On Windows
+
+vivac is a command-line program. Double-clicking `vivac.exe` opens a window
+that closes at once; run it from PowerShell or another terminal instead.
+
+**From a release.** Download `vivac-x86_64-pc-windows-msvc.zip` and
+`SHA256SUMS`, then, in the folder that holds both:
+
+```powershell
+$zip = "vivac-x86_64-pc-windows-msvc.zip"
+$want = ((Select-String -SimpleMatch $zip SHA256SUMS).Line -split "\s+")[0]
+if ((Get-FileHash $zip).Hash -ne $want) { throw "checksum mismatch" }
+$dir = "$env:LOCALAPPDATA\Programs\vivac"
+Expand-Archive $zip $env:TEMP\vivac -Force
+New-Item -ItemType Directory -Force $dir | Out-Null
+Copy-Item $env:TEMP\vivac\vivac-x86_64-pc-windows-msvc\vivac.exe $dir
+$path = [Environment]::GetEnvironmentVariable("Path", "User")
+[Environment]::SetEnvironmentVariable("Path", "$path;$dir", "User")
+```
+
+Open a new terminal and check it with `vivac --version`. The binary needs
+nothing else installed.
+
+**With `cargo install`.** Rust on Windows links with Microsoft's linker, so
+it needs the Build Tools for Visual Studio with the C++ workload, which also
+compile SQLite. Without them the build stops with "linker `link.exe` not
+found". To install them:
+
+```powershell
+winget install Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+```
+
+Then open a new terminal and run `cargo install vivac`.
+
 To move to a newer release, run `vivac update`. It shows how this vivac was
 installed and what replacing it takes — the `cargo install` that built it, or
 the release archive it came from, checked against `SHA256SUMS` — and does it
