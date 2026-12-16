@@ -480,19 +480,6 @@ fn an_unreadable_registry_is_one_line_and_not_a_failure() {
 }
 
 #[test]
-fn opencode_has_no_user_mode() {
-    let m = Machine::new("opencode");
-    let cwd = m.folder("no-tree");
-    let (out, code) = m.run(&cwd, &["setup", "opencode", "--user", "--yes"]);
-    assert_eq!(code, 2, "{out}");
-    assert!(
-        out.contains("OpenCode already reads the project configuration of the parent folder, so run vivac setup opencode in the folder that holds the tree."),
-        "{out}"
-    );
-    assert!(is_empty(&m.config));
-}
-
-#[test]
 fn the_moved_flags_are_still_refused_with_user() {
     let m = Machine::new("tombstone");
     let cwd = m.folder("no-tree");

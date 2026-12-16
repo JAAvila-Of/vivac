@@ -21,6 +21,9 @@ use crate::style::{self, Stream};
 use std::path::{Path, PathBuf};
 
 const SETTINGS_LABEL: &str = "settings.json";
+
+/// Why `--undo` keeps the skills while OpenCode's user-level setup reads them.
+const OPENCODE_READS: &str = "shared with OpenCode's user setup, which reads them from here";
 const MIGRATE_LABEL: &str = "skills/vivac-migrate/SKILL.md";
 const BUNDLE_LABEL: &str = "skills/vivac-opening";
 
@@ -328,14 +331,15 @@ struct UndoInspection {
     taken: super::claude_code::HooksTaken,
     custom_commands: bool,
     skill_ours: bool,
+    /// OpenCode's user-level setup reads the skills from here: they stay.
+    opencode_reads: bool,
 }
 
 impl UndoInspection {
     fn nothing_to_undo(&self) -> bool {
         !self.taken.any()
             && !self.skill_ours
-            && !self.agents_skill.ours()
-            && !self.artifacts_skill.ours()
+            && (self.opencode_reads || !self.agents_skill.ours() && !self.artifacts_skill.ours())
             && self.bundle.writes.is_empty()
             && !self.bundle_kept
     }
@@ -357,7 +361,8 @@ fn inspect_undo(dir: &Path) -> Result<UndoInspection, Failure> {
     let mut remaining = settings_root.clone();
     let taken = take_off_hooks(&mut remaining);
     let custom_commands = HookNeeds::read(&settings_root).is_err();
-    let skill_ours = skill_raw.as_deref().is_some_and(skill_fingerprint_intact);
+    let opencode_reads = super::opencode_user::relies_on(dir);
+    let skill_ours = !opencode_reads && skill_raw.as_deref().is_some_and(skill_fingerprint_intact);
     Ok(UndoInspection {
         bundle,
         bundle_kept,
@@ -371,6 +376,7 @@ fn inspect_undo(dir: &Path) -> Result<UndoInspection, Failure> {
         taken,
         custom_commands,
         skill_ours,
+        opencode_reads,
     })
 }
 
@@ -396,6 +402,7 @@ fn undo(dir: &Path, a: &Args) -> Result<i32, Failure> {
         taken,
         custom_commands,
         skill_ours,
+        opencode_reads,
     } = found;
     if nothing_to_undo {
         if custom_commands {
@@ -430,6 +437,8 @@ fn undo(dir: &Path, a: &Args) -> Result<i32, Failure> {
     }
     let (skill_verb, skill_what) = if skill_ours {
         ("remove", "the skill setup wrote")
+    } else if opencode_reads && skill_raw.is_some() {
+        ("keep", OPENCODE_READS)
     } else if skill_raw.is_some() {
         ("keep", "changed since setup wrote it; left as it is")
     } else {
@@ -438,8 +447,16 @@ fn undo(dir: &Path, a: &Args) -> Result<i32, Failure> {
     let mut items = vec![
         settings_item,
         PlanItem::new(skill_verb, MIGRATE_LABEL, skill_what),
-        agents_skill.undo_plan(),
-        artifacts_skill.undo_plan(),
+        if opencode_reads {
+            agents_skill.shared_plan(OPENCODE_READS)
+        } else {
+            agents_skill.undo_plan()
+        },
+        if opencode_reads {
+            artifacts_skill.shared_plan(OPENCODE_READS)
+        } else {
+            artifacts_skill.undo_plan()
+        },
     ];
     items.extend(bundle_items(&bundle, dir));
     if bundle_kept {
@@ -501,12 +518,16 @@ fn undo(dir: &Path, a: &Args) -> Result<i32, Failure> {
             skill_raw.unwrap().into_bytes(),
         ));
     }
-    agents_skill.delete(&mut writes);
-    artifacts_skill.delete(&mut writes);
+    if !opencode_reads {
+        agents_skill.delete(&mut writes);
+        artifacts_skill.delete(&mut writes);
+    }
     let applied = bundle.with_writes(writes)?.commit()?;
     print_bundle_cleanup(&applied);
-    agents_skill.clean_empty_directory();
-    artifacts_skill.clean_empty_directory();
+    if !opencode_reads {
+        agents_skill.clean_empty_directory();
+        artifacts_skill.clean_empty_directory();
+    }
     if skill_ours {
         super::claude_code::remove_if_empty(dir.join(MIGRATE_LABEL).parent());
     }

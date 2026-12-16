@@ -455,3 +455,44 @@ fn a_copy_setup_made_goes_once_claude_holds_the_skills() {
         assert!(m.claude_skill(name).is_file(), "{name}");
     }
 }
+
+#[test]
+fn claude_user_undo_keeps_the_skills_opencode_reads() {
+    let m = Machine::new("claude-undo-keeps");
+    let cwd = m.folder("no-tree");
+    m.ok(&cwd, &["setup", "claude-code", "--user", "--yes"]);
+    m.ok(&cwd, &["setup", "opencode", "--user", "--yes"]);
+    let out = m.ok(&cwd, &["setup", "claude-code", "--user", "--undo", "--yes"]);
+    assert!(out.contains("shared with OpenCode's user setup"), "{out}");
+    for name in SKILLS {
+        assert!(m.claude_skill(name).is_file(), "{name}: {out}");
+    }
+    let settings = std::fs::read_to_string(m.claude.join("settings.json")).unwrap_or_default();
+    assert!(!settings.contains("vivac session"), "{settings}");
+}
+
+#[test]
+fn claude_user_undo_takes_the_skills_when_opencode_has_its_own() {
+    let m = Machine::new("claude-undo-takes");
+    let cwd = m.folder("no-tree");
+    let elsewhere = m.folder("elsewhere");
+    let claude_elsewhere = |args: &[&str]| {
+        let (out, code) = m.run_with(m.command(&cwd, args).env("CLAUDE_CONFIG_DIR", &elsewhere));
+        assert_eq!(code, 0, "{out}");
+        out
+    };
+    claude_elsewhere(&["setup", "claude-code", "--user", "--yes"]);
+    m.ok(&cwd, &["setup", "opencode", "--user", "--yes"]);
+    claude_elsewhere(&["setup", "claude-code", "--user", "--undo", "--yes"]);
+    for name in SKILLS {
+        assert!(
+            !elsewhere
+                .join("skills")
+                .join(name)
+                .join("SKILL.md")
+                .exists(),
+            "{name}"
+        );
+        assert!(m.skill(name).is_file(), "{name}");
+    }
+}
