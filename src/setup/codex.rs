@@ -972,10 +972,6 @@ impl Inspection {
 /// setup did not write it or it was changed since -- the same rejection
 /// `claude_code.rs` gives its own skill, naming this harness's own path
 /// (`t592` tranche 2, piece B).
-pub(super) fn skill_conflict() -> String {
-    skill_conflict_at(SKILL_LABEL)
-}
-
 pub(super) fn skill_conflict_at(label: &str) -> String {
     format!(
         "  {label} is already there, and either setup did not write it or\n  \

@@ -208,8 +208,25 @@ fn skills_opencode_already_reads_from_claude_are_not_copied() {
     let out = m.ok(&cwd, &["setup", "opencode", "--user", "--yes"]);
     for name in SKILLS {
         assert!(!m.skill(name).exists(), "{name}: {out}");
+        // The plan names the file OpenCode reads, which is there, and not a
+        // copy in its own folder, which is not.
+        let line = out
+            .lines()
+            .find(|line| line.contains(&m.claude_skill(name).display().to_string()))
+            .unwrap_or_else(|| panic!("{name}: {out}"));
+        assert!(line.trim_start().starts_with("keep"), "{line}");
+        assert!(
+            line.contains("OpenCode reads it here, so setup does not copy it"),
+            "{line}"
+        );
+        assert!(
+            !out.lines().any(|line| line
+                .split_whitespace()
+                .nth(1)
+                .is_some_and(|path| path == format!("skills/{name}/SKILL.md"))),
+            "{name}: {out}"
+        );
     }
-    assert!(out.contains("already read by OpenCode from"), "{out}");
     assert!(m.plugin().is_file());
 }
 
@@ -299,7 +316,18 @@ fn it_refuses_opencode_jsonc_and_a_foreign_vivac_server_and_writes_nothing() {
     std::fs::write(m.opencode.join("opencode.jsonc"), "{}\n").unwrap();
     let (out, code) = m.user(&cwd, &["--yes"]);
     assert_ne!(code, 0, "{out}");
-    assert!(out.contains("opencode.jsonc"), "{out}");
+    let flat = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    // With no opencode.json, nothing is "next to" it, and the way out is the
+    // one that ends with the whole setup in place.
+    assert!(!flat.contains("is next to opencode.json"), "{out}");
+    assert!(
+        flat.contains("opencode.jsonc is here, and setup does not edit it"),
+        "{out}"
+    );
+    assert!(
+        flat.contains("Move what it holds into opencode.json as plain JSON and remove it"),
+        "{out}"
+    );
     assert!(!m.plugin().exists());
     std::fs::remove_file(m.opencode.join("opencode.jsonc")).unwrap();
 
@@ -452,8 +480,35 @@ fn a_copy_setup_made_goes_once_claude_holds_the_skills() {
     assert!(out.contains("OpenCode reads it from"), "{out}");
     for name in SKILLS {
         assert!(!m.skill(name).exists(), "{name}: {out}");
+        assert!(
+            !m.skill(name).parent().unwrap().exists(),
+            "{name}: its emptied folder stays behind"
+        );
         assert!(m.claude_skill(name).is_file(), "{name}");
     }
+}
+
+#[test]
+fn a_refusal_names_opencode_configuration_folder_and_its_own_paths() {
+    let m = Machine::new("refusal-folder");
+    let cwd = m.folder("no-tree");
+    let skill = m.skill("vivac-migrate");
+    std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    std::fs::write(&skill, "---\nname: vivac-migrate\n---\nmine\n").unwrap();
+    std::fs::write(m.config(), "{\"mcp\": 1}\n").unwrap();
+    let (out, code) = m.user(&cwd, &["--yes"]);
+    assert_ne!(code, 0, "{out}");
+    assert!(
+        out.contains(&format!(
+            "In OpenCode's configuration folder, {}:",
+            m.opencode.display()
+        )),
+        "{out}"
+    );
+    assert!(out.contains("skills/vivac-migrate/SKILL.md"), "{out}");
+    assert!(!out.contains(".agents/skills"), "{out}");
+    assert!(out.contains("opencode.json has an \"mcp\" entry"), "{out}");
+    assert!(!m.plugin().exists());
 }
 
 #[test]
@@ -580,6 +635,11 @@ fn doctor_warns_about_a_harness_installed_without_vivac() {
         "{out}"
     );
     assert!(out.contains("vivac setup opencode --user"), "{out}");
+    // The folder was looked at: the line is a warning, not a check that could not be made.
+    assert!(
+        flat.contains("[warning] opencode: OpenCode is installed"),
+        "{out}"
+    );
     let (json_out, json_code) = m.run(&cwd, &["doctor", "--json"]);
     assert_eq!(json_code, code, "{json_out}");
     let report: serde_json::Value = serde_json::from_str(json_out.trim()).unwrap();
@@ -590,6 +650,62 @@ fn doctor_warns_about_a_harness_installed_without_vivac() {
         .find(|c| c["name"] == "opencode")
         .unwrap_or_else(|| panic!("{json_out}"));
     assert_eq!(warning["status"], "warning");
+
+    // The warnings add no error and change no exit code: the same tree with
+    // no harness installed reports the same errors.
+    std::fs::remove_dir_all(&m.opencode).unwrap();
+    std::fs::remove_dir_all(&m.claude).unwrap();
+    let (bare_out, bare_code) = m.run(&cwd, &["doctor", "--json"]);
+    let bare: serde_json::Value = serde_json::from_str(bare_out.trim()).unwrap();
+    assert!(
+        !bare_out.contains("is installed on this machine"),
+        "{bare_out}"
+    );
+    assert_eq!(bare_code, code, "{bare_out}");
+    assert_eq!(bare["errors"], report["errors"], "{bare_out}\n{json_out}");
+    let names = |r: &serde_json::Value| {
+        r["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["status"] == "error")
+            .map(|c| c["name"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&bare), names(&report));
+}
+
+#[test]
+fn doctor_never_sends_to_a_setup_that_refuses_beside_opencode_jsonc() {
+    let m = Machine::new("doctor-jsonc");
+    let cwd = m.folder("tree");
+    m.ok(&cwd, &["init", "--yes"]);
+    std::fs::write(m.opencode.join("opencode.jsonc"), "// mine\n{}\n").unwrap();
+    let (json_out, _) = m.run(&cwd, &["doctor", "--json"]);
+    let report: serde_json::Value = serde_json::from_str(json_out.trim()).unwrap();
+    let warning = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "opencode")
+        .unwrap_or_else(|| panic!("{json_out}"));
+    assert_eq!(warning["status"], "warning");
+    let detail = warning["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("setup does not write beside its opencode.jsonc"),
+        "{detail}"
+    );
+    let fix = warning["fix"].as_str().unwrap();
+    assert!(
+        fix.starts_with(
+            "Move what opencode.jsonc holds into opencode.json as plain JSON and remove it"
+        ),
+        "{fix}"
+    );
+    assert!(
+        fix.ends_with("then run vivac setup opencode --user."),
+        "{fix}"
+    );
 }
 
 #[test]

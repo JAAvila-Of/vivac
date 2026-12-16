@@ -243,12 +243,23 @@ fn name_conflict(entry: &str) -> String {
     )
 }
 
-fn jsonc_conflict() -> String {
-    format!(
-        "  {JSONC_LABEL} is next to {CONFIG_LABEL}, and OpenCode reads both, so setup\n  \
-         cannot tell which of them should hold the server.\n\n{}",
-        by_hand()
-    )
+/// `beside`: whether `opencode.json` is there too. Without it there is no
+/// file to add the server to by hand, and the way out is the one that ends
+/// with the whole setup in place.
+fn jsonc_conflict(beside: bool) -> String {
+    if beside {
+        format!(
+            "  {JSONC_LABEL} is next to {CONFIG_LABEL}, and OpenCode reads both, so setup\n  \
+             cannot tell which of them should hold the server.\n\n{}",
+            by_hand()
+        )
+    } else {
+        format!(
+            "  {JSONC_LABEL} is here, and setup does not edit it: comments and trailing\n  \
+             commas mean it cannot be rewritten whole. Move what it holds into\n  \
+             {CONFIG_LABEL} as plain JSON and remove it, then run setup again."
+        )
+    }
 }
 
 fn plugin_conflict(label: &str) -> String {
@@ -436,7 +447,7 @@ pub(super) fn inspect(here: &Path, place: &Place) -> Result<Inspection, Failure>
         }
     }
     if here.join(place.jsonc).exists() {
-        conflicts.push(jsonc_conflict());
+        conflicts.push(jsonc_conflict(target.config.exists()));
     }
 
     let plugin = plugin_raw.as_deref().map(plugin_state);
@@ -449,7 +460,7 @@ pub(super) fn inspect(here: &Path, place: &Place) -> Result<Inspection, Failure>
         Some(text) => skill_state(text),
     };
     if matches!(skill_file_state, super::claude_code::SkillState::Conflict) {
-        conflicts.push(super::codex::skill_conflict());
+        conflicts.push(super::codex::skill_conflict_at(place.skill));
     }
 
     if !conflicts.is_empty() {

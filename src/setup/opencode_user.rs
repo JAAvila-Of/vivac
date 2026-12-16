@@ -168,29 +168,56 @@ fn ours(name: &str, dir: &Path, label: &'static str, text: &str) -> bool {
 }
 
 /// The plan and the writes of one run: a skill read elsewhere is not
-/// written, and setup's own copy of it goes.
+/// written, and setup's own copy of it goes. The plan names the file
+/// OpenCode reads, which is there, rather than a copy here that is not.
 fn plan(dir: &Path) -> Result<(Vec<PlanItem>, Vec<super::PlannedWrite>), Failure> {
-    let found = opencode::inspect(dir, &opencode::USER)?;
+    let found =
+        opencode::inspect(dir, &opencode::USER).map_err(|failure| in_folder(dir, failure))?;
     let mut items = found.plan_items(&opencode::USER);
     let mut writes = found.writes();
     for skill in read_elsewhere(dir) {
         let path = dir.join(skill.label);
         writes.retain(|write| write.path != path);
-        let (verb, what) = if skill.own_copy.is_some() {
-            ("remove", "OpenCode reads it from")
-        } else {
-            ("keep", "already read by OpenCode from")
-        };
-        if let Some(item) = items.iter_mut().find(|item| item.path == skill.label) {
-            *item = PlanItem::new(
-                verb,
+        let item = if skill.own_copy.is_some() {
+            PlanItem::new(
+                "remove",
                 skill.label,
-                format!("{what} {}", skill.from.display()),
-            );
+                format!("OpenCode reads it from {}", skill.from.display()),
+            )
+        } else {
+            PlanItem::new(
+                "keep",
+                skill.from.display().to_string(),
+                "OpenCode reads it here, so setup does not copy it",
+            )
+        };
+        if let Some(slot) = items.iter_mut().find(|item| item.path == skill.label) {
+            *slot = item;
         }
         writes.extend(skill.own_copy);
     }
     Ok((items, writes))
+}
+
+/// A refusal, said to be about OpenCode's configuration folder: the paths in
+/// it are relative to that folder, and the person may have run this anywhere.
+fn in_folder(dir: &Path, failure: Failure) -> Failure {
+    match failure {
+        Failure::Model(message) => Failure::Model(format!(
+            "  In OpenCode's configuration folder, {}:\n\n{message}",
+            dir.display()
+        )),
+        other => other,
+    }
+}
+
+/// The folders of the skills this run took away, once they are empty.
+fn remove_emptied_folders(writes: &[super::PlannedWrite]) {
+    for write in writes {
+        if matches!(write.action, super::Action::Delete) {
+            super::claude_code::remove_if_empty(write.path.parent());
+        }
+    }
 }
 
 /// What a user-level setup run would do in `dir`, written nowhere.
@@ -243,6 +270,7 @@ fn apply(dir: &Path, a: &Args) -> Result<i32, Failure> {
     }
 
     super::commit(&writes)?;
+    remove_emptied_folders(&writes);
 
     outln!(
         "\n{}",
@@ -260,7 +288,8 @@ fn apply(dir: &Path, a: &Args) -> Result<i32, Failure> {
 }
 
 fn undo(dir: &Path, a: &Args) -> Result<i32, Failure> {
-    let found = opencode::inspect_undo(dir, &opencode::USER)?;
+    let found =
+        opencode::inspect_undo(dir, &opencode::USER).map_err(|failure| in_folder(dir, failure))?;
     if found.nothing_to_undo() {
         outln!("Nothing to undo: none of what user-level setup writes is here.");
         return Ok(0);
