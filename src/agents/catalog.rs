@@ -63,7 +63,7 @@ pub(crate) fn harness_home(variable: &str, directory: &str) -> Option<PathBuf> {
     std::env::var_os(variable)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
-        .or_else(|| crate::store::home_dir().map(|home| home.join(directory)))
+        .or_else(|| crate::store::harness_home_dir().map(|home| home.join(directory)))
 }
 
 fn read(path: &Path) -> Result<Option<String>, ()> {

@@ -244,6 +244,40 @@ fn it_writes_the_hooks_the_server_and_the_skills_into_the_global_config_and_noth
     );
 }
 
+/// `d4547`: on Windows every harness reads `USERPROFILE`, so a stale `HOME`
+/// pointing at another profile must not decide where the configuration goes.
+#[cfg(windows)]
+#[test]
+fn on_windows_it_writes_where_userprofile_points_and_not_where_home_does() {
+    let m = Machine::new("userprofile");
+    let profile = m.folder("profile");
+    let stale = m.folder("stale-home");
+    std::fs::create_dir_all(profile.join(".gemini").join("config")).unwrap();
+    let cwd = m.folder("no-tree");
+    let before = tree_snapshot(&m.vivac_home);
+    let output = m
+        .command(&cwd, &["setup", "antigravity", "--user", "--yes"])
+        .env("HOME", &stale)
+        .env("USERPROFILE", &profile)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let config = profile.join(".gemini").join("config");
+    assert!(config.join("hooks.json").is_file());
+    assert!(config.join("mcp_config.json").is_file());
+    assert!(is_empty(&stale), "nothing may appear under HOME");
+    assert_eq!(
+        tree_snapshot(&m.vivac_home),
+        before,
+        "the store is untouched"
+    );
+}
+
 #[test]
 fn what_it_writes_matches_what_project_setup_writes() {
     let m = Machine::new("same-as-project");

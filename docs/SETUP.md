@@ -252,6 +252,12 @@ else, run plain `vivac setup claude-code`, `vivac setup codex` or
 reads a parent folder, needs `--user` for lanes kept outside the tree's folder.
 The rest of this section describes Claude Code; the other three follow it.
 
+Here `~` is the home folder the harness itself reads. On Windows that is
+`USERPROFILE`, and `HOME` only when `USERPROFILE` is unset: no harness reads
+`HOME` there, and one left over from an older profile would send setup to a
+folder no harness reads. Elsewhere it is `HOME`. vivac's own store does not
+follow this; it stays in `VIVAC_HOME`, or under `HOME`.
+
 It writes only inside Claude Code's configuration folder, `CLAUDE_CONFIG_DIR`
 when that is set and `~/.claude` otherwise, and never touches `~/.claude.json`:
 
@@ -332,8 +338,8 @@ intact there.
 
 `vivac setup antigravity --user` writes only inside `~/.gemini/config`, which
 the CLI, the IDE and the app all read in every folder, and refuses with "Nothing
-written" if that folder does not exist. The home folder is `HOME` or
-`USERPROFILE`; Antigravity has no override for this one. It never writes to a
+written" if that folder does not exist. Antigravity has no variable that moves
+this folder. It never writes to a
 project's `.agents/`, to `~/.agents` or to `~/.gemini/antigravity/`:
 
 | Where | What |

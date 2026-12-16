@@ -22,9 +22,10 @@ const SESSION_PARAGRAPH: &str = "Open a new Antigravity conversation in any fold
 const TWICE_SENTENCE: &str = "These folders also have the Antigravity project setup. Until you remove it, the IDE and the app may show the vivac server twice there.";
 
 /// Antigravity's global configuration folder, `~/.gemini/config`. It has no
-/// environment override: it follows the home folder.
+/// environment override: it follows the home folder the harness reads, which
+/// on Windows is `USERPROFILE` (`d4547`).
 pub(super) fn config_dir() -> Option<PathBuf> {
-    crate::store::home_dir().map(|home| home.join(".gemini").join("config"))
+    crate::store::harness_home_dir().map(|home| home.join(".gemini").join("config"))
 }
 
 pub(super) fn run(a: &Args) -> Result<i32, Failure> {

@@ -1680,6 +1680,31 @@ fn setup_refuses_in_the_home_folder() {
     assert!(!c.0.join(".mcp.json").exists());
 }
 
+/// `d4547`: on Windows the folder the harnesses read is `USERPROFILE`, and it
+/// is a home folder too even when `HOME` points elsewhere.
+#[cfg(windows)]
+#[test]
+fn setup_refuses_in_userprofile_when_home_differs() {
+    let c = Sandbox::new_empty("setup-refuses-userprofile");
+    c.ok(&["init", "--yes"]);
+    let stale = c.0.join("stale-home");
+    std::fs::create_dir_all(&stale).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_vivac"))
+        .current_dir(&c.0)
+        .envs(common::isolation_at(c.global_home()))
+        .env("HOME", &stale)
+        .env("USERPROFILE", &c.0)
+        .env("TZ", "UTC")
+        .args(["setup", "claude-code", "--yes"])
+        .output()
+        .unwrap();
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert!(text.contains(&home_folder_text(&printed(&c.0))), "{text}");
+    assert!(!c.0.join(".claude").exists());
+}
+
 /// (h), second half: the same refusal holds with `--dry-run`.
 #[test]
 fn setup_refuses_in_the_home_folder_with_dry_run_too() {
