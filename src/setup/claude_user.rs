@@ -361,7 +361,7 @@ fn inspect_undo(dir: &Path) -> Result<UndoInspection, Failure> {
     let mut remaining = settings_root.clone();
     let taken = take_off_hooks(&mut remaining);
     let custom_commands = HookNeeds::read(&settings_root).is_err();
-    let opencode_reads = super::opencode_user::relies_on(dir);
+    let opencode_reads = super::opencode_user::reads_skills_from(dir);
     let skill_ours = !opencode_reads && skill_raw.as_deref().is_some_and(skill_fingerprint_intact);
     Ok(UndoInspection {
         bundle,

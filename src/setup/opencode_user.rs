@@ -80,7 +80,7 @@ pub(super) fn readable_skill(name: &str) -> Option<PathBuf> {
 /// Whether the user-level setup reads skills from `claude_dir`, Claude
 /// Code's configuration folder, instead of holding its own: Claude Code's
 /// `--undo` keeps them then.
-pub(super) fn relies_on(claude_dir: &Path) -> bool {
+pub(super) fn reads_skills_from(claude_dir: &Path) -> bool {
     let (Some(dir), Some(home)) = (config_dir(), crate::store::home_dir()) else {
         return false;
     };

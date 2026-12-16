@@ -169,7 +169,7 @@ fn our_server() -> serde_json::Value {
 }
 
 #[test]
-fn it_writes_the_plugin_the_server_and_the_skills_into_opencodes_config_folder_and_nothing_in_the_folder(
+fn it_writes_the_plugin_the_server_and_the_skills_into_the_opencode_config_folder_and_nothing_in_the_folder(
 ) {
     let m = Machine::new("writes");
     let cwd = m.folder("no-tree");
@@ -345,7 +345,7 @@ fn without_a_terminal_and_without_yes_it_asks_for_yes_and_writes_nothing() {
 }
 
 #[test]
-fn undo_removes_only_its_own_pieces_and_never_claudes_skills() {
+fn undo_removes_only_its_own_pieces_and_never_the_claude_skills() {
     let m = Machine::new("undo");
     let cwd = m.folder("no-tree");
     m.ok(&cwd, &["setup", "claude-code", "--user", "--yes"]);
