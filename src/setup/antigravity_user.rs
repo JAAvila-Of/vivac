@@ -54,6 +54,12 @@ pub(super) fn installed() -> bool {
     config_dir().is_some_and(|dir| antigravity::intact_in(&dir, &antigravity::USER))
 }
 
+/// Whether the server entry there is the one an earlier vivac wrote, which
+/// the app shows with no tools (`d4551`).
+pub(super) fn server_stale() -> bool {
+    config_dir().is_some_and(|dir| antigravity::server_stale_in(&dir, &antigravity::USER))
+}
+
 fn apply(dir: &Path, a: &Args) -> Result<i32, Failure> {
     let g = antigravity::inspect(dir, &antigravity::USER)?;
     let plan_block = format!(
@@ -98,7 +104,7 @@ fn apply(dir: &Path, a: &Args) -> Result<i32, Failure> {
         return Ok(0);
     }
 
-    super::commit(&g.writes())?;
+    super::commit(&g.writes(&antigravity::USER))?;
 
     outln!(
         "\n{}",

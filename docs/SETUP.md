@@ -345,8 +345,19 @@ project's `.agents/`, to `~/.agents` or to `~/.gemini/antigravity/`:
 | Where | What |
 |---|---|
 | `hooks.json` | the `vivac` hook group, as project setup writes it, merged into what is there |
-| `mcp_config.json` | the `vivac` server, merged into what is there; a file that is empty counts as `{"mcpServers": {}}` |
+| `mcp_config.json` | the `vivac` server, as `vivac mcp --context antigravity`, merged into what is there; a file that is empty counts as `{"mcpServers": {}}` |
 | `skills/vivac-migrate/`, `skills/vivac-agents/`, `skills/vivac-artifacts/` | the three skills, Antigravity's alone here |
+
+The app starts this server once, from its own install folder, for every
+conversation, and asks for its tools before any conversation exists. So with
+`--context antigravity` the server lists its tools wherever it starts, and
+each call finds its own tree: the folder the hooks kept for that
+conversation, or else the folder the server started in, which is the
+workspace in the IDE. A conversation with no tree gets an error saying so,
+never another conversation's tree. Without `--context`, the server is what
+project setup and the other harnesses run: started outside a tree, it lists
+no tools. An entry an earlier vivac wrote as plain `vivac mcp` is replaced by
+the next run, and `vivac doctor` reports it until then.
 
 Conflicts, merging, `--dry-run`, `--yes` and a second run work as in project
 mode. Antigravity keeps `~/.gemini/antigravity/mcp_config.json` as a link to

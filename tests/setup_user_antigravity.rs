@@ -290,10 +290,15 @@ fn what_it_writes_matches_what_project_setup_writes() {
         json(&m.hooks()),
         json(&project.join(".agents").join("hooks.json"))
     );
+    // The server differs in its arguments alone (`d4551`).
+    let mut user_mcp = json(&m.mcp());
+    let project_mcp = json(&project.join(".agents").join("mcp_config.json"));
     assert_eq!(
-        json(&m.mcp()),
-        json(&project.join(".agents").join("mcp_config.json"))
+        user_mcp["mcpServers"]["vivac"]["args"],
+        serde_json::json!(USER_ARGS)
     );
+    user_mcp["mcpServers"]["vivac"]["args"] = project_mcp["mcpServers"]["vivac"]["args"].clone();
+    assert_eq!(user_mcp, project_mcp);
     for skill in SKILLS {
         assert_eq!(
             std::fs::read(m.skill(skill)).unwrap(),
@@ -777,4 +782,123 @@ fn doctor_ignores_unrelated_agents_config_beside_a_user_level_setup() {
     let (out, _) = m.run(&cwd, &["doctor"]);
     assert!(out.contains("user-level setup"), "{out}");
     assert!(!out.contains("is missing"), "{out}");
+}
+
+const USER_ARGS: [&str; 3] = ["mcp", "--context", "antigravity"];
+
+fn args_of(server: &serde_json::Value) -> Vec<String> {
+    server["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a.as_str().unwrap().to_string())
+        .collect()
+}
+
+/// The server entry an earlier vivac wrote at the user level (`d4551`).
+fn write_old_user_server(m: &Machine) {
+    std::fs::write(
+        m.mcp(),
+        r#"{"mcpServers": {"vivac": {"command": "vivac", "args": ["mcp"], "env": {"KEPT": "1"}}, "other": {"command": "other"}}}"#,
+    )
+    .unwrap();
+}
+
+#[test]
+fn user_setup_writes_the_server_with_the_antigravity_context() {
+    let m = Machine::new("user-args");
+    let cwd = m.folder("no-tree");
+    m.ok(&cwd, &["setup", "antigravity", "--user", "--yes"]);
+    let mcp = json(&m.mcp());
+    assert_eq!(mcp["mcpServers"]["vivac"]["command"], "vivac");
+    assert_eq!(args_of(&mcp["mcpServers"]["vivac"]), USER_ARGS);
+    // A second run finds it as written.
+    let (again, code) = m.user(&cwd, &["--yes"]);
+    assert_eq!(code, 0, "{again}");
+    assert!(again.contains("Nothing to write"), "{again}");
+}
+
+#[test]
+fn project_setup_keeps_the_plain_server_args() {
+    let m = Machine::new("project-args");
+    let project = m.folder("project");
+    m.ok(&project, &["init", "--yes"]);
+    m.ok(&project, &["setup", "antigravity", "--yes"]);
+    let mcp = json(&project.join(".agents").join("mcp_config.json"));
+    assert_eq!(args_of(&mcp["mcpServers"]["vivac"]), ["mcp"]);
+}
+
+#[test]
+fn an_old_user_server_is_upgraded_without_a_conflict_and_keeps_the_rest() {
+    let m = Machine::new("upgrade");
+    let cwd = m.folder("no-tree");
+    m.ok(&cwd, &["setup", "antigravity", "--user", "--yes"]);
+    write_old_user_server(&m);
+
+    let (dry, code) = m.user(&cwd, &["--dry-run"]);
+    assert_eq!(code, 0, "{dry}");
+    let line = dry
+        .lines()
+        .find(|l| l.contains("mcp_config.json"))
+        .unwrap_or_else(|| panic!("{dry}"));
+    assert!(line.trim_start().starts_with("update"), "{dry}");
+    assert!(!dry.contains("does not run"), "{dry}");
+    assert_eq!(
+        args_of(&json(&m.mcp())["mcpServers"]["vivac"]),
+        ["mcp"],
+        "a dry run wrote"
+    );
+
+    let (out, code) = m.user(&cwd, &["--yes"]);
+    assert_eq!(code, 0, "{out}");
+    let mcp = json(&m.mcp());
+    assert_eq!(args_of(&mcp["mcpServers"]["vivac"]), USER_ARGS);
+    assert_eq!(mcp["mcpServers"]["vivac"]["env"]["KEPT"], "1");
+    assert_eq!(mcp["mcpServers"]["other"]["command"], "other");
+
+    // And it goes away with --undo like the current form does.
+    write_old_user_server(&m);
+    m.ok(&cwd, &["setup", "antigravity", "--user", "--undo", "--yes"]);
+    assert!(json(&m.mcp())["mcpServers"].get("vivac").is_none());
+}
+
+#[test]
+fn a_foreign_vivac_server_is_still_a_conflict_at_the_user_level() {
+    let m = Machine::new("foreign-args");
+    let cwd = m.folder("no-tree");
+    std::fs::write(
+        m.mcp(),
+        r#"{"mcpServers": {"vivac": {"command": "vivac", "args": ["mcp", "--other"]}}}"#,
+    )
+    .unwrap();
+    let (out, code) = m.user(&cwd, &["--yes"]);
+    assert_ne!(code, 0, "{out}");
+    assert!(out.contains("does not run"), "{out}");
+}
+
+#[test]
+fn doctor_and_refresh_flag_the_old_user_server() {
+    let m = Machine::new("stale-user");
+    let cwd = m.folder("tree");
+    m.ok(&cwd, &["init", "--yes"]);
+    m.ok(&cwd, &["setup", "antigravity", "--user", "--yes"]);
+    let (current, _) = m.run(&cwd, &["doctor"]);
+    assert!(current.contains("no project files are needed"), "{current}");
+
+    write_old_user_server(&m);
+    let (doctor, _) = m.run(&cwd, &["doctor"]);
+    assert!(!doctor.contains("no project files are needed"), "{doctor}");
+    assert!(
+        doctor.contains("antigravity") && doctor.contains("vivac setup antigravity --user"),
+        "{doctor}"
+    );
+
+    let (refresh, code) = m.run(&cwd, &["setup", "--refresh", "--dry-run"]);
+    assert_eq!(code, 0, "{refresh}");
+    assert!(
+        refresh
+            .lines()
+            .any(|l| l.trim_start().starts_with("update") && l.contains("antigravity")),
+        "{refresh}"
+    );
 }

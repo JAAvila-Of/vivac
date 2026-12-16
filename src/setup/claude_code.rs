@@ -62,7 +62,7 @@ pub fn run(cwd: &Path, a: &Args) -> Result<i32, Failure> {
 
 /// Whether `word`'s first token, quotes and path stripped, is `vivac`:
 /// `t565` §7.4.
-fn is_vivac_command(word: &str) -> bool {
+pub(super) fn is_vivac_command(word: &str) -> bool {
     let word = word.replace('"', "");
     let base = word.rsplit(['/', '\\']).next().unwrap_or(word.as_str());
     let stem = if base.len() >= 4 && base[base.len() - 4..].eq_ignore_ascii_case(".exe") {
@@ -656,7 +656,7 @@ pub(super) enum McpState {
     NameTaken(String),
 }
 
-fn describe_command(v: &Value) -> String {
+pub(super) fn describe_command(v: &Value) -> String {
     let cmd = v.get("command").and_then(Value::as_str).unwrap_or("");
     let args: Vec<String> = v
         .get("args")

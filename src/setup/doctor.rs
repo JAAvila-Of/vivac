@@ -788,6 +788,20 @@ pub(crate) fn run(cwd: &Path, args: &Args) -> Result<i32, Failure> {
             );
             continue;
         }
+        if name == "antigravity"
+            && !present
+            && (chosen.is_none() || chosen == Some(name))
+            && super::antigravity_user::server_stale()
+        {
+            found = true;
+            report.add(
+                "antigravity",
+                "warning",
+                "user-level setup: the server entry was written by an earlier vivac and starts without tools in the app",
+                Some("vivac setup antigravity --user"),
+            );
+            continue;
+        }
         if name == "opencode"
             && !present
             && (chosen.is_none() || chosen == Some(name))

@@ -104,6 +104,13 @@ pub fn manual_folder(cwd: &std::path::Path) -> Option<std::path::PathBuf> {
     crate::anchor::same_folder(&here.root, &there.root).then_some(kept)
 }
 
+/// The folder the hooks kept for the session `id` names, or `None`. Reads
+/// the kept file and nothing else: it neither creates it nor refreshes its
+/// age (`d4551`).
+pub fn kept_folder(id: &str) -> Option<std::path::PathBuf> {
+    folder::kept_for_manual(crate::store::store_dir().as_deref()?, &[id])
+}
+
 /// What the hook is handed on stdin.
 ///
 /// Two fields are read and the rest is left where it is. `transcript_path`
