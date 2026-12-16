@@ -353,16 +353,16 @@ touch, and the exact command each hook will run, and then ask.
 ### Once: connect your harness
 
 **For you, on this machine.** `vivac setup claude-code --user`,
-`vivac setup codex --user` or `vivac setup antigravity --user` installs the
-hooks, the server and the skills in that harness's own configuration folder.
+`vivac setup codex --user`, `vivac setup antigravity --user` or
+`vivac setup opencode --user` installs vivac in that harness's own
+configuration folder.
 Every folder you open the agent in is covered from then on, and nothing goes
 into your repositories. Codex runs a hook only after you approve it: open it
 and use `/hooks` once.
 
 **For the project, in its files.** When the configuration should travel with
-the code, so a teammate who clones it gets the same hooks, or when you use
-OpenCode, which has no user mode, set the project up instead, after `vivac
-init`:
+the code, so a teammate who clones it gets the same hooks, set the project up
+instead, after `vivac init`:
 
 ```sh
 vivac setup claude-code     # or codex, antigravity, opencode

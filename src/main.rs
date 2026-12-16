@@ -436,6 +436,7 @@ const USAGE: &str = r#"vivac - provenance of work
     vivac setup claude-code --user [--dry-run] [--yes] [--undo]
     vivac setup codex --user [--dry-run] [--yes] [--undo]
     vivac setup antigravity --user [--dry-run] [--yes] [--undo]
+    vivac setup opencode --user [--dry-run] [--yes] [--undo]
                                               write it once in the harness's own
                                               configuration folder, for every
                                               folder, with no project file
