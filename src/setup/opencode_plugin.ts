@@ -112,7 +112,8 @@ export default Plugin.define({
         const sessionID: string | undefined = event?.data?.sessionID
         const known = sessionID ? sessions.get(sessionID) : undefined
         if (!sessionID || !known) continue
-        // Unmeasured: the name comes from the OpenCode binary. Without it the 30-minute rule applies.
+        // Sent when the session is deleted from OpenCode's list or its CLI. A session this server
+        // has not seen is not ended here, and the 30-minute rule applies to it.
         if (event.type === "session.deleted") {
           sessions.delete(sessionID)
           if (!(await known).child) void vivac("ended", { sessionID })

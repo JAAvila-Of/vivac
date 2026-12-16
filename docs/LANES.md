@@ -372,9 +372,11 @@ minutes after its last hook. Claude Code says so at once: closing a session or
 Antigravity deletes its transcript, and vivac, which saw it while the
 conversation was open, notices it is gone; it keeps only the conversation's
 identifier and which of the app, the IDE or the CLI it belongs to, never the
-transcript's path or content. OpenCode's plugin passes on a
-`session.deleted` event; that OpenCode sends one to plugins is not yet
-measured, and without it the 30 minutes apply. Codex says nothing, so there
+transcript's path or content. Deleting a session in OpenCode, from its
+session list or with `opencode session delete`, sends plugins a
+`session.deleted` event, and vivac's plugin passes it on for a session that
+ran a hook since OpenCode's server started; for any other, the 30 minutes
+apply. Codex says nothing, so there
 only the 30 minutes apply: vivac knows when such a session last did
 something, not whether its window is still open.
 
