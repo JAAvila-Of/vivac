@@ -17,6 +17,11 @@ struct Check {
     detail: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     fix: Option<String>,
+    /// A warning about something that was looked at, rather than something
+    /// that could not be: it reads `[warning]` instead of `[unverified]`. The
+    /// JSON status is the same.
+    #[serde(skip)]
+    checked: bool,
 }
 
 #[derive(Default, Serialize)]
@@ -31,7 +36,16 @@ impl Report {
             status,
             detail: detail.into(),
             fix: fix.map(str::to_string),
+            checked: false,
         });
+    }
+
+    /// A warning about something checked and found.
+    fn warn_checked(&mut self, name: &str, detail: &str, fix: &str) {
+        self.add(name, "warning", detail, Some(fix));
+        if let Some(check) = self.checks.last_mut() {
+            check.checked = true;
+        }
     }
 
     fn print(&self, json: bool) -> i32 {
@@ -47,6 +61,7 @@ impl Report {
                 let mark = match c.status {
                     "ok" => style::good(Stream::Out, "[ok]"),
                     "error" => style::gone(Stream::Out, "[error]"),
+                    _ if c.checked => style::warn(Stream::Out, "[warning]"),
                     _ => style::warn(Stream::Out, "[unverified]"),
                 };
                 let line = format!("{}: {}", c.name, c.detail);
@@ -55,6 +70,7 @@ impl Report {
                 let indent = match c.status {
                     "ok" => 7,
                     "error" => 10,
+                    _ if c.checked => 12,
                     _ => 15,
                 };
                 for (i, part) in style::wrap_title(indent, &line, width).iter().enumerate() {
@@ -621,6 +637,10 @@ pub(crate) fn configured(here: &Path, name: &str) -> bool {
         .all(|check| check.status == "ok")
 }
 
+fn opencode_jsonc_in_user_folder() -> bool {
+    super::opencode_user::config_dir().is_some_and(|dir| dir.join("opencode.jsonc").exists())
+}
+
 /// The harness's name for people when its own folder is on this machine,
 /// which is the one sign of it vivac reads without running it, and nothing
 /// of its user-level setup is there.
@@ -789,14 +809,20 @@ pub(crate) fn run(cwd: &Path, args: &Args) -> Result<i32, Failure> {
             // Not set up here nor for the user: worth a line only where the
             // harness itself is on this machine.
             if let Some(display) = installed_without_vivac(name) {
-                report.add(
-                    name,
-                    "warning",
-                    &format!(
-                        "{display} is installed on this machine and vivac is not set up for it"
-                    ),
-                    Some(&format!("vivac setup {name} --user")),
+                let detail = format!(
+                    "{display} is installed on this machine and vivac is not set up for it"
                 );
+                // Setup refuses beside an `opencode.jsonc`, so sending the
+                // person to it would send them to a refusal.
+                if name == "opencode" && opencode_jsonc_in_user_folder() {
+                    report.warn_checked(
+                        name,
+                        &format!("{detail}; setup does not write beside its opencode.jsonc"),
+                        "Move what opencode.jsonc holds into opencode.json as plain JSON and remove it, then run vivac setup opencode --user.",
+                    );
+                } else {
+                    report.warn_checked(name, &detail, &format!("vivac setup {name} --user"));
+                }
             }
         }
     }

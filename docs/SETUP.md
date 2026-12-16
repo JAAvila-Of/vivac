@@ -293,7 +293,10 @@ level when it finds the hooks and the bundle there.
 `vivac doctor` also names each harness whose own configuration folder is on
 this machine but that has neither setup for the lane, with the `--user`
 command that adds it. A session there runs without vivac and nothing else
-says so. It is a warning, so it does not change the exit code.
+says so. It is a warning, so it does not change the exit code. Doctor did
+look, so the line reads `[warning]` rather than `[unverified]`. Where OpenCode's
+configuration folder holds an `opencode.jsonc`, which setup refuses, the fix it
+gives is to move what that file holds into `opencode.json` first.
 
 #### Codex
 
@@ -372,8 +375,9 @@ does not exist:
 
 OpenCode also reads the skills under `~/.claude/skills` and `~/.agents/skills`,
 so with Claude Code's user setup in place it already has all three. Setup does
-not copy a skill OpenCode finds there, and removes a copy it made earlier once
-the other one is there. Each setup keeps to its own folder, so the two can
+not copy a skill OpenCode finds there, and its plan names the file OpenCode
+reads. It removes a copy it made earlier, and the folder that held it, once the
+other one is there. Each setup keeps to its own folder, so the two can
 disagree for a while: set up Claude Code after OpenCode and OpenCode reads the
 skills twice, undo Claude Code's and it reads none. Each of them says so, with
 the command that fixes it, `vivac setup opencode --user`, and
@@ -605,7 +609,9 @@ reads too. It refuses where there is no tree, merges and takes itself back by
 the same rules as the others, and the skills stay while any harness that
 shares them is still set up. An `opencode.json` that is not plain JSON,
 comments included, or one with an `opencode.jsonc` beside it, is left alone,
-and setup prints the entry to add by hand.
+and setup prints the entry to add by hand. An `opencode.jsonc` on its own is
+left alone too, and setup says to move what it holds into `opencode.json` as
+plain JSON and run it again.
 
 The plugin answers three OpenCode hooks:
 
