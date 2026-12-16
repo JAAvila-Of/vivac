@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.4](https://github.com/JAAvila-Of/vivac/compare/v0.25.3...v0.25.4) - 2026-12-16
+
+### Added
+
+- *(setup)* add a user-level setup for OpenCode ([#419](https://github.com/JAAvila-Of/vivac/pull/419))
+- *(lane)* say which quiet lanes can be finished ([#416](https://github.com/JAAvila-Of/vivac/pull/416))
+
+### Fixed
+
+- *(brief)* keep previews in vivac beside other artifact tools ([#418](https://github.com/JAAvila-Of/vivac/pull/418))
+
 ## [0.25.3](https://github.com/JAAvila-Of/vivac/compare/v0.25.2...v0.25.3) - 2026-12-14
 
 ### Added
