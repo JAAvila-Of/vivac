@@ -46,6 +46,7 @@ impl Machine {
         for dir in [&machine.claude, &machine.codex, &machine.home] {
             std::fs::create_dir_all(dir).unwrap();
         }
+        std::fs::create_dir_all(machine.base.join("xdg").join("opencode")).unwrap();
         machine
     }
 
@@ -68,6 +69,7 @@ impl Machine {
             .env("VIVAC_HOME", &self.home)
             .env("CLAUDE_CONFIG_DIR", &self.claude)
             .env("CODEX_HOME", &self.codex)
+            .env("XDG_CONFIG_HOME", self.base.join("xdg"))
             .env("HOME", &self.base)
             .env("USERPROFILE", &self.base)
             .env("TZ", "UTC")
@@ -348,4 +350,26 @@ fn the_help_announces_it() {
     let out = m.ok(&cwd, &["--help"]);
     assert!(out.contains("vivac setup --refresh [--dry-run]"), "{out}");
     assert!(out.contains("and offers the setup the"), "{out}");
+}
+
+#[test]
+fn an_old_opencode_user_level_setup_is_listed_as_user_level() {
+    let m = Machine::new("opencode-user");
+    let cwd = m.folder("elsewhere");
+    m.ok(&cwd, &["setup", "opencode", "--user", "--yes"]);
+    let config = m.base.join("xdg").join("opencode").join("opencode.json");
+    std::fs::write(&config, "{}\n").unwrap();
+    let before = m.snapshot();
+
+    let out = m.ok(&cwd, &["setup", "--refresh"]);
+    let row = out
+        .lines()
+        .find(|l| l.trim_start().starts_with("update"))
+        .unwrap_or_else(|| panic!("no update row:\n{out}"));
+    assert!(
+        row.contains("opencode user-level setup, written by an earlier vivac"),
+        "{row}"
+    );
+    assert!(out.contains(NO_TERMINAL), "{out}");
+    assert_eq!(m.snapshot(), before);
 }

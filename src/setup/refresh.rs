@@ -8,7 +8,7 @@
 //! decides, so this holds no second definition of either. A conflict is
 //! listed and never applied: setup does not overwrite what it did not write.
 
-use super::{antigravity, antigravity_user, opencode};
+use super::{antigravity, antigravity_user, opencode, opencode_user};
 use super::{claude_code, claude_user, codex, codex_user, Harness, Pending};
 use crate::args::Args;
 use crate::failure::Failure;
@@ -35,7 +35,7 @@ struct UserLevel {
     pending: fn(&Path) -> Result<Pending, Failure>,
 }
 
-fn user_levels() -> [UserLevel; 3] {
+fn user_levels() -> [UserLevel; 4] {
     [
         UserLevel {
             harness: Harness::ClaudeCode,
@@ -54,6 +54,12 @@ fn user_levels() -> [UserLevel; 3] {
             dir: antigravity_user::config_dir,
             set_up_in: |dir| antigravity::set_up_in(dir, &antigravity::USER, false),
             pending: |dir| antigravity::pending(dir, &antigravity::USER),
+        },
+        UserLevel {
+            harness: Harness::Opencode,
+            dir: opencode_user::config_dir,
+            set_up_in: |dir| opencode::set_up_in(dir, &opencode::USER),
+            pending: opencode_user::pending,
         },
     ]
 }
