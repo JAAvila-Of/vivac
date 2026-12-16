@@ -96,7 +96,20 @@ jobs:
       - name: Install the musl linker
         if: endsWith(matrix.target, '-musl')
         run: sudo apt-get update && sudo apt-get install --yes musl-tools
+      # The C runtime goes into the Windows binary. Linked apart, it needs
+      # `vcruntime140.dll`, which a machine without Visual C++ installed
+      # does not have, and there `vivac.exe` does not start.
       - run: cargo build --locked --release --target ${{ matrix.target }}
+        env:
+          RUSTFLAGS: ${{ endsWith(matrix.target, '-windows-msvc') && '-C target-feature=+crt-static' || '' }}
+      - name: Check the Windows binary needs no C runtime DLL
+        if: endsWith(matrix.target, '-windows-msvc')
+        shell: bash
+        run: |
+          if grep -aiq 'vcruntime140' "target/${{ matrix.target }}/release/vivac.exe"; then
+            echo "vivac.exe still imports vcruntime140.dll"
+            exit 1
+          fi
       - name: Pack the archive
         shell: bash
         env:
