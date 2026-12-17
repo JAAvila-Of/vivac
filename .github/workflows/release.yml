@@ -154,6 +154,46 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # The README's install steps, run on each archive just built and on a runner
+  # of its own system, before the upload. A page whose steps no
+  # longer work does not ship with the release. Intel macOS gets its own
+  # runner: the binary built for it on the arm64 runner cannot start there.
+  # Not on a pull request: this belongs to a release. A dispatch with no tag
+  # runs it, which is how this job gets checked without spending one.
+  install:
+    needs: build
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, system: linux }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, system: linux }
+          - { target: x86_64-apple-darwin, os: macos-15-intel, system: macos }
+          - { target: aarch64-apple-darwin, os: macos-latest, system: macos }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest, system: windows }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: vivac-${{ matrix.target }}
+          path: ${{ runner.temp }}/archives
+      - name: Install it the way the README says
+        shell: bash
+        env:
+          SYSTEM: ${{ matrix.system }}
+          TARGET: ${{ matrix.target }}
+          ARCHIVES: ${{ runner.temp }}/archives
+        run: |
+          set -euo pipefail
+          python=python3
+          [ "$RUNNER_OS" = "Windows" ] && python=python
+          "$python" tools/readme-install.py --system "$SYSTEM" --target "$TARGET" \
+            --from "file://$ARCHIVES"
+
   # Needs every build, so a release never ships three binaries out of five.
   #
   # The condition says which events may upload, never whether there is a tag,
@@ -167,7 +207,7 @@ jobs:
   # dispatch with no tag is the one case where nothing to upload is the
   # intent, and a pull request never publishes.
   publish:
-    needs: build
+    needs: [build, install]
     if: github.event_name == 'push' || inputs.tag != ''
     runs-on: ubuntu-latest
     permissions:
@@ -209,3 +249,37 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag }}
         run: gh release upload "$TAG" dist/* --clobber
+
+  # The same steps once more, on what the release now holds: the archives and
+  # SHA256SUMS a person downloads. A failure here cannot take the release
+  # back, so it is the alarm and not the gate; it speaks in minutes rather than
+  # when somebody new tries it.
+  installed:
+    needs: publish
+    if: inputs.tag != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        # The same five as `install`.
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, system: linux }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, system: linux }
+          - { target: x86_64-apple-darwin, os: macos-15-intel, system: macos }
+          - { target: aarch64-apple-darwin, os: macos-latest, system: macos }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest, system: windows }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install the release the way the README says
+        shell: bash
+        env:
+          SYSTEM: ${{ matrix.system }}
+          TARGET: ${{ matrix.target }}
+          FROM: https://github.com/${{ github.repository }}/releases/download/${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          python=python3
+          [ "$RUNNER_OS" = "Windows" ] && python=python
+          "$python" tools/readme-install.py --system "$SYSTEM" --target "$TARGET" --from "$FROM"
