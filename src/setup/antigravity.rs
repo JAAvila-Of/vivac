@@ -14,9 +14,9 @@
 //! while another is still set up, and [`installed`] is how the others ask.
 
 use super::claude_code::{
-    close_with, mcp_state, not_object_conflict, print_plan, read_json, remove_if_empty,
-    skill_fingerprint_intact, skill_state, skill_text, unreadable_conflict, McpState, SkillState,
-    DRY_RUN_LINE, TRAILING_PARAGRAPH,
+    close_with, describe_command, is_vivac_command, not_object_conflict, print_plan, read_json,
+    remove_if_empty, skill_fingerprint_intact, skill_state, skill_text, unreadable_conflict,
+    SkillState, DRY_RUN_LINE, TRAILING_PARAGRAPH,
 };
 use super::json::{self, Value};
 use super::tree;
@@ -58,11 +58,86 @@ fn our_group() -> Value {
     Value::object(group)
 }
 
-fn our_server() -> Value {
+/// What a project's server runs, and what every earlier vivac wrote at the
+/// user level too.
+const PLAIN_SERVER_ARGS: [&str; 1] = ["mcp"];
+
+/// What the user-level server runs (`d4551`): the app starts it once, outside
+/// any tree, and the flag is what makes it resolve a tree on every call.
+const USER_SERVER_ARGS: [&str; 3] = ["mcp", "--context", "antigravity"];
+
+fn server_args(place: &Place) -> &'static [&'static str] {
+    if place.home {
+        &USER_SERVER_ARGS
+    } else {
+        &PLAIN_SERVER_ARGS
+    }
+}
+
+fn args_value(args: &[&str]) -> Value {
+    Value::Array(args.iter().map(|word| Value::str(word)).collect())
+}
+
+fn our_server(place: &Place) -> Value {
     Value::object(vec![
         ("command", Value::str("vivac")),
-        ("args", Value::Array(vec![Value::str("mcp")])),
+        ("args", args_value(server_args(place))),
     ])
+}
+
+/// What `mcpServers` holds about vivac's own server.
+enum ServerState {
+    Missing,
+    Ours,
+    /// At the user level, the entry an earlier vivac wrote: it runs plain
+    /// `vivac mcp`, which the app shows with no tools. Setup's own, so it is
+    /// replaced rather than refused.
+    Stale,
+    /// Written by setup under a name of the person's own; left as it is.
+    OtherName,
+    NameTaken(String),
+}
+
+/// Whether `entry` runs vivac with exactly `args`.
+fn runs_vivac(entry: &Value, args: &[&str]) -> bool {
+    let is_vivac = entry
+        .get("command")
+        .and_then(Value::as_str)
+        .is_some_and(is_vivac_command);
+    let same_args = entry
+        .get("args")
+        .and_then(Value::as_array)
+        .is_some_and(|given| {
+            given.len() == args.len()
+                && given
+                    .iter()
+                    .zip(args)
+                    .all(|(word, want)| word.as_str() == Some(want))
+        });
+    is_vivac && same_args
+}
+
+fn server_state_of(root: &Value, place: &Place) -> ServerState {
+    let Some(servers) = root.get("mcpServers").and_then(Value::as_object) else {
+        return ServerState::Missing;
+    };
+    let current = server_args(place);
+    let ours = |entry: &Value| {
+        runs_vivac(entry, current) || (place.home && runs_vivac(entry, &PLAIN_SERVER_ARGS))
+    };
+    if let Some((_, entry)) = servers.iter().find(|(key, _)| key == "vivac") {
+        return if runs_vivac(entry, current) {
+            ServerState::Ours
+        } else if ours(entry) {
+            ServerState::Stale
+        } else {
+            ServerState::NameTaken(describe_command(entry))
+        };
+    }
+    servers
+        .iter()
+        .find(|(_, entry)| ours(entry))
+        .map_or(ServerState::Missing, |_| ServerState::OtherName)
 }
 
 /// Whether `a` and `b` hold the same JSON, whatever the order of an
@@ -135,10 +210,11 @@ fn servers_conflict(label: &str) -> String {
     )
 }
 
-fn name_conflict(label: &str, command_and_args: &str) -> String {
+fn name_conflict(label: &str, command_and_args: &str, place: &Place) -> String {
+    let runs = format!("vivac {}", server_args(place).join(" "));
     format!(
         "  {label} already has a server called \"vivac\", and it does not run\n  \
-         vivac mcp:\n      {command_and_args}\n  \
+         {runs}:\n      {command_and_args}\n  \
          setup never rewrites an entry it did not write. Rename or remove that\n  \
          one, then run setup again."
     )
@@ -241,8 +317,19 @@ pub(super) fn intact_in(here: &Path, place: &Place) -> bool {
 fn server_in(path: &Path, place: &Place) -> bool {
     read_config(path, place).value.is_some_and(|root| {
         root.get("mcpServers").is_some_and(Value::is_object)
-            && matches!(mcp_state(&root), McpState::Ours)
+            && matches!(server_state_of(&root, place), ServerState::Ours)
     })
+}
+
+/// Whether the user-level server file holds the entry an earlier vivac
+/// wrote, which `vivac setup antigravity --user` replaces.
+pub(super) fn server_stale_in(here: &Path, place: &Place) -> bool {
+    read_config(&paths(here, place).mcp, place)
+        .value
+        .is_some_and(|root| {
+            root.get("mcpServers").is_some_and(Value::is_object)
+                && matches!(server_state_of(&root, place), ServerState::Stale)
+        })
 }
 
 /// Whether a project holds either piece of the project setup: the hook
@@ -296,7 +383,7 @@ pub(super) struct Inspection {
     mcp_root: Value,
     hooks: super::claude_code::JsonFile,
     hooks_root: Value,
-    server_state: McpState,
+    server_state: ServerState,
     group: GroupState,
     skill_raw: Option<String>,
     skill_file_state: SkillState,
@@ -340,16 +427,16 @@ pub(super) fn inspect(here: &Path, place: &Place) -> Result<Inspection, Failure>
     let mcp_root = mcp.value.clone().unwrap_or_else(|| Value::object(vec![]));
     let hooks_root = hooks.value.clone().unwrap_or_else(|| Value::object(vec![]));
     // Past the refusals above both files hold an object, or are not there.
-    let mut server_state = McpState::Missing;
+    let mut server_state = ServerState::Missing;
     if mcp_root
         .get("mcpServers")
         .is_some_and(|servers| !servers.is_object())
     {
         conflicts.push(servers_conflict(place.mcp));
     } else {
-        server_state = mcp_state(&mcp_root);
-        if let McpState::NameTaken(command) = &server_state {
-            conflicts.push(name_conflict(place.mcp, command));
+        server_state = server_state_of(&mcp_root, place);
+        if let ServerState::NameTaken(command) = &server_state {
+            conflicts.push(name_conflict(place.mcp, command, place));
         }
     }
     let group = group_state(&hooks_root);
@@ -390,7 +477,11 @@ pub(super) fn pending(here: &Path, place: &Place) -> Result<super::Pending, Fail
 
 impl Inspection {
     fn mcp_missing(&self) -> bool {
-        matches!(self.server_state, McpState::Missing)
+        matches!(self.server_state, ServerState::Missing)
+    }
+
+    fn mcp_stale(&self) -> bool {
+        matches!(self.server_state, ServerState::Stale)
     }
 
     fn group_missing(&self) -> bool {
@@ -406,6 +497,7 @@ impl Inspection {
 
     pub(super) fn nothing_to_write(&self) -> bool {
         !self.mcp_missing()
+            && !self.mcp_stale()
             && !self.group_missing()
             && !self.skill_missing_or_replaceable()
             && !self.agents_skill.needs_write()
@@ -415,18 +507,30 @@ impl Inspection {
     pub(super) fn plan_items(&self, place: &Place) -> Vec<PlanItem> {
         let mcp_missing = self.mcp_missing();
         let group_missing = self.group_missing();
-        let mut mcp_item = PlanItem::new(
-            verb(self.mcp.exists, mcp_missing),
-            place.mcp,
+        let run = format!("vivac {}", server_args(place).join(" "));
+        let mcp_item = if self.mcp_stale() {
+            PlanItem::new(
+                "update",
+                place.mcp,
+                "the \"vivac\" server an earlier vivac wrote, so the app can use it",
+            )
+            .with_sub("run", run)
+        } else {
+            let item = PlanItem::new(
+                verb(self.mcp.exists, mcp_missing),
+                place.mcp,
+                if mcp_missing {
+                    "the \"vivac\" server"
+                } else {
+                    "already has the \"vivac\" server"
+                },
+            );
             if mcp_missing {
-                "the \"vivac\" server"
+                item.with_sub("run", run)
             } else {
-                "already has the \"vivac\" server"
-            },
-        );
-        if mcp_missing {
-            mcp_item = mcp_item.with_sub("run", "vivac mcp");
-        }
+                item
+            }
+        };
         let mut hooks_item = PlanItem::new(
             verb(self.hooks.exists, group_missing),
             place.hooks,
@@ -450,15 +554,24 @@ impl Inspection {
         ]
     }
 
-    pub(super) fn writes(&self) -> Vec<super::PlannedWrite> {
+    pub(super) fn writes(&self, place: &Place) -> Vec<super::PlannedWrite> {
         let mut writes = Vec::new();
-        if self.mcp_missing() {
+        if self.mcp_missing() || self.mcp_stale() {
             let mut new_mcp = self.mcp_root.clone();
             let mut servers = new_mcp
                 .get("mcpServers")
                 .cloned()
                 .unwrap_or_else(|| Value::object(vec![]));
-            servers.set("vivac", our_server());
+            // An entry setup wrote earlier is changed in its arguments alone:
+            // whatever else the person put in it stays.
+            let server = match servers.get("vivac").cloned() {
+                Some(mut entry) if self.mcp_stale() => {
+                    entry.set("args", args_value(server_args(place)));
+                    entry
+                }
+                _ => our_server(place),
+            };
+            servers.set("vivac", server);
             new_mcp.set("mcpServers", servers);
             writes.push(json_write(
                 &self.target.mcp,
@@ -537,7 +650,7 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
         return Ok(0);
     }
 
-    super::commit(&g.writes())?;
+    super::commit(&g.writes(&PROJECT))?;
 
     tree::note_registry(roots);
 
@@ -664,7 +777,10 @@ pub(super) fn inspect_undo(here: &Path, place: &Place) -> Result<UndoInspection,
     let hooks_root = hooks.value.clone().unwrap_or_else(|| Value::object(vec![]));
     let server_ours = mcp.exists
         && mcp_root.get("mcpServers").is_some_and(Value::is_object)
-        && matches!(mcp_state(&mcp_root), McpState::Ours);
+        && matches!(
+            server_state_of(&mcp_root, place),
+            ServerState::Ours | ServerState::Stale
+        );
     let group = group_state(&hooks_root);
     let group_ours = hooks.exists && matches!(group, GroupState::Ours);
     let skill_intact = skill_raw.as_deref().is_some_and(skill_fingerprint_intact);

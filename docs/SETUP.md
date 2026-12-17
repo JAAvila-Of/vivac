@@ -95,7 +95,7 @@ anything is written.
 
 | File | What it gets |
 |---|---|
-| `.claude/settings.json` | `SessionStart` and `SubagentStart` run `vivac session start --hook --context claude-fallback`, which delivers the opening only when the module did not; `UserPromptSubmit` runs `vivac session guard --hook` to report an unverified opening receipt without blocking work, then `vivac session prompt --hook` for custody, capture reminders and the norms of work your message names; `PreToolUse` on `Read`, `Write`, `Edit`, `MultiEdit` and `NotebookEdit` runs `vivac session tool --hook` for the norms of the file; `Stop` runs `vivac session end --hook` |
+| `.claude/settings.json` | `SessionStart` and `SubagentStart` run `vivac session start --hook --context claude-fallback`, which delivers the opening only when the module did not; `UserPromptSubmit` runs `vivac session guard --hook` to report an unverified opening receipt without blocking work, then `vivac session prompt --hook` for custody, capture reminders and the norms of work your message names; `PreToolUse` on `Read`, `Write`, `Edit`, `MultiEdit` and `NotebookEdit` runs `vivac session tool --hook` for the norms of the file; `Stop` runs `vivac session end --hook`; `SessionEnd` runs `vivac session ended --hook`, so the lane stops counting a session as soon as Claude Code closes it |
 | `.claude/skills/vivac-opening/` | the experimental opening module: `.claude-plugin/plugin.json`, `hooks/hooks.json`, `hooks/register.mjs`, and an ownership receipt, `.vivac-owned.json` |
 | `.mcp.json` | the server, which runs `vivac mcp` |
 | `.claude/skills/vivac-migrate/` | the skill an agent follows to bring another record into the tree — see [Migrating](MIGRATING.md) |
@@ -252,6 +252,12 @@ else, run plain `vivac setup claude-code`, `vivac setup codex` or
 reads a parent folder, needs `--user` for lanes kept outside the tree's folder.
 The rest of this section describes Claude Code; the other three follow it.
 
+Here `~` is the home folder the harness itself reads. On Windows that is
+`USERPROFILE`, and `HOME` only when `USERPROFILE` is unset: no harness reads
+`HOME` there, and one left over from an older profile would send setup to a
+folder no harness reads. Elsewhere it is `HOME`. vivac's own store does not
+follow this; it stays in `VIVAC_HOME`, or under `HOME`.
+
 It writes only inside Claude Code's configuration folder, `CLAUDE_CONFIG_DIR`
 when that is set and `~/.claude` otherwise, and never touches `~/.claude.json`:
 
@@ -332,15 +338,26 @@ intact there.
 
 `vivac setup antigravity --user` writes only inside `~/.gemini/config`, which
 the CLI, the IDE and the app all read in every folder, and refuses with "Nothing
-written" if that folder does not exist. The home folder is `HOME` or
-`USERPROFILE`; Antigravity has no override for this one. It never writes to a
+written" if that folder does not exist. Antigravity has no variable that moves
+this folder. It never writes to a
 project's `.agents/`, to `~/.agents` or to `~/.gemini/antigravity/`:
 
 | Where | What |
 |---|---|
 | `hooks.json` | the `vivac` hook group, as project setup writes it, merged into what is there |
-| `mcp_config.json` | the `vivac` server, merged into what is there; a file that is empty counts as `{"mcpServers": {}}` |
+| `mcp_config.json` | the `vivac` server, as `vivac mcp --context antigravity`, merged into what is there; a file that is empty counts as `{"mcpServers": {}}` |
 | `skills/vivac-migrate/`, `skills/vivac-agents/`, `skills/vivac-artifacts/` | the three skills, Antigravity's alone here |
+
+The app starts this server once, from its own install folder, for every
+conversation, and asks for its tools before any conversation exists. So with
+`--context antigravity` the server lists its tools wherever it starts, and
+each call finds its own tree: the folder the hooks kept for that
+conversation, or else the folder the server started in, which is the
+workspace in the IDE. A conversation with no tree gets an error saying so,
+never another conversation's tree. Without `--context`, the server is what
+project setup and the other harnesses run: started outside a tree, it lists
+no tools. An entry an earlier vivac wrote as plain `vivac mcp` is replaced by
+the next run, and `vivac doctor` reports it until then.
 
 Conflicts, merging, `--dry-run`, `--yes` and a second run work as in project
 mode. Antigravity keeps `~/.gemini/antigravity/mcp_config.json` as a link to

@@ -413,3 +413,48 @@ fn setup_adds_the_tool_hook_to_an_earlier_codex_installation_and_doctor_names_it
     s.ok(&["setup", "codex", "--undo", "--yes"]);
     assert!(!hooks.exists());
 }
+
+#[test]
+fn doctor_names_a_claude_installation_that_lacks_the_session_end_hook() {
+    let s = Sandbox::new_seeded("tn-claude-session-end");
+    s.ok(&["setup", "claude-code", "--yes"]);
+    assert_eq!(
+        check_status(&s, "claude-code", "claude-code SessionEnd"),
+        "ok"
+    );
+    let settings = s.0.join(".claude").join("settings.json");
+    let mut v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    v["hooks"].as_object_mut().unwrap().remove("SessionEnd");
+    std::fs::write(&settings, serde_json::to_string_pretty(&v).unwrap()).unwrap();
+    assert_eq!(
+        check_status(&s, "claude-code", "claude-code SessionEnd"),
+        "warning"
+    );
+    let plan = s.ok(&["setup", "claude-code", "--dry-run"]);
+    assert!(plan.contains("the SessionEnd hook"), "{plan}");
+    s.ok(&["setup", "claude-code", "--yes"]);
+    assert_eq!(
+        check_status(&s, "claude-code", "claude-code SessionEnd"),
+        "ok"
+    );
+}
+
+#[test]
+fn undo_takes_the_session_end_hook_away_and_leaves_one_that_is_not_ours() {
+    let s = Sandbox::new_seeded("tn-claude-session-end-undo");
+    let settings = s.0.join(".claude").join("settings.json");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    std::fs::write(
+        &settings,
+        r#"{"hooks":{"SessionEnd":[{"hooks":[{"type":"command","command":"echo bye"}]}]}}"#,
+    )
+    .unwrap();
+    s.ok(&["setup", "claude-code", "--yes"]);
+    let text = std::fs::read_to_string(&settings).unwrap();
+    assert!(text.contains("echo bye") && text.contains("vivac session ended --hook"));
+    s.ok(&["setup", "claude-code", "--undo", "--yes"]);
+    let after = std::fs::read_to_string(&settings).unwrap();
+    assert!(after.contains("echo bye"), "{after}");
+    assert!(!after.contains("vivac session ended"), "{after}");
+}

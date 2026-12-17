@@ -34,7 +34,7 @@ const TWICE_SENTENCE: &str = "These folders also have the OpenCode project setup
 pub(super) fn config_dir() -> Option<PathBuf> {
     match std::env::var_os("XDG_CONFIG_HOME") {
         Some(base) if !base.is_empty() => Some(PathBuf::from(base).join("opencode")),
-        _ => crate::store::home_dir().map(|home| home.join(".config").join("opencode")),
+        _ => crate::store::harness_home_dir().map(|home| home.join(".config").join("opencode")),
     }
 }
 
@@ -70,7 +70,7 @@ pub(super) fn installed() -> bool {
 /// that holds it. `CLAUDE_CONFIG_DIR` does not move this: OpenCode reads the
 /// home folder.
 pub(super) fn readable_skill(name: &str) -> Option<PathBuf> {
-    let home = crate::store::home_dir()?;
+    let home = crate::store::harness_home_dir()?;
     [".claude", ".agents"]
         .into_iter()
         .map(|dir| home.join(dir).join("skills").join(name).join("SKILL.md"))
@@ -112,7 +112,7 @@ pub(super) fn holds_own_copies(claude_dir: &Path) -> bool {
 /// OpenCode's configuration folder, when a user-level setup is there and
 /// `claude_dir` is the folder OpenCode reads skills from.
 fn set_up_beside(claude_dir: &Path) -> Option<PathBuf> {
-    let home = crate::store::home_dir()?;
+    let home = crate::store::harness_home_dir()?;
     if !same_dir(claude_dir, &home.join(".claude")) {
         return None;
     }

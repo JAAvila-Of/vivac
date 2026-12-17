@@ -1349,6 +1349,24 @@ mod unknown_argument_tests {
 /// definition is not answered: a reply nobody is waiting for would be read as
 /// the answer to whatever comes next.
 fn handle(project: Option<&mut Project>, line: &str) -> Option<String> {
+    let has_tools = project.is_some();
+    answer(
+        has_tools,
+        |_| project.ok_or_else(|| NO_TREE_TOOLS.to_string()),
+        line,
+    )
+}
+
+/// [`handle`], with the project a call runs on found by `resolve` from that
+/// call's own `params` instead of fixed when the server started
+/// (`d4551`). `has_tools` is whether this server lists tools at all, which
+/// no longer follows from having one project in hand. `resolve` runs only
+/// for a `tools/call`, and an `Err` is what that call is told.
+fn answer<'a>(
+    has_tools: bool,
+    resolve: impl FnOnce(&Value) -> Result<&'a mut Project, String>,
+    line: &str,
+) -> Option<String> {
     let message: Value = match serde_json::from_str(line) {
         Ok(v) => v,
         Err(e) => {
@@ -1366,7 +1384,7 @@ fn handle(project: Option<&mut Project>, line: &str) -> Option<String> {
     match method {
         "initialize" => {
             let version = params["protocolVersion"].as_str().unwrap_or(PROTOCOL);
-            let instructions = if project.is_some() {
+            let instructions = if has_tools {
                 INSTRUCTIONS
             } else {
                 INSTRUCTIONS_WITHOUT_TREE
@@ -1384,14 +1402,14 @@ fn handle(project: Option<&mut Project>, line: &str) -> Option<String> {
         "ping" => Some(ok(&id, json!({}))),
         "tools/list" => Some(ok(
             &id,
-            json!({ "tools": TOOLS.iter().filter(|_| project.is_some()).map(schema).collect::<Vec<_>>() }),
+            json!({ "tools": TOOLS.iter().filter(|_| has_tools).map(schema).collect::<Vec<_>>() }),
         )),
-        "tools/call" => Some(match project {
-            Some(project) => match call(project, &params) {
+        "tools/call" => Some(match resolve(&params) {
+            Ok(project) => match call(project, &params) {
                 Ok(text) => tool_ok(&id, text),
                 Err(e) => tool_error(&id, e.message()),
             },
-            None => tool_error(&id, NO_TREE_TOOLS.to_string()),
+            Err(message) => tool_error(&id, message),
         }),
         other => Some(rpc_error(
             &id,
@@ -1434,6 +1452,107 @@ pub fn serve_without_tree() -> R {
 }
 
 fn serve_with(tree: Option<(PathBuf, Option<store::Located>)>) -> R {
+    declare_resident();
+    let mut registry = match tree {
+        Some((root, located)) => Some(Registry::open(
+            vec![root.clone()],
+            vec![],
+            located.map(|l| (root, l)),
+        )?),
+        None => None,
+    };
+    let mut project = registry.as_mut().map(|r| r.first());
+    serve_lines(|line| handle(project.as_deref_mut(), line))
+}
+
+/// What a call to a server started with `--context antigravity` is told
+/// when its conversation has no tree (`d4551`).
+const NO_TREE_FOR_SESSION: &str =
+    "No vivac tree was found for this conversation's folder, so this conversation has no vivac tools.";
+
+/// The ids the Antigravity app puts in `params._meta` of every call, the
+/// conversation first and the one that started it second.
+const SESSION_KEYS: [&str; 2] = [
+    "antigravity.google/conversation_id",
+    "antigravity.google/root_conversation_id",
+];
+
+/// One tree a conversation was resolved to, open for as long as the server
+/// lives: the same registry of one project `serve` builds.
+struct OpenTree {
+    root: PathBuf,
+    lane_dir: PathBuf,
+    registry: Registry,
+}
+
+/// The server of the Antigravity app (`d4551`). The app starts it once for
+/// every conversation, from its own install folder, and asks for the tool
+/// list before any conversation exists, so it always lists the tools and
+/// each call finds its tree on its own: the folder the hooks kept for the
+/// conversation, and failing that the tree of the folder it was started in.
+struct AppServer {
+    started_in: PathBuf,
+    trees: Vec<OpenTree>,
+}
+
+impl AppServer {
+    /// The folder the hooks kept for the first of the call's ids that has
+    /// one. Reads the kept file and never refreshes or creates it: only the
+    /// hooks do, and its age is what the notice about other sessions reads.
+    fn kept_folder(params: &Value) -> Option<PathBuf> {
+        SESSION_KEYS
+            .iter()
+            .filter_map(|key| params["_meta"][*key].as_str())
+            .filter(|id| !id.is_empty())
+            .find_map(crate::session::kept_folder)
+    }
+
+    /// The project this call runs on, opened the first time its tree is
+    /// asked for and reused after. Never the one a previous call used: a
+    /// call that resolves to nothing is told so.
+    fn project_for(&mut self, params: &Value) -> Result<&mut Project, String> {
+        let folder = Self::kept_folder(params).unwrap_or_else(|| self.started_in.clone());
+        let located = match store::locate(&folder) {
+            Ok(Some(located)) => located,
+            Ok(None) => return Err(NO_TREE_FOR_SESSION.to_string()),
+            Err(e) => return Err(e.message()),
+        };
+        let open = self.trees.iter().position(|t| {
+            crate::anchor::same_folder(&t.root, &located.root)
+                && crate::anchor::same_folder(&t.lane_dir, &located.lane_dir)
+        });
+        let at = match open {
+            Some(at) => at,
+            None => {
+                let (root, lane_dir) = (located.root.clone(), located.lane_dir.clone());
+                let registry =
+                    Registry::open(vec![root.clone()], vec![], Some((root.clone(), located)))
+                        .map_err(|e| e.message())?;
+                self.trees.push(OpenTree {
+                    root,
+                    lane_dir,
+                    registry,
+                });
+                self.trees.len() - 1
+            }
+        };
+        Ok(self.trees[at].registry.first())
+    }
+}
+
+/// `vivac mcp --context antigravity`: starts whether or not `started_in` is
+/// inside a tree, lists the tools either way, and resolves the tree of every
+/// call (`d4551`).
+pub fn serve_antigravity(started_in: PathBuf) -> R {
+    declare_resident();
+    let mut app_server = AppServer {
+        started_in,
+        trees: Vec::new(),
+    };
+    serve_lines(|line| answer(true, |params| app_server.project_for(params), line))
+}
+
+fn declare_resident() {
     // Every reply on this channel is JSON-RPC read by a program, never a
     // terminal a person is looking at, even where the harness that spawned
     // this process exported `CLICOLOR_FORCE` or `COLUMNS` for its own
@@ -1449,15 +1568,11 @@ fn serve_with(tree: Option<(PathBuf, Option<store::Located>)>) -> R {
     // every `vivac_brief` call for as long as it lives, not a one-shot
     // echo made for a process that runs once and is gone (`t594`).
     store::mark_resident();
-    let mut registry = match tree {
-        Some((root, located)) => Some(Registry::open(
-            vec![root.clone()],
-            vec![],
-            located.map(|l| (root, l)),
-        )?),
-        None => None,
-    };
-    let mut project = registry.as_mut().map(|r| r.first());
+}
+
+/// Reads one line at a time from standard input and writes what
+/// `answer_line` says to it, until the client closes its end.
+fn serve_lines(mut answer_line: impl FnMut(&str) -> Option<String>) -> R {
     let stdin = std::io::stdin();
     let mut input = stdin.lock();
     let mut output = std::io::stdout();
@@ -1506,7 +1621,7 @@ fn serve_with(tree: Option<(PathBuf, Option<store::Located>)>) -> R {
         if line.trim().is_empty() {
             continue;
         }
-        if let Some(reply) = handle(project.as_deref_mut(), line) {
+        if let Some(reply) = answer_line(line) {
             if let Err(e) = write_reply(&mut output, &reply) {
                 eprintln!("vivac mcp: writing to the client failed ({e}), stopping.");
                 return Err(Failure::Io(e));

@@ -14,6 +14,7 @@ const GUARD: &str = "vivac session guard --hook";
 const END: &str = "vivac session end --hook";
 const PROMPT: &str = "vivac session prompt --hook";
 const TOOL: &str = "vivac session tool --hook";
+const ENDED: &str = "vivac session ended --hook";
 const FALLBACK: &str = "vivac session start --hook --context claude-fallback";
 
 /// A machine of its own: a configuration folder, a vivac home and any number
@@ -177,7 +178,7 @@ fn it_writes_hooks_skills_and_the_bundle_into_the_config_dir_and_nothing_in_the_
 
     let mut found = commands(&json(&m.settings()));
     found.sort();
-    let mut expected = vec![GUARD, END, PROMPT, TOOL, FALLBACK, FALLBACK];
+    let mut expected = vec![GUARD, END, PROMPT, TOOL, ENDED, FALLBACK, FALLBACK];
     expected.sort();
     assert_eq!(found, expected);
 
@@ -505,7 +506,7 @@ fn every_installed_hook_command_is_silent_and_exits_zero_outside_a_tree() {
     let cwd = m.folder("no-tree");
     m.ok(&cwd, &["setup", "claude-code", "--user", "--yes"]);
     let found = commands(&json(&m.settings()));
-    assert_eq!(found.len(), 6);
+    assert_eq!(found.len(), 7);
     let payload = format!(
         r#"{{"hook_event_name":"UserPromptSubmit","session_id":"s1","cwd":{},"prompt":"hello","stop_hook_active":false}}"#,
         serde_json::to_string(&cwd.to_string_lossy()).unwrap()

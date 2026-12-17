@@ -334,7 +334,7 @@ vivac stack --lanes
 Every lane of this tree, what each is focused on, and when. A lane whose folder
 is no longer there is marked rather than hidden.
 
-**`Another session is working in this lane`** is one line, for two agents
+**`Another session ran a hook in this lane`** is one line, for two agents
 opened in the same folder. They share the stack and the focus, so one of them
 can push or pop under the other, and neither would notice until its focus was
 somewhere it never went. The line comes with the opening while another session
@@ -364,9 +364,21 @@ ago each one did. The session the harness names in the environment is left
 out. When the shell names none, or names two because two harnesses are
 nested, every session is counted and the output says that the shell's own
 may be among them. Asking writes nothing, so the next prompt still carries
-its notice. A session that has been quiet for longer than 30 minutes is not
-counted: vivac knows when a session last did something, not whether its
-window is still open.
+its notice.
+
+A session stops counting when its harness says it is over, and otherwise 30
+minutes after its last hook. Claude Code says so at once: closing a session or
+`/clear` runs `vivac session ended --hook`. Deleting a conversation in
+Antigravity deletes its transcript, and vivac, which saw it while the
+conversation was open, notices it is gone; it keeps only the conversation's
+identifier and which of the app, the IDE or the CLI it belongs to, never the
+transcript's path or content. Deleting a session in OpenCode, from its
+session list or with `opencode session delete`, sends plugins a
+`session.deleted` event, and vivac's plugin passes it on for a session that
+ran a hook since OpenCode's server started; for any other, the 30 minutes
+apply. Codex says nothing, so there
+only the 30 minutes apply: vivac knows when such a session last did
+something, not whether its window is still open.
 
 **`vivac why <id>`** says where each node was born: the lane, the repository
 and the branch. When that branch is not the one you are on now, it says so.

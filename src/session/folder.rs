@@ -33,6 +33,9 @@ pub(super) struct Hook<'a> {
     pub event: Option<&'a str>,
     pub source: Option<&'a str>,
     pub session: Option<&'a str>,
+    /// Where the payload says the conversation's record is: only Antigravity
+    /// names one that is used, and only to compare it with where it keeps it.
+    pub transcript: Option<&'a str>,
 }
 
 impl Hook<'_> {
@@ -70,14 +73,88 @@ pub(super) fn resolve(
     let path = kept_path(store, session);
     if let Some(kept) = read_kept(&path) {
         refresh(&path);
+        note_alive(&path, session, hook.transcript);
         return kept;
     }
     let trusted = project_dir.is_some() || hook.is_fresh_start();
     let folder = project_dir.unwrap_or(cwd);
     if trusted && holds_a_tree(&folder) {
         keep(store, &path, &folder);
+        note_alive(&path, session, hook.transcript);
     }
     folder
+}
+
+/// The folders under `~/.gemini` that each hold Antigravity sessions:
+/// the app, the editor and the command line.
+const ANTIGRAVITY_PRODUCTS: [&str; 3] = ["antigravity", "antigravity-ide", "antigravity-cli"];
+
+/// Where Antigravity keeps the record of conversation `id` in `product`,
+/// worked out from the harness home and nothing else. `None` for an id that
+/// is not a plain identifier, so it can never name another place.
+fn antigravity_record(product: &str, id: &str) -> Option<PathBuf> {
+    let plain = !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if !plain || !ANTIGRAVITY_PRODUCTS.contains(&product) {
+        return None;
+    }
+    Some(
+        crate::store::harness_home_dir()?
+            .join(".gemini")
+            .join(product)
+            .join("brain")
+            .join(id)
+            .join(".system_generated")
+            .join("logs")
+            .join("transcript.jsonl"),
+    )
+}
+
+/// What a hook of the session kept at `path` says about it being open: it
+/// has not ended, so a mark of its end is dropped (a conversation picked up
+/// again counts again). For an Antigravity conversation, whose payload names
+/// its record, and only when that is the file Antigravity keeps for this
+/// very conversation and it exists now, the product and the identifier are
+/// kept beside the file: enough to work the record's place out again, and
+/// never the path (`d4203`). Anything else is not kept, and a record that is
+/// not there yet is never kept: only one seen and then gone says the
+/// conversation was deleted. Best effort, like [`keep`].
+fn note_alive(path: &Path, session: &str, transcript: Option<&str>) {
+    std::fs::remove_file(path.with_extension("ended")).ok();
+    let Some(named) = transcript.map(Path::new) else {
+        return;
+    };
+    let Some(product) = ANTIGRAVITY_PRODUCTS.into_iter().find(|product| {
+        antigravity_record(product, session)
+            .is_some_and(|record| record.is_file() && crate::anchor::same_folder(named, &record))
+    }) else {
+        return;
+    };
+    let mark = path.with_extension("alive");
+    let text = format!("{product}\n{session}\n");
+    if std::fs::read_to_string(&mark).is_ok_and(|kept| kept == text) {
+        return;
+    }
+    let Some(dir) = path.parent() else {
+        return;
+    };
+    let tmp = dir.join(format!(".tmp-{}", crate::lane::new_id()));
+    if std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, &mark).is_err() {
+        std::fs::remove_file(&tmp).ok();
+    }
+}
+
+/// Marks that the harness said `session` is over: it stops counting as
+/// working in its lane until one of its hooks runs again. Only a session
+/// with a kept folder is marked, so a session vivac never saw leaves nothing
+/// behind. Best effort and silent.
+pub(super) fn end(store: &Path, session: &str) {
+    let kept = kept_path(store, session);
+    if kept.is_file() {
+        std::fs::write(kept.with_extension("ended"), "").ok();
+    }
 }
 
 /// The variables a harness exports to the commands its agent runs, each
@@ -183,10 +260,26 @@ pub(super) fn working_minutes(
     minutes
 }
 
+/// Whether the harness has said the session kept at `path` is over: it
+/// marked the end, or the record Antigravity kept for the conversation was
+/// seen and is gone now. A session with neither is not known to be over.
+fn is_over(path: &Path) -> bool {
+    if path.with_extension("ended").is_file() {
+        return true;
+    }
+    let Ok(kept) = std::fs::read_to_string(path.with_extension("alive")) else {
+        return false;
+    };
+    let mut lines = kept.lines();
+    let (Some(product), Some(id)) = (lines.next(), lines.next()) else {
+        return false;
+    };
+    antigravity_record(product, id).is_some_and(|record| matches!(record.try_exists(), Ok(false)))
+}
+
 /// Every session but `own` whose kept folder is in `folder`'s lane, that
-/// has had a turn and was refreshed within [`ACTIVE_WITHIN`], with how long
-/// ago. `None` when the
-/// store or the lane cannot be read.
+/// has had a turn, was refreshed within [`ACTIVE_WITHIN`] and is not over,
+/// with how long ago. `None` when the store or the lane cannot be read.
 fn working(
     store: &Path,
     own: Option<&str>,
@@ -209,6 +302,9 @@ fn working(
         };
         let age = now.duration_since(at).unwrap_or(Duration::ZERO);
         if age >= ACTIVE_WITHIN || !entry.path().with_extension("turn").is_file() {
+            continue;
+        }
+        if is_over(&entry.path()) {
             continue;
         }
         let Some(kept) = read_kept(&entry.path()) else {
@@ -368,6 +464,7 @@ mod tests {
             event: Some(event),
             source,
             session: Some(session),
+            transcript: None,
         }
     }
 
@@ -478,6 +575,7 @@ mod tests {
             event: Some("SessionStart"),
             source: Some("startup"),
             session: None,
+            transcript: None,
         };
         assert_eq!(
             resolve(cwd.clone(), &anonymous, None, Some(&store), |_| true),

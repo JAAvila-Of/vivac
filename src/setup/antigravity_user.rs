@@ -22,9 +22,10 @@ const SESSION_PARAGRAPH: &str = "Open a new Antigravity conversation in any fold
 const TWICE_SENTENCE: &str = "These folders also have the Antigravity project setup. Until you remove it, the IDE and the app may show the vivac server twice there.";
 
 /// Antigravity's global configuration folder, `~/.gemini/config`. It has no
-/// environment override: it follows the home folder.
+/// environment override: it follows the home folder the harness reads, which
+/// on Windows is `USERPROFILE` (`d4547`).
 pub(super) fn config_dir() -> Option<PathBuf> {
-    crate::store::home_dir().map(|home| home.join(".gemini").join("config"))
+    crate::store::harness_home_dir().map(|home| home.join(".gemini").join("config"))
 }
 
 pub(super) fn run(a: &Args) -> Result<i32, Failure> {
@@ -51,6 +52,12 @@ pub(super) fn run(a: &Args) -> Result<i32, Failure> {
 /// server.
 pub(super) fn installed() -> bool {
     config_dir().is_some_and(|dir| antigravity::intact_in(&dir, &antigravity::USER))
+}
+
+/// Whether the server entry there is the one an earlier vivac wrote, which
+/// the app shows with no tools (`d4551`).
+pub(super) fn server_stale() -> bool {
+    config_dir().is_some_and(|dir| antigravity::server_stale_in(&dir, &antigravity::USER))
 }
 
 fn apply(dir: &Path, a: &Args) -> Result<i32, Failure> {
@@ -97,7 +104,7 @@ fn apply(dir: &Path, a: &Args) -> Result<i32, Failure> {
         return Ok(0);
     }
 
-    super::commit(&g.writes())?;
+    super::commit(&g.writes(&antigravity::USER))?;
 
     outln!(
         "\n{}",

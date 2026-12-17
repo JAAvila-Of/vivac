@@ -464,7 +464,12 @@ fn registry_refusal(path: &Path) -> Failure {
 ///   reuse right under the current directory.
 pub fn refuse_home_or_global_store(roots: &Roots) -> Option<Failure> {
     let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    if crate::store::home_dir().is_some_and(|h| canon(&h) == canon(&roots.here)) {
+    let here = canon(&roots.here);
+    let is_home = [crate::store::home_dir(), crate::store::harness_home_dir()]
+        .into_iter()
+        .flatten()
+        .any(|h| canon(&h) == here);
+    if is_home {
         return Some(Failure::Model(format!(
             "  {} is your home folder. Claude Code's settings and skills here are\n  \
              yours for every project, not this one's, and setup never writes there.\n  \

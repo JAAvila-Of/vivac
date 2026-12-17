@@ -54,6 +54,7 @@ pub fn hook_folder(cwd: std::path::PathBuf, context: Option<&str>) -> std::path:
                 event: field("hookEventName"),
                 source: None,
                 session: field("conversationId"),
+                transcript: field("transcriptPath"),
             },
             field("cwd").map(std::ffi::OsString::from),
         ),
@@ -62,6 +63,7 @@ pub fn hook_folder(cwd: std::path::PathBuf, context: Option<&str>) -> std::path:
                 event: None,
                 source: None,
                 session: field("sessionID"),
+                transcript: None,
             },
             field("directory").map(std::ffi::OsString::from),
         ),
@@ -70,6 +72,7 @@ pub fn hook_folder(cwd: std::path::PathBuf, context: Option<&str>) -> std::path:
                 event: field("hook_event_name"),
                 source: field("source"),
                 session: field("session_id"),
+                transcript: None,
             },
             std::env::var_os("CLAUDE_PROJECT_DIR"),
         ),
@@ -81,6 +84,26 @@ pub fn hook_folder(cwd: std::path::PathBuf, context: Option<&str>) -> std::path:
         crate::store::store_dir().as_deref(),
         |folder| crate::store::find_root(folder).is_ok_and(|root| root.is_some()),
     )
+}
+
+/// `session ended --hook`: the harness says the session in its payload is
+/// over, so the lane stops counting it until one of its hooks runs again.
+/// Says nothing and never fails, with no tree, no store, no session or a
+/// payload that is not JSON. OpenCode's plugin calls the session `sessionID`.
+pub fn ended(context: Option<&str>) {
+    let input: serde_json::Value =
+        serde_json::from_str(hook_stdin()).unwrap_or(serde_json::Value::Null);
+    let key = if context == Some(opening::OPENCODE_CONTEXT) {
+        "sessionID"
+    } else {
+        "session_id"
+    };
+    if let (Some(store), Some(session)) = (
+        crate::store::store_dir(),
+        input.get(key).and_then(serde_json::Value::as_str),
+    ) {
+        folder::end(&store, session);
+    }
 }
 
 /// The folder a manual command answers for (`d4165`): the one its session
@@ -102,6 +125,13 @@ pub fn manual_folder(cwd: &std::path::Path) -> Option<std::path::PathBuf> {
     let here = crate::store::locate(cwd).ok()??;
     let there = crate::store::locate(&kept).ok()??;
     crate::anchor::same_folder(&here.root, &there.root).then_some(kept)
+}
+
+/// The folder the hooks kept for the session `id` names, or `None`. Reads
+/// the kept file and nothing else: it neither creates it nor refreshes its
+/// age (`d4551`).
+pub fn kept_folder(id: &str) -> Option<std::path::PathBuf> {
+    folder::kept_for_manual(crate::store::store_dir().as_deref()?, &[id])
 }
 
 /// What the hook is handed on stdin.
@@ -378,7 +408,7 @@ fn collision_notice(
         ""
     };
     Some(format!(
-        "  Another session is working in this lane (seen {minutes} min ago): stack and focus are shared. Start each agent in its own worktree to keep them apart.{pass_on}"
+        "  Another session ran a hook in this lane {minutes} min ago: stack and focus are shared. If it is still open, start each agent in its own worktree to keep them apart.{pass_on}"
     ))
 }
 
@@ -395,7 +425,7 @@ fn shown_notice(session: Option<&str>, folder: &std::path::Path) -> Option<Strin
         folder::Reader::Person,
     )?;
     Some(format!(
-        "vivac: another session worked in this lane {minutes} min ago and shares its stack and focus. Start each agent in its own worktree to keep them apart."
+        "vivac: another session ran a hook in this lane {minutes} min ago and shares its stack and focus. If it is still open, start each agent in its own worktree to keep them apart."
     ))
 }
 

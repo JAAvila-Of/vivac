@@ -179,6 +179,32 @@ fn resolve_home_dir(home: Option<&OsStr>, userprofile: Option<&OsStr>) -> Option
     None
 }
 
+/// The home folder the agent harnesses read their own folders from. On Windows
+/// every harness reads `USERPROFILE` and none reads `HOME`, so `USERPROFILE`
+/// comes first there; elsewhere it is `home_dir`. The store keeps following
+/// `HOME` (`d4547`): only folders that belong to a harness use this.
+pub fn harness_home_dir() -> Option<PathBuf> {
+    resolve_harness_home_dir(
+        std::env::var_os("HOME").as_deref(),
+        std::env::var_os("USERPROFILE").as_deref(),
+        cfg!(windows),
+    )
+}
+
+/// Pure half of `harness_home_dir`, split so the tests never mutate the
+/// environment.
+fn resolve_harness_home_dir(
+    home: Option<&OsStr>,
+    userprofile: Option<&OsStr>,
+    windows: bool,
+) -> Option<PathBuf> {
+    if windows {
+        resolve_home_dir(userprofile, home)
+    } else {
+        resolve_home_dir(home, userprofile)
+    }
+}
+
 /// `None` for a variable that is unset, empty or made only of whitespace: an
 /// exported-but-empty variable is a common shell accident, and treating it as
 /// "the store is at the filesystem root" would be actively harmful.
@@ -3611,6 +3637,41 @@ mod tests {
     #[test]
     fn nothing_set_means_no_global_store() {
         assert_eq!(resolve_store_dir(None, None, None), None);
+    }
+
+    #[test]
+    fn harness_home_prefers_userprofile_on_windows() {
+        let got = resolve_harness_home_dir(
+            Some(OsStr::new("/old/home")),
+            Some(OsStr::new("C:\\Users\\anyone")),
+            true,
+        );
+        assert_eq!(got, Some(PathBuf::from("C:\\Users\\anyone")));
+    }
+
+    #[test]
+    fn harness_home_falls_back_to_home_on_windows() {
+        let got = resolve_harness_home_dir(Some(OsStr::new("/old/home")), None, true);
+        assert_eq!(got, Some(PathBuf::from("/old/home")));
+        let got =
+            resolve_harness_home_dir(Some(OsStr::new("/old/home")), Some(OsStr::new("  ")), true);
+        assert_eq!(got, Some(PathBuf::from("/old/home")));
+    }
+
+    #[test]
+    fn harness_home_prefers_home_elsewhere() {
+        let got = resolve_harness_home_dir(
+            Some(OsStr::new("/home/anyone")),
+            Some(OsStr::new("C:\\Users\\anyone")),
+            false,
+        );
+        assert_eq!(got, Some(PathBuf::from("/home/anyone")));
+    }
+
+    #[test]
+    fn harness_home_is_none_when_nothing_is_set() {
+        assert_eq!(resolve_harness_home_dir(None, None, true), None);
+        assert_eq!(resolve_harness_home_dir(None, None, false), None);
     }
 
     #[test]

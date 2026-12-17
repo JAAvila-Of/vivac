@@ -148,7 +148,11 @@ fn hooks(root: &Value, harness: &str, report: &mut Report) {
         ("UserPromptSubmit", "prompt"),
         ("PreToolUse", "tool"),
         ("Stop", "end"),
+        ("SessionEnd", "ended"),
     ] {
+        if harness != "claude-code" && word == "ended" {
+            continue;
+        }
         if harness == "codex" && word == "guard" {
             continue;
         }
@@ -280,9 +284,9 @@ fn hooks(root: &Value, harness: &str, report: &mut Report) {
             let parsed = super::json::parse(&text).expect("JSON value");
             let state = super::claude_code::hook_state(&parsed, event, word, &expected);
             match state {
-                // The one hook an earlier setup did not write: older installs
+                // The hooks an earlier setup did not write: older installs
                 // are warned, and nothing else about them changes.
-                super::claude_code::HookState::Missing if word == "tool" => report.add(
+                super::claude_code::HookState::Missing if word == "tool" || word == "ended" => report.add(
                     &name,
                     "warning",
                     "expected hook is missing; an earlier setup did not write it",
@@ -785,6 +789,20 @@ pub(crate) fn run(cwd: &Path, args: &Args) -> Result<i32, Failure> {
                 "ok",
                 "user-level setup: the hooks and the server are in Antigravity's configuration folder; no project files are needed",
                 None,
+            );
+            continue;
+        }
+        if name == "antigravity"
+            && !present
+            && (chosen.is_none() || chosen == Some(name))
+            && super::antigravity_user::server_stale()
+        {
+            found = true;
+            report.add(
+                "antigravity",
+                "warning",
+                "user-level setup: the server entry was written by an earlier vivac and starts without tools in the app",
+                Some("vivac setup antigravity --user"),
             );
             continue;
         }

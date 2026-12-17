@@ -1047,7 +1047,8 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
         "reconcile" => &["since", "all", "json"],
         "changes" => &["since", "json"],
         "web" => &["port", "no-open", "project"],
-        "hooks" | "mcp" => &[],
+        "mcp" => &["context"],
+        "hooks" => &[],
         // `d723` piece A: the same six `setup` already took, with the same
         // meaning -- planting is `init`'s job now, and these are what a
         // plant needs to say. A bare `init` still takes none of them, the
@@ -1171,6 +1172,19 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
                 .collect::<Vec<_>>()
                 .join(" ")
         )));
+    }
+
+    // `d4551`: the Antigravity app starts one server for every conversation,
+    // from its own folder, so this one answers each call from the tree its
+    // conversation's hooks kept and needs no tree here.
+    if cmd == "mcp" && a.has("context") {
+        return match a.opt("context") {
+            Some("antigravity") => mcp::serve_antigravity(cwd).map(|_| 0),
+            other => Err(Failure::usage(format!(
+                "mcp does not take --context {}.\n\n  It takes: --context antigravity",
+                other.unwrap_or_default()
+            ))),
+        };
     }
 
     if cmd == "init" {
@@ -1314,6 +1328,7 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
                     matches!(a.opt("context"), Some("antigravity" | "opencode"))
                 }
                 Some("tool") => a.opt("context") == Some("opencode"),
+                Some("ended") => a.opt("context") == Some("opencode"),
                 _ => false,
             })
     {
@@ -1348,6 +1363,15 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
         return Err(Failure::usage(
             "--dry-run goes with session end, without --hook: it shows what closing would do.",
         ));
+    }
+    // `session ended` reads no tree and writes only the store: the harness says
+    // a session is over, and that is all it does.
+    if cmd == "session" && a.positional(0) == Some("ended") {
+        if !a.has("hook") {
+            return Err(Failure::usage("session ended requires --hook."));
+        }
+        session::ended(a.opt("context"));
+        return Ok(0);
     }
     if cmd == "session" && a.positional(0) == Some("guard") {
         if !a.has("hook") {
