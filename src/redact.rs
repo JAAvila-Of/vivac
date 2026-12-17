@@ -84,7 +84,9 @@ pub fn check_field(field: &str, text: &str) -> Option<Finding> {
             advice: ADVICE_BODY,
         });
     }
-    tokens(text).find_map(|tok| check_token(field, tok))
+    tokens(text)
+        .find_map(|tok| check_token(field, tok))
+        .or_else(|| check_credentials(field, text))
 }
 
 /// Checks several fields at once. Returns the first that fails, which is all
@@ -103,7 +105,115 @@ pub(crate) fn check_prompt(text: &str) -> Option<Finding> {
             advice: ADVICE_KEY,
         });
     }
-    tokens(text).find_map(|tok| check_token("agent prompt", tok))
+    tokens(text)
+        .find_map(|tok| check_token("agent prompt", tok))
+        .or_else(|| check_credentials("agent prompt", text))
+}
+
+/// Words that name a credential when a name ends with them: `password`,
+/// `REDIS_PASSWORD`, `clientSecret`, `GITHUB_TOKEN`, `contraseña`.
+const CREDENTIAL_WORDS: &[&str] = &[
+    "password",
+    "passwd",
+    "pwd",
+    "passphrase",
+    "secret",
+    "token",
+    "apikey",
+    "api_key",
+    "api-key",
+    "contraseña",
+];
+
+/// How many words after one naming a credential a value is still read as
+/// being its value: far enough for `the Redis password of the container
+/// (value)`, close enough that a credential word does not lower the bar for
+/// the rest of a long paragraph.
+const NEAR: usize = 8;
+
+/// What a credential name tells the guard about the text that follows it.
+/// These are the checks that need the sentence and not just one token.
+///
+/// - **A value assigned to it**, `NAME=value` or `NAME: value`. A word
+///   (`token: no`) or a reference (`$VAR`, `%VAR%`, `<...>`, `{...}`, `***`)
+///   says where the secret lives and gets through; a value with a digit or a
+///   sign in it does not, which catches the passwords people make up
+///   (a word and a year) that no entropy measure would.
+/// - **A random-looking value close after it**, from eight characters, where
+///   with no such word only sixteen or more would fall.
+///
+/// Replayed over the 411 441 fields of twelve real trees (`d4561`), neither
+/// refuses anything in their whole history. A rule that took any value with
+/// a digit after a credential word refused 252 of them, nearly all names of
+/// variables and flags.
+fn check_credentials(field: &str, text: &str) -> Option<Finding> {
+    let finding = |tok: &str| Finding {
+        rule: "credential value next to its name",
+        field: field.to_string(),
+        sample: mask(tok),
+        advice: ADVICE_KEY,
+    };
+    if let Some(value) = assigned_value(text) {
+        return Some(finding(value));
+    }
+    let words: Vec<&str> = tokens(text).collect();
+    words
+        .iter()
+        .enumerate()
+        .filter(|(_, tok)| names_credential(tok))
+        .find_map(|(i, _)| {
+            words
+                .iter()
+                .skip(i + 1)
+                .take(NEAR)
+                .find(|tok| looks_generated(tok, 8, &NEAR_A_NAME))
+        })
+        .map(|tok| finding(tok))
+}
+
+fn names_credential(word: &str) -> bool {
+    let name = word.split('=').next().unwrap_or(word).to_lowercase();
+    CREDENTIAL_WORDS.iter().any(|w| name.ends_with(w))
+}
+
+/// The first value assigned to a credential name in `text`, if one is not a
+/// word or a reference.
+fn assigned_value(text: &str) -> Option<&str> {
+    let is_name = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+    text.char_indices()
+        .filter(|(_, c)| *c == '=' || *c == ':')
+        .find_map(|(at, sep)| {
+            let before = text[..at].trim_end().trim_end_matches(['"', '\'']);
+            let start = before
+                .char_indices()
+                .rev()
+                .find(|(_, c)| !is_name(*c))
+                .map_or(0, |(i, c)| i + c.len_utf8());
+            let name = &before[start..];
+            if name.is_empty() || !names_credential(name) {
+                return None;
+            }
+            let after = text[at + sep.len_utf8()..]
+                .trim_start()
+                .trim_start_matches(['"', '\'']);
+            let value = after.split(is_token_separator).next().unwrap_or("");
+            secret_value(value).then_some(value)
+        })
+}
+
+/// A value that is neither a word nor a reference to where the secret lives.
+/// A path is a reference too. A hex string is not, here: a SHA is let through
+/// elsewhere because it names a commit, and one assigned to a credential name
+/// is the credential.
+fn secret_value(value: &str) -> bool {
+    const SIGNS: &[char] = &['!', '@', '#', '%', '^', '&', '*', '+', '=', '~', '?', '|'];
+    value.chars().count() >= 6
+        && !value.starts_with(['$', '%', '<', '{', '*'])
+        && !value.contains(['/', '\\'])
+        && value.chars().any(char::is_alphabetic)
+        && value
+            .chars()
+            .any(|c| c.is_ascii_digit() || SIGNS.contains(&c))
 }
 
 /// An open fence, enough of it to describe without repeating it: which
@@ -230,6 +340,9 @@ pub(crate) fn check_token(field: &str, tok: &str) -> Option<Finding> {
     if suspicious_entropy(tok) {
         return finding("high-entropy string with no known shape", ADVICE_ENTROPY);
     }
+    if looks_generated(tok, 16, &ON_ITS_OWN) {
+        return finding("random-looking string with no known shape", ADVICE_ENTROPY);
+    }
     None
 }
 
@@ -311,6 +424,74 @@ fn suspicious_entropy(tok: &str) -> bool {
     digit && lower && upper && vowels(tok) < 0.26 && shannon(tok) >= 3.8
 }
 
+/// How random a string has to look to fall as a credential.
+///
+/// Below 24 characters entropy alone ranks a generated password and a name
+/// like `Benchmark2026121RESULTS` the same. What separates them is how often
+/// the kind of character changes: a generated value of base64 jumps between
+/// capitals, small letters and digits on about two characters of three,
+/// and a name written by somebody changes kind once per word. `runs` is the
+/// share of characters that start a new run of one kind; `entropy` is the
+/// share of the most a string of that length can have.
+struct Randomness {
+    runs: f64,
+    vowels: f64,
+    entropy: f64,
+}
+
+/// For a string with no word naming a credential before it. Six refusals in
+/// the whole history of twelve real trees, all of them hardware model
+/// numbers, a machine name and a document id (`d4561`).
+const ON_ITS_OWN: Randomness = Randomness {
+    runs: 0.5,
+    vowels: 0.26,
+    entropy: 0.9,
+};
+
+/// For a value close after a word naming a credential, which already says
+/// what kind of thing follows.
+const NEAR_A_NAME: Randomness = Randomness {
+    runs: 0.4,
+    vowels: 0.34,
+    entropy: 0.85,
+};
+
+/// A generated value: capitals, small letters and digits, mixed as a random
+/// source mixes them. It catches most generated passwords and keys, not all:
+/// one that happens to come out with few changes of kind, or with no digit,
+/// gets through, and saying otherwise would be pretending.
+fn looks_generated(tok: &str, min: usize, bar: &Randomness) -> bool {
+    let n = tok.len();
+    if !(min..=512).contains(&n) || known_shape(tok) || !credential_alphabet(tok) {
+        return false;
+    }
+    let digit = tok.bytes().any(|b| b.is_ascii_digit());
+    let lower = tok.bytes().any(|b| b.is_ascii_lowercase());
+    let upper = tok.bytes().any(|b| b.is_ascii_uppercase());
+    let ceiling = (n.min(64) as f64).log2();
+    digit
+        && lower
+        && upper
+        && vowels(tok) < bar.vowels
+        && class_runs(tok) as f64 >= bar.runs * n as f64
+        && shannon(tok) >= bar.entropy * ceiling
+}
+
+/// How many runs of one kind of character `tok` has: `Ab12c` has four.
+fn class_runs(tok: &str) -> usize {
+    let kind = |b: u8| match b {
+        b'A'..=b'Z' => 0,
+        b'a'..=b'z' => 1,
+        b'0'..=b'9' => 2,
+        _ => 3,
+    };
+    let bytes = tok.as_bytes();
+    1 + bytes
+        .windows(2)
+        .filter(|w| kind(w[0]) != kind(w[1]))
+        .count()
+}
+
 fn credential_alphabet(tok: &str) -> bool {
     tok.bytes()
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'+' | b'=' | b'~'))
@@ -375,9 +556,12 @@ fn shannon(s: &str) -> f64 {
 
 /// Shows what it is without reproducing it. It goes to the screen, which is
 /// already less bad than storing it, but there is no need to show it whole.
+///
+/// A short value shows less of itself: a quarter of it, never more than four.
 fn mask(tok: &str) -> String {
-    let visible: String = tok.chars().take(4).collect();
-    format!("{visible}******** ({} characters)", tok.chars().count())
+    let n = tok.chars().count();
+    let visible: String = tok.chars().take((n / 4).min(4)).collect();
+    format!("{visible}******** ({n} characters)")
 }
 
 impl std::fmt::Display for Finding {
@@ -480,6 +664,70 @@ mod tests {
         // No known prefix: only the shape is left. These have to fall.
         assert!(refuses("Xk7fQ2mZp9RtLw4sVb8NcJ3hGd6y"));
         assert!(refuses("p8KdReQvXnLYtSbGmZwHfJcT3x9Wq2Vz"));
+    }
+
+    #[test]
+    fn a_value_assigned_to_a_credential_name_falls() {
+        assert!(refuses("set REDIS_PASSWORD=Summer2024 in the env file"));
+        assert!(refuses("password: hunter2!"));
+        assert!(refuses("la contraseña: Primavera2026"));
+        assert!(refuses("{\"clientSecret\": \"k3ys-and-more\"}"));
+        assert!(refuses("call it with ?access_token=abc123def"));
+    }
+
+    #[test]
+    fn what_a_credential_name_may_be_followed_by() {
+        // Words, flags and references say where the secret lives, not what it is.
+        assert!(!refuses("token: no"));
+        assert!(!refuses("requireClientSecret: false"));
+        assert!(!refuses("REDIS_PASSWORD=$REDIS_PASSWORD"));
+        assert!(!refuses("API_KEY=%API_KEY% in cmd.exe"));
+        assert!(!refuses("password: <the one in the vault>"));
+        assert!(!refuses("password=*** in the log"));
+        assert!(!refuses("secret: read_only_scope"));
+        assert!(!refuses("token: 1263 in the brief"));
+    }
+
+    #[test]
+    fn a_random_value_near_a_credential_word_falls() {
+        assert!(refuses(
+            "the container uses the Redis password (Hq7Zt2Mw9Kx4)"
+        ));
+        assert!(refuses("usa la contraseña de Aspire (Wd8kQ2zN5xRm)"));
+        assert!(refuses("GITHUB_TOKEN rotated, the new one is Tr7mK2xQ9wLz"));
+    }
+
+    #[test]
+    fn what_may_sit_near_a_credential_word() {
+        assert!(!refuses(
+            "the password prompt reads it from TTY0 with echo off"
+        ));
+        assert!(!refuses("token budget: brief 1263 tokens, PR1234 merged"));
+        assert!(!refuses("store the secret in VaultSecretV2Store"));
+        assert!(!refuses("password rotated in t4540 and d4561"));
+    }
+
+    #[test]
+    fn a_random_string_from_sixteen_characters_falls() {
+        // A generated password with no word naming it, in a 22-character
+        // base64url shape: the case that got through before.
+        assert!(refuses("Redis (Kq7Zt2Mw9Kx4Bv8NcJ3hGd) updated"));
+        assert!(refuses("Xk7fQ2mZp9RtLw4s"));
+    }
+
+    #[test]
+    fn short_identifiers_still_get_through() {
+        assert!(!refuses("Benchmark2026121RESULTS"));
+        assert!(!refuses("AppSettingsV2Provider"));
+        assert!(!refuses("NativeTRX2026a0b1"));
+        assert!(!refuses("windows_x86_64_msvc"));
+    }
+
+    #[test]
+    fn a_short_secret_is_masked_harder() {
+        let h = check_field("title", "password: hunter2!").unwrap();
+        assert!(!h.sample.contains("hunt"));
+        assert!(h.sample.ends_with("(8 characters)"));
     }
 
     #[test]

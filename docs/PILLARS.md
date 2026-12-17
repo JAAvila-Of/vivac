@@ -336,8 +336,10 @@ tree is a map of where a system is weak and not yet fixed.**
 ### Hard guards
 
 - **Keys and secrets never enter the provenance tree.** A redaction guard at write time: known
-  prefixes (`sqa_`, `squ_`, `ghp_`, `sk-`, `AKIA`, PEM headers) and high-entropy
-  strings. In doubt, refuse the write and say why; never store in silence.
+  prefixes (`sqa_`, `squ_`, `ghp_`, `sk-`, `AKIA`, PEM headers), random-looking
+  strings, a value assigned to the name of a credential (`REDIS_PASSWORD=…`,
+  `password: …`), and a random-looking value a few words after one. In doubt,
+  refuse the write and say why; never store in silence.
 - **The user's personal data never enters the provenance tree.** No email, no name, no home path.
 - **File contents never enter the provenance tree.** Only paths, references and prose about
   what was decided. It is the strongest guard of all because it bounds the blast
