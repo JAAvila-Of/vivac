@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.5](https://github.com/JAAvila-Of/vivac/compare/v0.25.4...v0.25.5) - 2026-12-17
+
+### Fixed
+
+- make vivac install and work on a clean Windows machine ([#422](https://github.com/JAAvila-Of/vivac/pull/422))
+- *(setup)* make OpenCode user setup and doctor say what is true ([#420](https://github.com/JAAvila-Of/vivac/pull/420))
+
 ## [0.25.4](https://github.com/JAAvila-Of/vivac/compare/v0.25.3...v0.25.4) - 2026-12-16
 
 ### Added
