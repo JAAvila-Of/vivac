@@ -232,6 +232,7 @@ assertions
 asset
 assets
 assign
+assigned
 assignment
 assignments
 assist
@@ -303,6 +304,7 @@ backups
 backwards
 bad
 badge
+bar
 bare
 barrier
 base
@@ -1608,6 +1610,7 @@ hangup
 happened
 happens
 hard
+harder
 hardlink
 harness
 harnesses
@@ -2099,6 +2102,7 @@ markers
 marks
 markup
 mask
+masked
 masks
 master
 match

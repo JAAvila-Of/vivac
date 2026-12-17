@@ -1966,6 +1966,7 @@ hard
 hardcoded
 hardcodes
 hardest
+hardware
 harm
 harmful
 harmless
@@ -2302,6 +2303,7 @@ judged
 judgement
 judges
 jump
+jumps
 junction
 junctions
 just
@@ -2681,6 +2683,7 @@ mistaken
 mit
 mix
 mixed
+mixes
 mixing
 mkdtemp
 mnemonic
@@ -3040,6 +3043,7 @@ passed
 passes
 passing
 password
+passwords
 past
 paste
 pastes
@@ -3402,6 +3406,7 @@ randomness
 range
 ranges
 rank
+ranks
 rare
 rarely
 ratchet
