@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.5](https://github.com/JAAvila-Of/vivac/compare/v0.25.4...v0.25.5) - 2026-12-17
+
+### Upgrading
+
+Nothing on disk changes: 0.25.4 and 0.25.5 read the same trees.
+
+After installing, `vivac update` offers to bring this machine's setup up to
+this version. Say yes, or run `vivac setup --refresh` in a terminal later. Two
+setups change:
+
+- Antigravity's user-level server entry becomes `vivac mcp --context
+  antigravity`. The entry an earlier vivac wrote starts with no tools in the
+  Antigravity app. Restart the app after the refresh: it reads a server's
+  tools once, when it starts.
+- Claude Code gains a `SessionEnd` hook, so a session you close stops counting
+  as another session working in the lane.
+
+On Windows, where `HOME` and `USERPROFILE` differ, an earlier vivac looked for
+the harnesses' folders under `HOME`: `vivac setup antigravity --user` could
+refuse, saying the configuration folder does not exist, or write where no
+harness reads. This version looks under `USERPROFILE`. If that setup refused
+before, run it again.
+
+The Windows binary no longer needs the Visual C++ runtime installed.
+
+### Fixed
+
+- make vivac install and work on a clean Windows machine ([#422](https://github.com/JAAvila-Of/vivac/pull/422))
+- *(setup)* make OpenCode user setup and doctor say what is true ([#420](https://github.com/JAAvila-Of/vivac/pull/420))
+
 ## [0.25.4](https://github.com/JAAvila-Of/vivac/compare/v0.25.3...v0.25.4) - 2026-12-16
 
 ### Added
