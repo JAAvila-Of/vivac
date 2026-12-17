@@ -30,6 +30,18 @@ use std::path::{Path, PathBuf};
 const MCP_LABEL: &str = ".agents/mcp_config.json";
 const HOOKS_LABEL: &str = ".agents/hooks.json";
 const GROUP: &str = "vivac";
+const ALLOW_LABEL: &str = "../antigravity-cli/settings.json";
+const ALLOW_WHAT: &str = "vivac's tree-writing tools, allowed without asking";
+
+/// The tools that write to the tree, as Antigravity's CLI names them in its
+/// `permissions.allow` list. Never a wildcard, never the other tools.
+const ALLOWED_TOOLS: [&str; 8] = [
+    "add", "decide", "done", "note", "park", "pop", "push", "save",
+];
+
+fn allow_rule(tool: &str) -> String {
+    format!("mcp(vivac/vivac_{tool})")
+}
 pub(super) const HOOK_TIMEOUT: u64 = 30;
 
 const SESSION_START_COMMAND: &str = "vivac session start --hook --context antigravity";
@@ -220,6 +232,12 @@ fn name_conflict(label: &str, command_and_args: &str, place: &Place) -> String {
     )
 }
 
+fn permissions_conflict() -> String {
+    format!(
+        "  {ALLOW_LABEL} has a \"permissions\" entry setup cannot read as rules, so setup will not add to it."
+    )
+}
+
 fn group_conflict(label: &str) -> String {
     format!(
         "  {label} already has a group called \"vivac\" that setup did not\n  \
@@ -374,6 +392,133 @@ fn nothing_written(conflicts: &[String]) -> Failure {
     Failure::Model(message)
 }
 
+/// Antigravity's CLI settings, where its `permissions.allow` rules live. Only
+/// the person's own folder has them, and only once the CLI has run.
+struct Allow {
+    path: PathBuf,
+    file: super::claude_code::JsonFile,
+    root: Value,
+    /// The tools of ours the list already holds, and those it lacks.
+    present: Vec<&'static str>,
+    missing: Vec<&'static str>,
+}
+
+impl Allow {
+    fn tool_names(tools: &[&str]) -> String {
+        tools.join(", ")
+    }
+
+    /// The rules the file holds under `permissions.allow`, if it has them.
+    fn rules(root: &Value) -> Option<&[Value]> {
+        root.get("permissions")?.get("allow")?.as_array()
+    }
+
+    fn after_adding(&self) -> Value {
+        let mut root = self.root.clone();
+        let mut permissions = root
+            .get("permissions")
+            .cloned()
+            .unwrap_or_else(|| Value::object(vec![]));
+        let mut allow = permissions
+            .get("allow")
+            .cloned()
+            .unwrap_or_else(|| Value::Array(vec![]));
+        if let Some(rules) = allow.as_array_mut() {
+            rules.extend(
+                self.missing
+                    .iter()
+                    .map(|tool| Value::str(&allow_rule(tool))),
+            );
+        }
+        permissions.set("allow", allow);
+        root.set("permissions", permissions);
+        root
+    }
+
+    fn after_taking_off(&self) -> Value {
+        let ours: Vec<String> = ALLOWED_TOOLS.iter().map(|tool| allow_rule(tool)).collect();
+        let mut root = self.root.clone();
+        let Some(mut permissions) = root.get("permissions").cloned() else {
+            return root;
+        };
+        let mut allow = permissions
+            .get("allow")
+            .cloned()
+            .unwrap_or_else(|| Value::Array(vec![]));
+        if let Some(rules) = allow.as_array_mut() {
+            rules.retain(|rule| {
+                !rule
+                    .as_str()
+                    .is_some_and(|text| ours.iter().any(|o| o == text))
+            });
+        }
+        if allow.as_array().is_some_and(<[Value]>::is_empty) {
+            if let Some(fields) = permissions.as_object_mut() {
+                fields.retain(|(key, _)| key != "allow");
+            }
+        } else {
+            permissions.set("allow", allow);
+        }
+        if permissions
+            .as_object()
+            .is_some_and(<[(String, Value)]>::is_empty)
+        {
+            if let Some(fields) = root.as_object_mut() {
+                fields.retain(|(key, _)| key != "permissions");
+            }
+        } else {
+            root.set("permissions", permissions);
+        }
+        root
+    }
+}
+
+/// Reads Antigravity's CLI settings next to `here`. `None` when this is not
+/// the person's own folder or the CLI folder is not there; `Err` holds what
+/// stops setup from touching the file.
+fn read_allow(here: &Path, place: &Place) -> Result<Option<Allow>, Vec<String>> {
+    if !place.home {
+        return Ok(None);
+    }
+    let Some(folder) = here.parent().map(|parent| parent.join("antigravity-cli")) else {
+        return Ok(None);
+    };
+    if !std::fs::metadata(&folder).is_ok_and(|metadata| metadata.is_dir()) {
+        return Ok(None);
+    }
+    let path = through_link(&folder.join("settings.json"), ALLOW_LABEL).map_err(|c| vec![c])?;
+    let file = read_config(&path, place);
+    if let Some((line, col)) = file.parse_error {
+        return Err(vec![unreadable_conflict(ALLOW_LABEL, line, col)]);
+    }
+    if file.not_object {
+        return Err(vec![not_object_conflict(ALLOW_LABEL)]);
+    }
+    let root = file.value.clone().unwrap_or_else(|| Value::object(vec![]));
+    if let Some(permissions) = root.get("permissions") {
+        let readable = permissions.is_object()
+            && permissions
+                .get("allow")
+                .is_none_or(|allow| allow.as_array().is_some());
+        if !readable {
+            return Err(vec![permissions_conflict()]);
+        }
+    }
+    let held = Allow::rules(&root).unwrap_or_default();
+    let has = |tool: &str| {
+        let rule = allow_rule(tool);
+        held.iter().any(|entry| entry.as_str() == Some(&rule))
+    };
+    let (present, missing) = ALLOWED_TOOLS.iter().partition(|tool| has(tool));
+    Ok(Some(Allow {
+        path,
+        file,
+        root,
+        present,
+        missing,
+    }))
+}
+
 /// Everything one setup run reads before it decides anything: the two JSON
 /// files and the three skills of the layout a [`Place`] names, and the state
 /// of each.
@@ -389,6 +534,7 @@ pub(super) struct Inspection {
     skill_file_state: SkillState,
     agents_skill: super::agents_skill::Skill,
     artifacts_skill: super::agents_skill::Skill,
+    allow: Option<Allow>,
 }
 
 pub(super) fn inspect(here: &Path, place: &Place) -> Result<Inspection, Failure> {
@@ -452,6 +598,14 @@ pub(super) fn inspect(here: &Path, place: &Place) -> Result<Inspection, Failure>
         conflicts.push(super::codex::skill_conflict_at(place.skill));
     }
 
+    let allow = match read_allow(here, place) {
+        Ok(allow) => allow,
+        Err(more) => {
+            conflicts.extend(more);
+            None
+        }
+    };
+
     if !conflicts.is_empty() {
         return Err(nothing_written(&conflicts));
     }
@@ -467,6 +621,7 @@ pub(super) fn inspect(here: &Path, place: &Place) -> Result<Inspection, Failure>
         skill_file_state,
         agents_skill,
         artifacts_skill,
+        allow,
     })
 }
 
@@ -495,8 +650,13 @@ impl Inspection {
         )
     }
 
+    fn allow_missing(&self) -> bool {
+        self.allow.as_ref().is_some_and(|a| !a.missing.is_empty())
+    }
+
     pub(super) fn nothing_to_write(&self) -> bool {
-        !self.mcp_missing()
+        !self.allow_missing()
+            && !self.mcp_missing()
             && !self.mcp_stale()
             && !self.group_missing()
             && !self.skill_missing_or_replaceable()
@@ -545,13 +705,26 @@ impl Inspection {
                 hooks_item = hooks_item.with_sub(event, command);
             }
         }
-        vec![
+        let mut items = vec![
             mcp_item,
             hooks_item,
             migration_skill_item_at(&self.skill_file_state, place.skill),
             self.agents_skill.plan(),
             self.artifacts_skill.plan(),
-        ]
+        ];
+        if let Some(allow) = &self.allow {
+            items.push(if allow.missing.is_empty() {
+                PlanItem::new(
+                    "keep",
+                    ALLOW_LABEL,
+                    "already allows vivac's tree-writing tools",
+                )
+            } else {
+                PlanItem::new(verb(allow.file.exists, true), ALLOW_LABEL, ALLOW_WHAT)
+                    .with_sub("allow", Allow::tool_names(&allow.missing))
+            });
+        }
+        items
     }
 
     pub(super) fn writes(&self, place: &Place) -> Vec<super::PlannedWrite> {
@@ -599,6 +772,14 @@ impl Inspection {
         }
         self.agents_skill.write(&mut writes);
         self.artifacts_skill.write(&mut writes);
+        if let Some(allow) = self.allow.as_ref().filter(|a| !a.missing.is_empty()) {
+            writes.push(json_write(
+                &allow.path,
+                &allow.file,
+                &allow.root,
+                &allow.after_adding(),
+            ));
+        }
         writes
     }
 }
@@ -743,6 +924,7 @@ pub(super) struct UndoInspection {
     skill_intact: bool,
     agents_skill: super::agents_skill::Skill,
     artifacts_skill: super::agents_skill::Skill,
+    allow: Option<Allow>,
 }
 
 pub(super) fn inspect_undo(here: &Path, place: &Place) -> Result<UndoInspection, Failure> {
@@ -797,6 +979,12 @@ pub(super) fn inspect_undo(here: &Path, place: &Place) -> Result<UndoInspection,
         group_ours,
         skill_raw,
         skill_intact,
+        // Undoing never stops for a settings file it cannot read: it is
+        // taken to hold nothing of ours.
+        allow: read_allow(here, place)
+            .ok()
+            .flatten()
+            .filter(|a| !a.present.is_empty()),
     })
 }
 
@@ -833,6 +1021,7 @@ impl UndoInspection {
             && !self.skill_ours(shared)
             && (shared || !self.agents_skill.ours())
             && (shared || !self.artifacts_skill.ours())
+            && self.allow.is_none()
     }
 
     pub(super) fn plan_items(&self, place: &Place, shared_reason: Option<&str>) -> Vec<PlanItem> {
@@ -881,7 +1070,11 @@ impl UndoInspection {
         } else {
             PlanItem::new("keep", place.skill, "left as it is")
         };
-        vec![
+        let allow_item = self
+            .allow
+            .as_ref()
+            .map(|_| PlanItem::new("remove", ALLOW_LABEL, ALLOW_WHAT));
+        let mut items = vec![
             mcp_item,
             hooks_item,
             skill_item,
@@ -897,7 +1090,9 @@ impl UndoInspection {
             } else {
                 self.artifacts_skill.undo_plan()
             },
-        ]
+        ];
+        items.extend(allow_item);
+        items
     }
 
     pub(super) fn writes(&self, place: &Place, shared: bool) -> Vec<super::PlannedWrite> {
@@ -932,6 +1127,14 @@ impl UndoInspection {
         if !shared {
             self.agents_skill.delete(&mut writes);
             self.artifacts_skill.delete(&mut writes);
+        }
+        if let Some(allow) = &self.allow {
+            writes.push(json_taking_off(
+                &allow.path,
+                &allow.file,
+                &allow.root,
+                &allow.after_taking_off(),
+            ));
         }
         writes
     }

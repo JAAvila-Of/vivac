@@ -902,3 +902,231 @@ fn doctor_and_refresh_flag_the_old_user_server() {
         "{refresh}"
     );
 }
+
+const RULES: [&str; 8] = [
+    "mcp(vivac/vivac_add)",
+    "mcp(vivac/vivac_decide)",
+    "mcp(vivac/vivac_done)",
+    "mcp(vivac/vivac_note)",
+    "mcp(vivac/vivac_park)",
+    "mcp(vivac/vivac_pop)",
+    "mcp(vivac/vivac_push)",
+    "mcp(vivac/vivac_save)",
+];
+
+/// Antigravity's CLI folder, a sibling of the configuration folder. It
+/// exists only once the CLI has run, so each test makes it on purpose.
+fn cli_settings(m: &Machine) -> PathBuf {
+    m.home()
+        .join(".gemini")
+        .join("antigravity-cli")
+        .join("settings.json")
+}
+
+fn write_cli_settings(m: &Machine, text: &str) {
+    let path = cli_settings(m);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+fn allow_of(m: &Machine) -> Vec<String> {
+    json(&cli_settings(m))["permissions"]["allow"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|rule| rule.as_str().unwrap().to_string())
+        .collect()
+}
+
+const MINE: &str =
+    r#"{"trustedWorkspaces": ["x"], "permissions": {"allow": ["mcp(github/list_issues)"]}}"#;
+
+#[test]
+fn it_allows_the_tree_writing_tools_after_the_rules_already_there() {
+    let m = Machine::new("allow");
+    let cwd = m.folder("no-tree");
+    write_cli_settings(&m, MINE);
+    m.ok(&cwd, &["setup", "antigravity", "--user", "--yes"]);
+    let mut want = vec!["mcp(github/list_issues)".to_string()];
+    want.extend(RULES.iter().map(|rule| rule.to_string()));
+    assert_eq!(allow_of(&m), want);
+    assert_eq!(json(&cli_settings(&m))["trustedWorkspaces"][0], "x");
+    for never in [
+        "vivac_agents",
+        "vivac_arm",
+        "vivac_artifacts",
+        "vivac_declare",
+        "*",
+    ] {
+        assert!(!allow_of(&m).iter().any(|r| r.contains(never)), "{never}");
+    }
+}
+
+#[test]
+fn a_second_run_leaves_the_allow_rules_alone() {
+    let m = Machine::new("allow-again");
+    let cwd = m.folder("no-tree");
+    write_cli_settings(&m, MINE);
+    m.ok(&cwd, &["setup", "antigravity", "--user", "--yes"]);
+    let before = std::fs::read(cli_settings(&m)).unwrap();
+    let out = m.ok(&cwd, &["setup", "antigravity", "--user", "--yes"]);
+    assert!(out.contains("Nothing to write"), "{out}");
+    assert!(out.contains("already allows"), "{out}");
+    assert_eq!(std::fs::read(cli_settings(&m)).unwrap(), before);
+}
+
+#[test]
+fn only_the_missing_rules_are_added_and_the_plan_lists_the_missing() {
+    let m = Machine::new("allow-some");
+    let cwd = m.folder("no-tree");
+    write_cli_settings(
+        &m,
+        r#"{"permissions": {"allow": ["mcp(vivac/vivac_add)", "mcp(vivac/vivac_note)"]}}"#,
+    );
+    let (dry, code) = m.user(&cwd, &["--dry-run"]);
+    assert_eq!(code, 0, "{dry}");
+    let line = dry
+        .lines()
+        .find(|l| l.trim_start().starts_with("allow"))
+        .unwrap_or_else(|| panic!("{dry}"));
+    assert!(
+        line.contains("decide, done, park, pop, push, save"),
+        "{dry}"
+    );
+    assert!(!line.contains("add,") && !line.contains("note"), "{dry}");
+    m.ok(&cwd, &["setup", "antigravity", "--user", "--yes"]);
+    assert_eq!(
+        allow_of(&m),
+        [
+            "mcp(vivac/vivac_add)",
+            "mcp(vivac/vivac_note)",
+            "mcp(vivac/vivac_decide)",
+            "mcp(vivac/vivac_done)",
+            "mcp(vivac/vivac_park)",
+            "mcp(vivac/vivac_pop)",
+            "mcp(vivac/vivac_push)",
+            "mcp(vivac/vivac_save)",
+        ]
+    );
+}
+
+#[test]
+fn undo_takes_off_only_the_allow_rules_setup_wrote() {
+    let m = Machine::new("allow-undo");
+    let cwd = m.folder("no-tree");
+    write_cli_settings(&m, MINE);
+    m.ok(&cwd, &["setup", "antigravity", "--user", "--yes"]);
+    m.ok(&cwd, &["setup", "antigravity", "--user", "--undo", "--yes"]);
+    assert_eq!(allow_of(&m), ["mcp(github/list_issues)"]);
+    assert_eq!(json(&cli_settings(&m))["trustedWorkspaces"][0], "x");
+}
+
+#[test]
+fn undo_drops_permissions_when_the_rules_are_all_it_holds_and_keeps_the_file() {
+    let m = Machine::new("allow-undo-all");
+    let cwd = m.folder("no-tree");
+    write_cli_settings(&m, r#"{"trustedWorkspaces": ["x"]}"#);
+    m.ok(&cwd, &["setup", "antigravity", "--user", "--yes"]);
+    assert_eq!(allow_of(&m).len(), 8);
+    m.ok(&cwd, &["setup", "antigravity", "--user", "--undo", "--yes"]);
+    let settings = json(&cli_settings(&m));
+    assert!(settings.get("permissions").is_none(), "{settings}");
+    assert_eq!(settings["trustedWorkspaces"][0], "x");
+}
+
+#[test]
+fn undo_with_no_rules_of_ours_there_does_not_count_them() {
+    let m = Machine::new("allow-undo-none");
+    let cwd = m.folder("no-tree");
+    write_cli_settings(&m, MINE);
+    let (out, code) = m.user(&cwd, &["--undo", "--yes"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("Nothing to undo"), "{out}");
+    assert_eq!(std::fs::read_to_string(cli_settings(&m)).unwrap(), MINE);
+}
+
+#[test]
+fn without_the_cli_folder_setup_works_and_creates_nothing_there() {
+    let m = Machine::new("allow-no-cli");
+    let cwd = m.folder("no-tree");
+    let out = m.ok(&cwd, &["setup", "antigravity", "--user", "--yes"]);
+    assert!(!out.contains("antigravity-cli"), "{out}");
+    assert!(!m.home().join(".gemini").join("antigravity-cli").exists());
+    let again = m.ok(&cwd, &["setup", "antigravity", "--user", "--yes"]);
+    assert!(again.contains("Nothing to write"), "{again}");
+}
+
+#[test]
+fn rules_that_are_not_an_array_are_refused_and_nothing_is_written() {
+    for text in [
+        r#"{"permissions": {"allow": "mcp(x/y)"}}"#,
+        r#"{"permissions": []}"#,
+    ] {
+        let m = Machine::new("allow-bad");
+        let cwd = m.folder("no-tree");
+        write_cli_settings(&m, text);
+        let (out, code) = m.user(&cwd, &["--yes"]);
+        assert_ne!(code, 0, "{out}");
+        assert!(
+            out.contains(
+                "  ../antigravity-cli/settings.json has a \"permissions\" entry setup cannot read as rules, so setup will not add to it."
+            ),
+            "{out}"
+        );
+        assert!(out.contains("Nothing written"), "{out}");
+        assert_eq!(std::fs::read_to_string(cli_settings(&m)).unwrap(), text);
+        assert!(is_empty(&m.config));
+    }
+}
+
+#[test]
+fn a_settings_file_that_does_not_parse_is_refused_and_nothing_is_written() {
+    let m = Machine::new("allow-broken");
+    let cwd = m.folder("no-tree");
+    write_cli_settings(&m, "{ not json");
+    let (out, code) = m.user(&cwd, &["--yes"]);
+    assert_ne!(code, 0, "{out}");
+    assert!(out.contains("../antigravity-cli/settings.json"), "{out}");
+    assert!(is_empty(&m.config));
+    assert_eq!(
+        std::fs::read_to_string(cli_settings(&m)).unwrap(),
+        "{ not json"
+    );
+}
+
+#[test]
+fn dry_run_shows_the_allow_item_and_writes_nothing() {
+    let m = Machine::new("allow-dry");
+    let cwd = m.folder("no-tree");
+    write_cli_settings(&m, MINE);
+    let (out, code) = m.user(&cwd, &["--dry-run"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("../antigravity-cli/settings.json"), "{out}");
+    assert!(
+        out.contains("vivac's tree-writing tools, allowed without asking"),
+        "{out}"
+    );
+    assert!(
+        out.contains("add, decide, done, note, park, pop, push, save"),
+        "{out}"
+    );
+    assert_eq!(std::fs::read_to_string(cli_settings(&m)).unwrap(), MINE);
+}
+
+#[test]
+fn refresh_lists_a_user_setup_that_lacks_the_allow_rules() {
+    let m = Machine::new("allow-refresh");
+    let cwd = m.folder("tree");
+    m.ok(&cwd, &["init", "--yes"]);
+    m.ok(&cwd, &["setup", "antigravity", "--user", "--yes"]);
+    write_cli_settings(&m, MINE);
+    let (refresh, code) = m.run(&cwd, &["setup", "--refresh", "--dry-run"]);
+    assert_eq!(code, 0, "{refresh}");
+    assert!(
+        refresh
+            .lines()
+            .any(|l| l.trim_start().starts_with("update") && l.contains("antigravity")),
+        "{refresh}"
+    );
+    assert_eq!(allow_of(&m).len(), 1, "a dry run wrote");
+}
