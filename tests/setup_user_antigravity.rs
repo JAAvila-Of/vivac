@@ -479,6 +479,8 @@ fn the_closing_text_says_what_was_written_and_where_the_brief_arrives() {
     assert!(out.contains("new Antigravity conversation"), "{out}");
     assert!(out.contains("any folder"), "{out}");
     assert!(out.contains("brief"), "{out}");
+    assert!(out.contains("The app and the IDE ask"), "{out}");
+    assert!(out.contains("\"Yes, and always allow\""), "{out}");
 }
 
 #[test]
