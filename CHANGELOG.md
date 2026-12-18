@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.6](https://github.com/JAAvila-Of/vivac/compare/v0.25.5...v0.25.6) - 2026-12-18
+
+### Added
+
+- *(setup)* ask to always allow vivac's tools in Antigravity ([#427](https://github.com/JAAvila-Of/vivac/pull/427))
+- *(setup)* allow vivac's tree writes in Antigravity's CLI ([#426](https://github.com/JAAvila-Of/vivac/pull/426))
+
+### Documentation
+
+- open the README with installing and test it on each release ([#423](https://github.com/JAAvila-Of/vivac/pull/423))
+
+### Fixed
+
+- *(redact)* catch short passwords and named credentials ([#425](https://github.com/JAAvila-Of/vivac/pull/425))
+
 ## [0.25.5](https://github.com/JAAvila-Of/vivac/compare/v0.25.4...v0.25.5) - 2026-12-17
 
 ### Upgrading
