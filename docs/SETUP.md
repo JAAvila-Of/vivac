@@ -336,10 +336,12 @@ intact there.
 
 #### Antigravity
 
-`vivac setup antigravity --user` writes only inside `~/.gemini/config`, which
+`vivac setup antigravity --user` writes inside `~/.gemini/config`, which
 the CLI, the IDE and the app all read in every folder, and refuses with "Nothing
 written" if that folder does not exist. Antigravity has no variable that moves
-this folder. It never writes to a
+this folder. The one file it writes outside that folder is the CLI's
+`~/.gemini/antigravity-cli/settings.json`, and only when the CLI has run here.
+It never writes to a
 project's `.agents/`, to `~/.agents` or to `~/.gemini/antigravity/`:
 
 | Where | What |
@@ -347,6 +349,21 @@ project's `.agents/`, to `~/.agents` or to `~/.gemini/antigravity/`:
 | `hooks.json` | the `vivac` hook group, as project setup writes it, merged into what is there |
 | `mcp_config.json` | the `vivac` server, as `vivac mcp --context antigravity`, merged into what is there; a file that is empty counts as `{"mcpServers": {}}` |
 | `skills/vivac-migrate/`, `skills/vivac-agents/`, `skills/vivac-artifacts/` | the three skills, Antigravity's alone here |
+| `../antigravity-cli/settings.json` | eight rules under `permissions.allow`, `mcp(vivac/vivac_add)` and the same for `decide`, `done`, `note`, `park`, `pop`, `push` and `save`, added after whatever rules are there |
+
+**Why the CLI gets permission rules.** Antigravity approves an MCP tool
+without asking only when the tool says it just reads, and the tools that
+write to the tree do not. If a write is not approved, Antigravity tells the
+model not to try again, and the model writes nothing to the tree for the rest
+of the conversation. Measured with the CLI 1.5.26: two sessions of six turns
+without the rules ended with no nodes, and three with them wrote on every
+turn. The rules cover the tools that only write nodes, which pass through the
+redaction guard. `vivac_agents`, `vivac_arm`, `vivac_artifacts` and
+`vivac_declare` still ask, because they touch files outside the log or set
+commands somebody will run later. Setup never touches `permissions.deny` or
+`permissions.ask`, refuses when `permissions` is not an object or `allow` is
+not a list, and writes nothing there if the `antigravity-cli` folder does not
+exist. The app and the IDE do not read this file.
 
 The app starts this server once, from its own install folder, for every
 conversation, and asks for its tools before any conversation exists. So with
@@ -372,7 +389,8 @@ The run lists the trees this machine knows that have it, with
 `cd <folder> && vivac setup antigravity --undo`, and never changes them itself.
 
 `vivac setup antigravity --user --undo` removes the `vivac` hook group, the
-`vivac` server and the three skills, and keeps both files and the folder even
+`vivac` server, the three skills and its eight permission rules, and keeps the
+files and the folder even
 when they are left empty (`{}` and `{"mcpServers": {}}`). `vivac doctor`
 reports a tree with no project files as set up at user level when the hook
 group and the server are intact there.
