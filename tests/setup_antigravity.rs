@@ -95,6 +95,7 @@ fn a_clean_project_gets_the_server_the_hook_group_and_the_skills() {
     let (out, code) = c.run(&["setup", "antigravity", "--yes"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("Written."), "{out}");
+    assert!(out.contains("\"Yes, and always allow\""), "{out}");
     assert_eq!(
         json(&mcp_path(&c)),
         serde_json::json!({"mcpServers": {"vivac": expected_server()}})

@@ -1207,6 +1207,13 @@ const SESSION_PARAGRAPH: &str =
      the same .agents/ folder. The brief arrives when the conversation starts, and each \
      turn adds only what is new.";
 
+/// Measured by hand (`f4568`): the app in its default mode asks even for the
+/// tools that only read, the editor for the ones that write, and the CLI,
+/// which project setup gives no rules, for the ones that write as well.
+const ALLOW_PARAGRAPH: &str =
+    "Antigravity asks before vivac's tools run, unless it is set to run tools without \
+     asking. Answer \"Yes, and always allow\": the agent writes to the tree through them.";
+
 /// A conversation picked up again has no event of its own, and neither does
 /// `/compact`, so nothing is delivered again.
 const CONTINUATION_PARAGRAPH: &str =
@@ -1219,6 +1226,7 @@ fn written_text() -> String {
         vec![
             FILES_PARAGRAPH.to_string(),
             SESSION_PARAGRAPH.to_string(),
+            ALLOW_PARAGRAPH.to_string(),
             CONTINUATION_PARAGRAPH.to_string(),
         ]
     });

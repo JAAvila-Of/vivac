@@ -15,9 +15,13 @@ use crate::plan::{heading, render_items};
 use crate::style::{self, Stream};
 use std::path::{Path, PathBuf};
 
-const TRAILING_PARAGRAPH: &str = "The hooks run in every folder Antigravity opens, and the server is how the agent writes to the tree. Nothing outside Antigravity's configuration folder is touched, and no project file is written.";
+const TRAILING_PARAGRAPH: &str = "The hooks run in every folder Antigravity opens, and the server is how the agent writes to the tree. Nothing outside ~/.gemini is touched, and no project file is written.";
 
 const SESSION_PARAGRAPH: &str = "Open a new Antigravity conversation in any folder, in the CLI, the IDE or the app. Where a tree is reachable, the brief arrives when the conversation starts; elsewhere the hooks stay quiet.";
+
+/// The CLI has its rules from this setup; the app and the editor read none
+/// and ask (`f4568`).
+const ALLOW_PARAGRAPH: &str = "The app and the IDE ask before vivac's tools run, unless they are set to run tools without asking. Answer \"Yes, and always allow\": the agent writes to the tree through them.";
 
 const TWICE_SENTENCE: &str = "These folders also have the Antigravity project setup. Until you remove it, the IDE and the app may show the vivac server twice there.";
 
@@ -110,6 +114,7 @@ fn apply(dir: &Path, a: &Args) -> Result<i32, Failure> {
         "\n{}",
         super::written_paragraphs(style::good(Stream::Out, "Written."), || vec![
             SESSION_PARAGRAPH.to_string(),
+            ALLOW_PARAGRAPH.to_string(),
             format!(
                 "{} {}",
                 style::bold(Stream::Out, "Undo:"),

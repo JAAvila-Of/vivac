@@ -620,6 +620,16 @@ that is still open a new brief either.
 Measured with the Antigravity CLI 1.5.23, in print mode and interactively.
 The app and the IDE read the same files, but were not part of that check.
 
+**Approving the tools.** Antigravity asks before an MCP tool runs, unless the
+tool says it only reads. The app, in its default mode, asks even then: it
+asked for `vivac_find` and `vivac_why` as well as `vivac_decide`. The IDE
+asked for `vivac_push` and `vivac_add`. Both offer "Yes, and always allow",
+which is the answer to give, since the agent writes to the tree only through
+these tools. A mode that runs tools without asking, such as the app's Turbo,
+asks nothing. The CLI asks for the tools that write; user setup gives it
+rules for those, as described above, and project setup does not. Setup
+prints this when it finishes. Checked by hand on 17 December 2026.
+
 ### Walked end to end
 
 A real CLI session was walked end to end on 3 December 2026: the opening puts

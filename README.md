@@ -146,6 +146,8 @@ vivac setup claude-code --user     # or codex, antigravity, opencode
 It installs vivac in that harness's own configuration folder, so every folder
 you open the agent in is covered, and nothing goes into your repositories.
 Codex runs a hook only after you approve it: open it and use `/hooks` once.
+Antigravity's app and IDE ask before vivac's tools run: answer "Yes, and
+always allow".
 
 When the configuration should travel with the code instead, so a teammate who
 clones it gets the same hooks, run `vivac setup claude-code` in the project
