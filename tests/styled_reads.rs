@@ -742,7 +742,7 @@ fn rules_is_styled_red_on_governance_ids_and_dims_the_arms() {
         "a pillar and a rule are both red: {forced}"
     );
     assert!(
-        forced.contains("\x1b[2m          armed in ./: cargo test\x1b[0m"),
+        forced.contains("\x1b[2m          armed in ./: cargo test [unreviewed]\x1b[0m"),
         "the arm line is not dimmed: {forced}"
     );
 

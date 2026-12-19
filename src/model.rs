@@ -47,6 +47,8 @@ pub struct Note {
 pub struct ArmSpan {
     pub dir: Span,
     pub command: Span,
+    /// A person wrote it at a terminal (`d4577`).
+    pub person: bool,
 }
 
 /// A decision's declaration against a pillar or a rule, resolved to spans
@@ -268,11 +270,12 @@ impl Node {
         tree.text_list(self.governs)
     }
     /// A rule's arms, resolved to text, oldest first: the folder and the
-    /// command of each one, in that order. `d441`.
-    pub fn arms<'t>(&self, tree: &'t Tree) -> Vec<(&'t str, &'t str)> {
+    /// command of each one, in that order, and whether a person wrote it at
+    /// a terminal. `d441`, `d4577`.
+    pub fn arms_reviewed<'t>(&self, tree: &'t Tree) -> Vec<(&'t str, &'t str, bool)> {
         self.arms
             .iter()
-            .map(|a| (tree.text(a.dir), tree.text(a.command)))
+            .map(|a| (tree.text(a.dir), tree.text(a.command), a.person))
             .collect()
     }
     /// A decision's declarations, oldest first, resolved against `tree`. A
@@ -898,6 +901,7 @@ impl Tree {
                     .map(|a| ArmSpan {
                         dir: self.intern(&a.dir),
                         command: self.intern(&a.command),
+                        person: a.person,
                     })
                     .collect();
                 let against_recorded = against.is_some();
@@ -1067,14 +1071,27 @@ impl Tree {
                     }
                 }
             }
-            Body::ArmAdded { node, dir, command } => {
+            Body::ArmAdded {
+                node,
+                dir,
+                command,
+                person,
+            } => {
                 let span = ArmSpan {
                     dir: self.intern(dir),
                     command: self.intern(command),
+                    person: *person,
                 };
                 let num = self.resolve_ulid(node);
                 if let Some(n) = self.nodes.get_mut(&num) {
-                    n.arms.push(span);
+                    let text = &self.text;
+                    match n.arms.iter_mut().find(|a| {
+                        span_text(text, a.dir) == dir.as_str()
+                            && span_text(text, a.command) == command.as_str()
+                    }) {
+                        Some(existing) => existing.person |= *person,
+                        None => n.arms.push(span),
+                    }
                 }
             }
             Body::ArmRemoved { node, dir, command } => {

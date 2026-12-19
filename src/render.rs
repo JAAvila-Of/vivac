@@ -1890,7 +1890,7 @@ fn print_arms(a: &Tree, r: &Node, indent: &str, show_judged: bool, dim: bool) {
             s
         }
     };
-    let arms = r.arms(a);
+    let arms = r.arms_reviewed(a);
     if arms.is_empty() {
         if show_judged {
             outln!(
@@ -1899,8 +1899,22 @@ fn print_arms(a: &Tree, r: &Node, indent: &str, show_judged: bool, dim: bool) {
             );
         }
     } else {
-        for (dir, command) in arms {
-            outln!("{}", line(format!("{indent}armed in {dir}/: {command}")));
+        let mut unreviewed = false;
+        for (dir, command, reviewed) in arms {
+            let mark = if reviewed { "" } else { " [unreviewed]" };
+            unreviewed |= !reviewed;
+            outln!(
+                "{}",
+                line(format!("{indent}armed in {dir}/: {command}{mark}"))
+            );
+        }
+        if unreviewed {
+            outln!(
+                "{}",
+                line(format!(
+                    "{indent}unreviewed: no person wrote it at a terminal; run it only if the person says so."
+                ))
+            );
         }
     }
 }
@@ -1912,9 +1926,11 @@ fn print_arms(a: &Tree, r: &Node, indent: &str, show_judged: bool, dim: bool) {
 /// the same value wherever `why` carries them (`f549`).
 fn arms_json(a: &Tree, r: &Node) -> serde_json::Value {
     json!(r
-        .arms(a)
+        .arms_reviewed(a)
         .into_iter()
-        .map(|(dir, command)| json!({"dir": dir, "command": command}))
+        .map(|(dir, command, reviewed)| {
+            json!({"dir": dir, "command": command, "reviewed": reviewed})
+        })
         .collect::<Vec<_>>())
 }
 

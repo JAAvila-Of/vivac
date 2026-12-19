@@ -458,7 +458,7 @@ fn rules_and_why_show_the_folder_the_arm_runs_in() {
     let arms = v["rules"][0]["arms"].as_array().unwrap();
     assert!(
         arms.contains(
-            &serde_json::json!({"dir": "vivac", "command": "cargo test --bin vivac redact::tests"})
+            &serde_json::json!({"dir": "vivac", "command": "cargo test --bin vivac redact::tests", "reviewed": false})
         ),
         "{json_out}"
     );

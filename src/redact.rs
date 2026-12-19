@@ -63,11 +63,21 @@ const ADVICE_PII: &str = "Refer to the role, not to the person nor to their path
      E.g.: the PR reviewer, the user home directory.";
 const ADVICE_ENTROPY: &str = "If it is not a key, give it a name instead of pasting the \
      value. If it is one, it does not get in: store where it lives, not what it is.";
+const ADVICE_HIDDEN: &str = "Invisible characters can hide text from whoever reads the tree. \
+     Remove them and write it again.";
 const ADVICE_BODY: &str = "Name the file and what was decided about it, never its content. \
      A path and a sentence survive the paste; the body of the file does not.";
 
 /// Checks one field. `None` means it may be written.
 pub fn check_field(field: &str, text: &str) -> Option<Finding> {
+    if let Some(sample) = find_hidden(text) {
+        return Some(Finding {
+            rule: "invisible character",
+            field: field.to_string(),
+            sample,
+            advice: ADVICE_HIDDEN,
+        });
+    }
     if text.contains("-----BEGIN") && text.contains("PRIVATE KEY") {
         return Some(Finding {
             rule: "private key in PEM format",
@@ -87,6 +97,55 @@ pub fn check_field(field: &str, text: &str) -> Option<Finding> {
     tokens(text)
         .find_map(|tok| check_token(field, tok))
         .or_else(|| check_credentials(field, text))
+}
+
+/// Whether `c` is invisible or changes how the text reads without showing:
+/// control characters except tab and line breaks, format characters, and the
+/// marks that change how the character before them is drawn.
+fn is_hidden(c: char) -> bool {
+    matches!(c as u32,
+        0x0..=0x8 | 0xB | 0xC | 0xE..=0x1F | 0x7F..=0x9F
+        | 0xAD | 0x600..=0x605 | 0x61C | 0x6DD | 0x70F
+        | 0x890..=0x891 | 0x8E2 | 0x180E | 0x200B..=0x200F
+        | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x206F
+        | 0xFE00..=0xFE0F | 0xFEFF | 0xFFF9..=0xFFFB
+        | 0x110BD | 0x110CD | 0x13430..=0x1343F
+        | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A | 0xE0001
+        | 0xE0020..=0xE007F | 0xE0100..=0xE01EF)
+}
+
+/// A neighbour that makes a joiner or a drawing mark legitimate: it exists, it is
+/// not ASCII, it is not whitespace and it is not invisible itself.
+fn plain_char(c: Option<&char>) -> bool {
+    c.is_some_and(|c| !c.is_ascii() && !c.is_whitespace() && !is_hidden(*c))
+}
+
+/// The first invisible character in `text`, as `U+XXXX at character N`.
+/// A joiner passes between two plain non-ASCII characters (emoji, and the
+/// scripts that need it), or after a drawing mark that itself follows one,
+/// as in an emoji drawn in colour and then joined; a drawing mark passes
+/// right after a plain non-ASCII character; anything else invisible is found. The text itself is never returned.
+fn find_hidden(text: &str) -> Option<String> {
+    let chars: Vec<char> = text.chars().collect();
+    chars.iter().enumerate().find_map(|(i, &c)| {
+        if !is_hidden(c) {
+            return None;
+        }
+        let before = i.checked_sub(1).and_then(|j| chars.get(j));
+        let allowed = match c as u32 {
+            0x200C | 0x200D => {
+                let drawn = |j: usize| {
+                    matches!(chars[j] as u32, 0xFE0E | 0xFE0F)
+                        && j.checked_sub(1).is_some_and(|k| plain_char(chars.get(k)))
+                };
+                (plain_char(before) || i.checked_sub(1).is_some_and(drawn))
+                    && plain_char(chars.get(i + 1))
+            }
+            0xFE0E | 0xFE0F => plain_char(before),
+            _ => false,
+        };
+        (!allowed).then(|| format!("U+{:04X} at character {}", c as u32, i + 1))
+    })
 }
 
 /// Checks several fields at once. Returns the first that fails, which is all
@@ -602,6 +661,103 @@ mod tests {
 
     fn refuses(t: &str) -> bool {
         check_field("title", t).is_some()
+    }
+
+    fn hidden_sample(text: &str) -> String {
+        let f = check_field("title", text).expect("refused");
+        assert_eq!(f.rule, "invisible character");
+        f.sample
+    }
+
+    #[test]
+    fn tag_characters_are_refused() {
+        assert_eq!(hidden_sample("ab\u{E0041}c"), "U+E0041 at character 3");
+    }
+
+    #[test]
+    fn a_direction_switch_is_refused() {
+        assert_eq!(hidden_sample("a\u{202E}b"), "U+202E at character 2");
+    }
+
+    #[test]
+    fn zero_width_space_is_refused() {
+        assert_eq!(hidden_sample("abc\u{200B}"), "U+200B at character 4");
+    }
+
+    #[test]
+    fn byte_order_mark_is_refused() {
+        assert_eq!(hidden_sample("\u{FEFF}start"), "U+FEFF at character 1");
+    }
+
+    #[test]
+    fn a_hidden_dash_is_refused() {
+        assert_eq!(hidden_sample("co\u{AD}op"), "U+00AD at character 3");
+    }
+
+    #[test]
+    fn nul_and_escape_are_refused() {
+        assert_eq!(hidden_sample("a\u{0}b"), "U+0000 at character 2");
+        assert_eq!(hidden_sample("ab\u{1B}[0m"), "U+001B at character 3");
+    }
+
+    #[test]
+    fn plain_text_with_accents_and_a_newline_passes() {
+        assert!(!refuses("Decisión sobre la niñez\ty el año\r\nlínea dos\n"));
+    }
+
+    #[test]
+    fn emoji_joiner_sequence_and_presentation_selector_pass() {
+        assert!(!refuses(
+            "family \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} ok"
+        ));
+        assert!(!refuses("love \u{2764}\u{FE0F} ok"));
+        assert!(!refuses("heart on fire \u{2764}\u{FE0F}\u{200D}\u{1F525}"));
+        assert!(!refuses("flag \u{1F3F3}\u{FE0F}\u{200D}\u{1F308}"));
+    }
+
+    #[test]
+    fn a_half_space_in_a_script_that_needs_it_passes() {
+        assert!(!refuses(
+            "\u{645}\u{6CC}\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{645}"
+        ));
+    }
+
+    #[test]
+    fn a_joiner_repeated_is_refused() {
+        let f = hidden_sample("\u{1F468}\u{200D}\u{200D}\u{1F469}");
+        assert_eq!(f, "U+200D at character 2");
+    }
+
+    #[test]
+    fn a_joiner_at_the_edges_is_refused() {
+        assert!(refuses("\u{200D}\u{1F469}"));
+        assert!(refuses("\u{1F469}\u{200D}"));
+    }
+
+    #[test]
+    fn a_joiner_between_ascii_letters_is_refused() {
+        assert!(refuses("a\u{200D}b"));
+    }
+
+    #[test]
+    fn a_presentation_selector_needs_a_non_ascii_character_before_it() {
+        assert!(refuses("a\u{FE0F}"));
+        assert!(refuses("a\u{FE0F}\u{200D}\u{1F525}"));
+        assert!(refuses("\u{2764}\u{200D}\u{FE0F}\u{200D}\u{1F525}"));
+        assert!(refuses("\u{2764}\u{FE0F}\u{FE0F}"));
+        assert!(refuses("\u{2764}\u{FE00}"));
+    }
+
+    #[test]
+    fn an_extra_selector_is_refused_anywhere() {
+        assert!(refuses("\u{2764}\u{E0100}"));
+        assert!(refuses("\u{E0100}"));
+    }
+
+    #[test]
+    fn hidden_characters_are_checked_before_tokens() {
+        let f = check_field("title", "ghp_16C7e42F292c6912E7710c838347Ae178B4a\u{200B}").unwrap();
+        assert_eq!(f.rule, "invisible character");
     }
 
     #[test]
