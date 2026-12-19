@@ -7,6 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.6](https://github.com/JAAvila-Of/vivac/compare/v0.25.5...v0.25.6) - 2026-12-19
+
+### Upgrading
+
+After installing, `vivac update` offers to bring this machine's setup up to
+this version. Say yes, or run `vivac setup --refresh` in a terminal later.
+
+- Antigravity's user-level setup adds eight permission rules to the CLI's
+  `~/.gemini/antigravity-cli/settings.json`, one for each tool that only
+  writes nodes. Without them the CLI asks before every write, and a refused
+  write is never retried, so Gemini went on without the tree. Nothing is
+  added if the CLI has never run on this machine.
+- The Antigravity app and IDE do not read those rules. They ask the first
+  time vivac reads or writes: answer "Yes, and always allow", and they do not
+  ask again for that tool. A refresh does not print this; a new setup does.
+
+Every arm written so far now shows as `[unreviewed]` in `vivac rules` and
+`vivac why`, and agents are told to run it only on your word. To review one,
+run the same `vivac arm <rule> "<command>" --dir <dir>` in a terminal.
+
+Writes that contain invisible characters (control and format characters,
+tag characters, stray variation selectors) are refused, the way a secret is.
+
+The log gains one optional field on arms that a person wrote, and an older
+vivac reads it without the mark. The index is rebuilt on first use.
+
+### Added
+
+- refuse invisible characters and mark agent-written arms ([#428](https://github.com/JAAvila-Of/vivac/pull/428))
+- *(setup)* ask to always allow vivac's tools in Antigravity ([#427](https://github.com/JAAvila-Of/vivac/pull/427))
+- *(setup)* allow vivac's tree writes in Antigravity's CLI ([#426](https://github.com/JAAvila-Of/vivac/pull/426))
+
+### Documentation
+
+- open the README with installing and test it on each release ([#423](https://github.com/JAAvila-Of/vivac/pull/423))
+
+### Fixed
+
+- *(redact)* catch short passwords and named credentials ([#425](https://github.com/JAAvila-Of/vivac/pull/425))
+
 ## [0.25.5](https://github.com/JAAvila-Of/vivac/compare/v0.25.4...v0.25.5) - 2026-12-17
 
 ### Upgrading
