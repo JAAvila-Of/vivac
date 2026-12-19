@@ -19,7 +19,7 @@ fn governed(name: &str) -> Sandbox {
         "--governs",
         "src/setup/**",
     ]);
-    s.ok(&[
+    s.norm_ok(&[
         "add",
         "Never touch the generated folder",
         "--parent",
@@ -29,7 +29,7 @@ fn governed(name: &str) -> Sandbox {
         "--why",
         "test",
     ]);
-    s.ok(&[
+    s.norm_ok(&[
         "add",
         "Docs are generated",
         "--parent",
@@ -99,11 +99,11 @@ fn reading_a_governed_file_brings_its_work_norms() {
         "{text}"
     );
     assert!(
-        text.contains("  c3     Never touch the generated folder   (under t2 Build)"),
+        text.contains("  c3     «Never touch the generated folder»   (under t2 Build)"),
         "{text}"
     );
     // The norms of the whole branch come, `c4` hanging from the root goal.
-    assert!(text.contains("c4     Docs are generated"), "{text}");
+    assert!(text.contains("c4     «Docs are generated»"), "{text}");
 }
 
 #[test]
@@ -119,7 +119,7 @@ fn editing_a_file_governed_by_a_norm_brings_that_norm() {
         );
         assert_eq!(code, 0, "{out}");
         let text = context_of(&out);
-        assert!(text.contains("c4     Docs are generated"), "{text}");
+        assert!(text.contains("c4     «Docs are generated»"), "{text}");
     }
 }
 

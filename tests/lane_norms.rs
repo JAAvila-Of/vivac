@@ -61,7 +61,7 @@ fn tree(name: &str) -> Sandbox {
         "--governs",
         "Web/src/**",
     ]);
-    s.ok(&[
+    s.norm_ok(&[
         "add",
         "Screens keep their own styles",
         "--parent",
@@ -224,7 +224,7 @@ fn clone_into(tree: &Sandbox, repo: &str, dir: &Path, name: &str) {
 #[test]
 fn a_repo_cloned_into_a_lane_is_declared_at_the_end_of_the_turn() {
     let t = tree("ln-arrives");
-    t.ok(&[
+    t.norm_ok(&[
         "add",
         "Handlers stay thin",
         "--parent",

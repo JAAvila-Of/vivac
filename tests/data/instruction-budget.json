@@ -390,9 +390,9 @@
       "utf8_bytes": 539
     },
     "hook.focus.write_at_these_seams": {
-      "estimated_tokens_chars_div_4": 436,
-      "unicode_chars": 1741,
-      "utf8_bytes": 1741
+      "estimated_tokens_chars_div_4": 461,
+      "unicode_chars": 1841,
+      "utf8_bytes": 1841
     },
     "hook.no_focus.agent_custody": {
       "estimated_tokens_chars_div_4": 213,
@@ -405,9 +405,9 @@
       "utf8_bytes": 539
     },
     "hook.no_focus.write_at_these_seams": {
-      "estimated_tokens_chars_div_4": 412,
-      "unicode_chars": 1648,
-      "utf8_bytes": 1648
+      "estimated_tokens_chars_div_4": 437,
+      "unicode_chars": 1748,
+      "utf8_bytes": 1748
     },
     "mcp.initialize.instructions": {
       "estimated_tokens_chars_div_4": 123,
@@ -415,9 +415,9 @@
       "utf8_bytes": 492
     },
     "mcp.vivac_add.argument_descriptions": {
-      "estimated_tokens_chars_div_4": 270,
-      "unicode_chars": 1078,
-      "utf8_bytes": 1078
+      "estimated_tokens_chars_div_4": 314,
+      "unicode_chars": 1256,
+      "utf8_bytes": 1256
     },
     "mcp.vivac_add.description": {
       "estimated_tokens_chars_div_4": 104,
@@ -425,9 +425,9 @@
       "utf8_bytes": 413
     },
     "mcp.vivac_add.schema_json": {
-      "estimated_tokens_chars_div_4": 451,
-      "unicode_chars": 1802,
-      "utf8_bytes": 1802
+      "estimated_tokens_chars_div_4": 506,
+      "unicode_chars": 2022,
+      "utf8_bytes": 2022
     },
     "mcp.vivac_agents.argument_descriptions": {
       "estimated_tokens_chars_div_4": 213,
@@ -473,6 +473,21 @@
       "estimated_tokens_chars_div_4": 448,
       "unicode_chars": 1791,
       "utf8_bytes": 1791
+    },
+    "mcp.vivac_attest.argument_descriptions": {
+      "estimated_tokens_chars_div_4": 22,
+      "unicode_chars": 88,
+      "utf8_bytes": 88
+    },
+    "mcp.vivac_attest.description": {
+      "estimated_tokens_chars_div_4": 39,
+      "unicode_chars": 154,
+      "utf8_bytes": 154
+    },
+    "mcp.vivac_attest.schema_json": {
+      "estimated_tokens_chars_div_4": 57,
+      "unicode_chars": 227,
+      "utf8_bytes": 227
     },
     "mcp.vivac_brief.argument_descriptions": {
       "estimated_tokens_chars_div_4": 0,
@@ -630,9 +645,9 @@
       "utf8_bytes": 0
     },
     "mcp.vivac_rules.description": {
-      "estimated_tokens_chars_div_4": 114,
-      "unicode_chars": 453,
-      "utf8_bytes": 453
+      "estimated_tokens_chars_div_4": 121,
+      "unicode_chars": 484,
+      "utf8_bytes": 484
     },
     "mcp.vivac_rules.schema_json": {
       "estimated_tokens_chars_div_4": 12,
@@ -731,10 +746,11 @@
     }
   },
   "mcp_contract_sha256": {
-    "vivac_add": "af77cedca0f8b74604a3f397828d21c4ffe968c162ebf63718e1e600535c7af8",
+    "vivac_add": "94365574d4801d33fd904d003f47dfc8be0880ca708dc6afbe067c3c51897e15",
     "vivac_agents": "7ed61f91e69aec1da881a499995a91cfe60fab99f7a1254f6575179996dcaca2",
     "vivac_arm": "0f76b1b907542fde64f202a81169f533d67377ab697618f00c32def15f1e48ed",
     "vivac_artifacts": "c5b5fdefdb7eb926c686a97b36b32fd6d908b2d3a93771217054231782a61128",
+    "vivac_attest": "cfde99e3bc2d8ab3c1a0e351af0f564d7d6d2d35d2b698fe5021403ae0cbe222",
     "vivac_brief": "d8be9b8bf975a9878c77b8ba4a08416245aa46aa4c1d2633fc1d374f2e881093",
     "vivac_decide": "ad72dac631948830a55f73cc4298fc2d97c10f82c539de54b7acc69e9bdcf5f9",
     "vivac_declare": "7f8610dab09f3bf0b132e3d456dce3a95b8268ab72319d6be01321118bc53fcb",

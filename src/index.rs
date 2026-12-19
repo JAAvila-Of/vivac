@@ -47,7 +47,7 @@
 //! case there is no tail to apply and the whole log is folded fresh.
 
 use crate::anchor::AnchorRef;
-use crate::event::{Event, Flag, Kind, State, VivacKind};
+use crate::event::{Event, Flag, Kind, NormOrigin, State, VivacKind};
 use crate::failure::Failure;
 use crate::model::{
     fold, AgainstSpan, ArmSpan, LaneState, Node, Note, RawParts, Span, Tree, Vivac, Where,
@@ -144,7 +144,11 @@ const MAGIC: u64 = u64::from_le_bytes(*b"vivacIDX");
 // terminal (`d4577`), one byte written last. A version-28 arm record ends
 // where it begins, so it is refused rather than read as an arm nobody
 // reviewed.
-const FORMAT_VERSION: u32 = 29;
+// Version 30 widens each node record with a norm's authority (`d4595`), written
+// last: its origin as one byte, then a presence byte and the span of the
+// person's words it quotes. A version-29 node record ends where they begin, so
+// it is refused rather than read as a norm nobody has confirmed.
+const FORMAT_VERSION: u32 = 30;
 const ULID_LEN: usize = 26;
 const SPAN_LEN: usize = 8;
 const FLAG_RECORD_LEN: usize = 1 + SPAN_LEN;
@@ -186,7 +190,10 @@ const NODE_RECORD_LEN: usize = ULID_LEN
     + 1 // review_on presence
     + SPAN_LEN // review_on span
     + 8 // notes_since_child
-    + SPAN_LEN; // touched
+    + SPAN_LEN // touched
+    + 1 // origin
+    + 1 // said presence
+    + SPAN_LEN; // said span
 
 /// `LOADING.md` §4, "the threshold, with its number": a stale index is left alone
 /// below this many pending events, because applying them in memory is cheap
@@ -1062,6 +1069,26 @@ fn u8_to_vivac_kind(b: u8) -> Option<VivacKind> {
     })
 }
 
+/// `0` is a norm written before attestation existed, which has no origin.
+fn origin_to_u8(o: Option<NormOrigin>) -> u8 {
+    match o {
+        None => 0,
+        Some(NormOrigin::Said) => 1,
+        Some(NormOrigin::Terminal) => 2,
+        Some(NormOrigin::Proposal) => 3,
+    }
+}
+
+fn u8_to_origin(b: u8) -> Option<Option<NormOrigin>> {
+    Some(match b {
+        0 => None,
+        1 => Some(NormOrigin::Said),
+        2 => Some(NormOrigin::Terminal),
+        3 => Some(NormOrigin::Proposal),
+        _ => return None,
+    })
+}
+
 fn flag_to_u8(f: Flag) -> u8 {
     match f {
         Flag::Suspect => 0,
@@ -1113,6 +1140,8 @@ struct NodeRaw {
     review_on: Option<Span>,
     notes_since_child: u64,
     touched: Span,
+    origin: Option<NormOrigin>,
+    said: Option<Span>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1224,6 +1253,17 @@ fn write_node_record(
     }
     write_u64(buf, n.notes_since_child);
     write_span(buf, n.touched);
+    write_u8(buf, origin_to_u8(n.origin));
+    match n.said {
+        Some(s) => {
+            write_bool(buf, true);
+            write_span(buf, s);
+        }
+        None => {
+            write_bool(buf, false);
+            write_span(buf, Span::default());
+        }
+    }
     debug_assert_eq!(buf.len() - start, NODE_RECORD_LEN);
 }
 
@@ -1264,6 +1304,10 @@ fn read_node_record(c: &mut Cursor) -> Option<NodeRaw> {
     let review_on = review_on_present.then_some(review_on_span);
     let notes_since_child = c.u64()?;
     let touched = c.span()?;
+    let origin = u8_to_origin(c.u8()?)?;
+    let said_present = c.bool_()?;
+    let said_span = c.span()?;
+    let said = said_present.then_some(said_span);
     Some(NodeRaw {
         id,
         num,
@@ -1294,6 +1338,8 @@ fn read_node_record(c: &mut Cursor) -> Option<NodeRaw> {
         review_on,
         notes_since_child,
         touched,
+        origin,
+        said,
     })
 }
 
@@ -1348,6 +1394,8 @@ fn assemble_nodes(
             review_on: r.review_on,
             notes_since_child: r.notes_since_child,
             touched: r.touched,
+            said: r.said,
+            origin: r.origin,
         });
     }
     Some(out)
@@ -2223,6 +2271,8 @@ mod tests {
                 governs,
                 arms: vec![],
                 against: None,
+                said: None,
+                origin: None,
             },
         }
     }
@@ -2259,6 +2309,8 @@ mod tests {
                 governs: vec![],
                 arms,
                 against: None,
+                said: None,
+                origin: None,
             },
         }
     }
@@ -3099,6 +3151,8 @@ mod tests {
                     governs: vec![],
                     arms: vec![],
                     against: None,
+                    said: None,
+                    origin: None,
                 },
             },
             Event {
@@ -3603,6 +3657,76 @@ mod tests {
         assert_eq!(
             rule.arms_reviewed(&loaded),
             vec![("vivac", "cargo test --bin vivac redact::tests", true)]
+        );
+    }
+
+    /// `d4595`: a norm's origin and the words it quotes are stored in the node
+    /// record, and a proposal confirmed later reads back as said. Same direct
+    /// `encode`/`build_tree` call as the round trips above.
+    #[test]
+    fn a_norms_authority_round_trips_through_the_index_alone() {
+        let ids: Vec<String> = (1..=5).map(fixed_id).collect();
+        let mut events = Vec::new();
+        for (n, (origin, said)) in [
+            (None, None),
+            (Some(NormOrigin::Said), Some("the person's words")),
+            (Some(NormOrigin::Terminal), None),
+            (Some(NormOrigin::Proposal), None),
+            (Some(NormOrigin::Proposal), None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut e = created(
+                n as u64 + 1,
+                &ids[n],
+                n as u64 + 1,
+                Kind::Constraint,
+                None,
+                "A norm",
+                vec![],
+                vec![],
+            );
+            if let Body::NodeCreated {
+                said: s, origin: o, ..
+            } = &mut e.payload
+            {
+                *s = said.map(str::to_string);
+                *o = origin;
+            }
+            events.push(e);
+        }
+        events.push(Event {
+            seq: 6,
+            id: fixed_id(6),
+            ts: "2026-09-05T10:02:00Z".to_string(),
+            actor: "a_test".to_string(),
+            lane: "main".to_string(),
+            payload: Body::NodeAttested {
+                node: ids[4].clone(),
+                said: Some("confirmed later".to_string()),
+            },
+        });
+        let tree = fold(&events, 0);
+        let bytes = encode(&tree, 0, 0, 0, None);
+        let header = Header::parse(&bytes).expect("the header this test just wrote parses");
+        let loaded = build_tree(&bytes, &header).expect("the body this test just wrote parses");
+        let read: Vec<(&str, Option<&str>)> = ids
+            .iter()
+            .map(|id| {
+                let n = loaded.node(id).expect("the norm is in the index");
+                (n.standing().word(), n.said(&loaded))
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("legacy", None),
+                ("said", Some("the person's words")),
+                ("terminal", None),
+                ("proposal", None),
+                ("said", Some("confirmed later")),
+            ]
         );
     }
 

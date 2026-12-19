@@ -23,7 +23,7 @@ use common::Sandbox;
 fn governed(name: &str) -> Sandbox {
     let c = Sandbox::new_seeded(name);
     std::fs::create_dir(c.0.join("vivac")).unwrap();
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "DX",
         "--type",
@@ -31,7 +31,7 @@ fn governed(name: &str) -> Sandbox {
         "--why",
         "chooses between what already passed the others",
     ]);
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Security",
         "--type",
@@ -39,7 +39,7 @@ fn governed(name: &str) -> Sandbox {
         "--why",
         "vetoes on the spot, no negotiation",
     ]);
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Never store a secret",
         "--parent",
@@ -53,7 +53,7 @@ fn governed(name: &str) -> Sandbox {
         "--why",
         "the mechanical half of the security pillar",
     ]);
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Do not negotiate the veto",
         "--parent",
@@ -63,7 +63,7 @@ fn governed(name: &str) -> Sandbox {
         "--why",
         "no command can judge a negotiation",
     ]);
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Write a commit message in English",
         "--type",
@@ -71,7 +71,7 @@ fn governed(name: &str) -> Sandbox {
         "--why",
         "project convention, not any one pillar's",
     ]);
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Never pass raw prose through a shell",
         "--type",
@@ -89,9 +89,9 @@ fn governed(name: &str) -> Sandbox {
 #[test]
 fn a_pillar_and_a_rule_get_their_own_prefixes_and_resolve_by_alias() {
     let c = Sandbox::new_seeded("prefixes");
-    let out = c.ok(&["add", "Security", "--type", "pillar", "--why", "arbiter"]);
+    let out = c.norm_ok(&["add", "Security", "--type", "pillar", "--why", "arbiter"]);
     assert!(out.contains("p1"), "{out}");
-    let out2 = c.ok(&[
+    let out2 = c.norm_ok(&[
         "add",
         "Never store a secret",
         "--parent",
@@ -203,7 +203,7 @@ fn an_arm_on_an_assumption_at_birth_is_refused_with_the_indefinite_article() {
 fn arms_fold_in_log_order_births_then_additions_minus_removals() {
     let c = Sandbox::new_seeded("arm-fold-order");
     std::fs::create_dir(c.0.join("vivac")).unwrap();
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Never store a secret",
         "--type",
@@ -237,7 +237,7 @@ fn arms_fold_in_log_order_births_then_additions_minus_removals() {
 fn an_arm_the_rule_already_has_is_refused_and_writes_nothing() {
     let c = Sandbox::new_seeded("arm-repeated");
     std::fs::create_dir(c.0.join("vivac")).unwrap();
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Never store a secret",
         "--type",
@@ -262,7 +262,7 @@ fn the_same_arm_twice_at_birth_is_refused_and_writes_nothing() {
     let c = Sandbox::new_seeded("arm-twice-at-birth");
     std::fs::create_dir(c.0.join("vivac")).unwrap();
     let before = c.log();
-    let (out, code) = c.run(&[
+    let (out, code) = c.norm_run(&[
         "add",
         "Never store a secret",
         "--type",
@@ -290,7 +290,7 @@ fn the_same_arm_twice_at_birth_is_refused_and_writes_nothing() {
 fn removing_an_arm_the_rule_does_not_have_is_refused_and_writes_nothing() {
     let c = Sandbox::new_seeded("arm-absent-off");
     std::fs::create_dir(c.0.join("vivac")).unwrap();
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Never store a secret",
         "--type",
@@ -316,7 +316,7 @@ fn removing_an_arm_the_rule_does_not_have_is_refused_and_writes_nothing() {
 fn the_redaction_guard_covers_an_arm_given_after_birth() {
     let c = Sandbox::new_seeded("arm-secret");
     std::fs::create_dir(c.0.join("vivac")).unwrap();
-    c.ok(&["add", "Guard secrets", "--type", "rule", "--why", "guard"]);
+    c.norm_ok(&["add", "Guard secrets", "--type", "rule", "--why", "guard"]);
     let before = c.log();
     let (out, code) = c.run(&[
         "arm",
@@ -334,7 +334,7 @@ fn the_redaction_guard_covers_an_arm_given_at_birth() {
     let c = Sandbox::new_seeded("arm-secret-birth");
     std::fs::create_dir(c.0.join("vivac")).unwrap();
     let before = c.log();
-    let (out, code) = c.run(&[
+    let (out, code) = c.norm_run(&[
         "add",
         "Guard secrets",
         "--type",
@@ -354,7 +354,7 @@ fn the_redaction_guard_covers_an_arm_given_at_birth() {
 fn an_empty_arm_is_refused_and_writes_nothing() {
     let c = Sandbox::new_seeded("arm-empty");
     std::fs::create_dir(c.0.join("vivac")).unwrap();
-    c.ok(&["add", "Guard secrets", "--type", "rule", "--why", "guard"]);
+    c.norm_ok(&["add", "Guard secrets", "--type", "rule", "--why", "guard"]);
     let before = c.log();
     let (out, code) = c.run(&["arm", "1", "   ", "--dir", "vivac"]);
     assert_eq!(code, 2, "{out}");
@@ -464,7 +464,7 @@ fn rules_hints_at_the_second_map_when_only_invariants_exist() {
     let c = Sandbox::new_seeded("hint-invariants-only");
     // `rules` shows one INVARIANTS group in legacy scope.
     c.ok(&["scope", "legacy"]);
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Never pass raw prose through a shell",
         "--type",
@@ -504,7 +504,7 @@ fn rules_json_carries_no_second_map_hint() {
 #[test]
 fn a_rule_answers_to_its_nearest_pillar_ancestor_not_the_root() {
     let c = Sandbox::new_seeded("nearest");
-    c.ok(&["add", "Security", "--type", "pillar", "--why", "vetoes"]);
+    c.norm_ok(&["add", "Security", "--type", "pillar", "--why", "vetoes"]);
     c.ok(&[
         "add",
         "Some unrelated task",
@@ -513,7 +513,7 @@ fn a_rule_answers_to_its_nearest_pillar_ancestor_not_the_root() {
         "--why",
         "just a task",
     ]);
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Never store a secret",
         "--parent",
@@ -538,7 +538,7 @@ fn a_rule_answers_to_its_nearest_pillar_ancestor_not_the_root() {
 fn rules_lists_every_open_invariant_regardless_of_focus() {
     let c = Sandbox::new_seeded("invariant-everywhere");
     c.ok(&["push", "Root goal", "--why", "root"]);
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Never log a secret",
         "--parent",
@@ -649,8 +649,8 @@ fn an_existing_type_gains_no_keys_in_its_node_created() {
 fn an_armed_rule_gains_its_own_key_but_a_pillar_gains_none() {
     let c = Sandbox::new_seeded("byte-positive");
     std::fs::create_dir(c.0.join("vivac")).unwrap();
-    c.ok(&["add", "Security", "--type", "pillar", "--why", "arbiter"]);
-    c.ok(&[
+    c.norm_ok(&["add", "Security", "--type", "pillar", "--why", "arbiter"]);
+    c.norm_ok(&[
         "add",
         "Never store a secret",
         "--parent",
@@ -690,7 +690,7 @@ fn an_armed_rule_gains_its_own_key_but_a_pillar_gains_none() {
 #[test]
 fn a_pillar_needs_no_power_to_be_born() {
     let c = Sandbox::new_seeded("no-power-birth");
-    let (out, code) = c.run(&["add", "Security", "--type", "pillar", "--why", "arbiter"]);
+    let (out, code) = c.norm_run(&["add", "Security", "--type", "pillar", "--why", "arbiter"]);
     assert_eq!(code, 0, "{out}");
 }
 
@@ -698,7 +698,7 @@ fn a_pillar_needs_no_power_to_be_born() {
 fn power_is_an_unknown_flag_on_add_and_writes_nothing() {
     let c = Sandbox::new_seeded("power-unknown-add");
     let before = c.log();
-    let (out, code) = c.run(&[
+    let (out, code) = c.norm_run(&[
         "add", "Security", "--type", "pillar", "--power", "veto", "--why", "arbiter",
     ]);
     assert_eq!(code, 2, "{out}");
@@ -721,8 +721,8 @@ fn power_is_an_unknown_flag_on_push_and_writes_nothing() {
 #[test]
 fn rules_lists_open_pillars_by_number_the_one_created_later_comes_later() {
     let c = Sandbox::new_seeded("pillars-by-number");
-    c.ok(&["add", "DX", "--type", "pillar", "--why", "judges last"]);
-    c.ok(&["add", "Security", "--type", "pillar", "--why", "vetoes"]);
+    c.norm_ok(&["add", "DX", "--type", "pillar", "--why", "judges last"]);
+    c.norm_ok(&["add", "Security", "--type", "pillar", "--why", "vetoes"]);
     let out = c.ok(&["rules"]);
     let dx_at = out.find("DX").expect("DX should print");
     let security_at = out.find("Security").expect("Security should print");
@@ -735,7 +735,7 @@ fn rules_lists_open_pillars_by_number_the_one_created_later_comes_later() {
 #[test]
 fn rules_json_and_why_json_of_a_pillar_carry_no_power_key() {
     let c = Sandbox::new_seeded("no-power-json");
-    c.ok(&["add", "Security", "--type", "pillar", "--why", "arbiter"]);
+    c.norm_ok(&["add", "Security", "--type", "pillar", "--why", "arbiter"]);
 
     let rules_out = c.ok(&["rules", "--json"]);
     let rules_v: serde_json::Value =

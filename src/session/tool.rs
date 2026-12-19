@@ -97,7 +97,10 @@ fn norms_governing<'a>(tree: &'a Tree, file: &str) -> Vec<&'a Node> {
             continue;
         }
         found.extend(tree.branch_norms(node.num));
-        if node.kind == Kind::Constraint && tree.norm_place(node) != NormPlace::ClosedWork {
+        if node.kind == Kind::Constraint
+            && node.in_force()
+            && tree.norm_place(node) != NormPlace::ClosedWork
+        {
             found.push(node);
         }
     }

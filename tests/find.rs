@@ -817,7 +817,7 @@ fn with_norms(name: &str) -> Sandbox {
     let c = Sandbox::new_seeded(name);
     c.ok(&["push", "Root goal", "--why", "seed"]);
     c.ok(&["push", "Release apparatus", "--why", "the work"]);
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Never ship by hand",
         "--parent",
@@ -828,7 +828,7 @@ fn with_norms(name: &str) -> Sandbox {
         "test",
     ]);
     c.ok(&["push", "Apparatus tests", "--why", "below"]);
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Keep the root clean",
         "--parent",
@@ -857,11 +857,11 @@ fn find_lists_the_norms_of_the_branches_it_found() {
     let out = c.ok(&["find", "apparatus"]);
     assert!(out.contains("NORMS ON THESE BRANCHES"), "{out}");
     assert!(
-        out.contains("  c3     Never ship by hand   (under t2 Release apparatus)"),
+        out.contains("  c3     «Never ship by hand»   (under t2 Release apparatus)"),
         "{out}"
     );
     assert!(
-        out.contains("  c5     Keep the root clean   (under g1 Root goal)"),
+        out.contains("  c5     «Keep the root clean»   (under g1 Root goal)"),
         "{out}"
     );
     // The block closes the answer.
@@ -942,7 +942,7 @@ fn find_json_names_each_norm_once_on_the_first_hit_that_reaches_it() {
 fn find_text_caps_the_norms_and_counts_the_rest() {
     let c = with_norms("fn-cap");
     for n in 0..5 {
-        c.ok(&[
+        c.norm_ok(&[
             "add",
             &format!("Extra rule {n}"),
             "--parent",

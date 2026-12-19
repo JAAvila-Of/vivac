@@ -17,7 +17,7 @@ fn every_active_pillar_survives_without_focus_and_with_a_small_budget() {
         .map(|i| format!("Mandate {i}: every decision must preserve this complete title through its final words"))
         .collect();
     for title in &titles {
-        c.ok(&["add", title, "--type", "pillar", "--why", "governs"]);
+        c.norm_ok(&["add", title, "--type", "pillar", "--why", "governs"]);
     }
     for focused in [false, true] {
         if focused {
@@ -27,7 +27,7 @@ fn every_active_pillar_survives_without_focus_and_with_a_small_budget() {
         let rows = pillars(&brief);
         assert_eq!(rows.len(), titles.len(), "{brief}");
         for (i, (row, title)) in rows.iter().zip(&titles).enumerate() {
-            assert_eq!(*row, format!("  {:<6} {title}", format!("p{}", i + 1)));
+            assert_eq!(*row, format!("  {:<6} «{title}»", format!("p{}", i + 1)));
         }
         assert!(brief.contains("Before deciding or reviewing"), "{brief}");
         assert!(brief.contains("vivac rules"), "{brief}");
@@ -37,7 +37,7 @@ fn every_active_pillar_survives_without_focus_and_with_a_small_budget() {
 #[test]
 fn rules_without_pillars_still_have_fixed_orientation() {
     let c = Sandbox::new_seeded("brief-rules-only");
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Keep the contract",
         "--type",
@@ -66,7 +66,7 @@ fn no_governance_points_to_checking_or_proposing_it_with_the_person() {
 fn only_active_pillars_appear_in_the_fixed_section() {
     let c = Sandbox::new_seeded("brief-pillar-states");
     for title in ["Keep", "Finished", "Abandoned", "Replaced", "Parked"] {
-        c.ok(&["add", title, "--type", "pillar", "--why", "governs"]);
+        c.norm_ok(&["add", title, "--type", "pillar", "--why", "governs"]);
     }
     for (num, state) in [
         (2, "done"),
@@ -90,14 +90,18 @@ fn only_active_pillars_appear_in_the_fixed_section() {
         }).to_string());
     }
     let brief = c.ok(&["brief", "--budget", "1"]);
-    assert_eq!(pillars(&brief), vec!["  p1     Keep"], "{brief}");
+    assert_eq!(
+        pillars(&brief),
+        vec!["  p1     «Keep, a norm of this work»"],
+        "{brief}"
+    );
 }
 
 #[test]
 fn cli_mcp_and_hook_deliver_the_same_pillars() {
     let c = Sandbox::new_seeded("brief-pillar-surfaces");
     for title in ["Keep the veto", "Preserve the complete budget mandate"] {
-        c.ok(&["add", title, "--type", "pillar", "--why", "governs"]);
+        c.norm_ok(&["add", title, "--type", "pillar", "--why", "governs"]);
     }
     let cli = c.ok(&["brief"]);
     let (hook, code) = c.run_stdin(&["session", "start", "--hook"], "{}");
@@ -122,7 +126,7 @@ fn cli_mcp_and_hook_deliver_the_same_pillars() {
 fn terminal_width_wraps_the_complete_pillar_title_without_color() {
     let c = Sandbox::new_seeded("brief-pillar-wrap");
     let title = "Every decision must preserve the whole mandate including all these final words";
-    c.ok(&["add", title, "--type", "pillar", "--why", "governs"]);
+    c.norm_ok(&["add", title, "--type", "pillar", "--why", "governs"]);
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_vivac"))
         .current_dir(&c.0)
         .envs(c.isolation())
@@ -143,6 +147,6 @@ fn terminal_width_wraps_the_complete_pillar_title_without_color() {
         .flat_map(|row| row.split_whitespace())
         .collect::<Vec<_>>()
         .join(" ");
-    assert_eq!(complete, format!("p1 {title}"));
+    assert_eq!(complete, format!("p1 «{title}»"));
     assert!(!brief.contains('\x1b'), "{brief}");
 }

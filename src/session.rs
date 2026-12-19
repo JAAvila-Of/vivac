@@ -29,11 +29,32 @@ mod norms;
 mod opening;
 mod process;
 mod reopening;
+mod said;
 #[cfg(test)]
 mod tests;
 mod tool;
 
 pub use tool::tool;
+
+/// Whether `span` is words the person typed in this tree in the last seven
+/// days, as the prompt hook received them: what lets a norm carry `said`.
+pub(crate) fn said_appears(root: &std::path::Path, span: &str) -> bool {
+    said::appears(root, span)
+}
+
+/// Keeps the person's message of this hook call, if it carries one, in the
+/// per-tree store that [`said_appears`] reads. Silent on anything it cannot do.
+fn keep_said(cwd: &std::path::Path, a: &Args) {
+    let Ok(input) = serde_json::from_str::<serde_json::Value>(hook_stdin()) else {
+        return;
+    };
+    let Some(message) = norms::message_of(&input, a.opt("context")) else {
+        return;
+    };
+    if let Ok(Some(located)) = crate::store::locate(cwd) {
+        said::keep(&located.root, &message);
+    }
+}
 
 /// The folder a `session ... --hook` answers for: the one its session
 /// started in, not wherever the agent's shell is standing now (`d4146`).
@@ -1184,6 +1205,7 @@ fn prompt_text(n: i64) -> String {
 /// without failing the turn or writing a session trace for this hook.
 pub fn prompt(cwd: &std::path::Path, a: &Args) {
     if a.has("hook") {
+        keep_said(cwd, a);
         if let (Some(store), Some(session)) =
             (crate::store::store_dir(), HookInput::read(a).session)
         {

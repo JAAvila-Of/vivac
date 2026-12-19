@@ -873,6 +873,26 @@ fn nested_event_extensions_and_keys_are_never_ignored() {
 }
 
 #[test]
+fn norm_authority_and_arm_review_fields_pass_the_schema_and_leave_the_log_alone() {
+    let fixture = Fixture::new();
+    append(
+        &fixture,
+        vec![
+            serde_json::json!({"type":"node.created","node":"third-node","num":3,"kind":"constraint","title":"Norm","said":"the person's own words","origin":"said"}),
+            serde_json::json!({"type":"node.created","node":"fourth-node","num":4,"kind":"rule","title":"Rule","origin":"proposal"}),
+            serde_json::json!({"type":"node.attested","node":"fourth-node","said":"the person's own words"}),
+            serde_json::json!({"type":"arm.added","node":"fourth-node","dir":".","command":"check","person":true}),
+        ],
+    );
+    let before = fs::read(fixture.source().join(".vivac/events")).unwrap();
+    assert!(fixture.capture().is_ok());
+    assert_eq!(
+        before,
+        fs::read(fixture.source().join(".vivac/events")).unwrap()
+    );
+}
+
+#[test]
 fn full_log_requires_complete_nonzero_records_but_allows_sequence_gaps() {
     let fixture = Fixture::new();
     for text in [

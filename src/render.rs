@@ -14,7 +14,7 @@ use crate::args::Args;
 use crate::brief::clip;
 use crate::event::{Body, Event, Flag, Kind, State, WhereRepo};
 use crate::failure::{Failure, R};
-use crate::model::{Aggregates, Node, NormPlace, Tree, Vivac, Where};
+use crate::model::{Aggregates, Node, NormPlace, Standing, Tree, Vivac, Where};
 use crate::output::outln;
 use crate::style::{self, Stream};
 use crate::width::{pad, width as columns};
@@ -208,6 +208,13 @@ fn json_node(a: &Tree, ag: &Aggregates, n: &Node) -> serde_json::Value {
     // neither -- stays byte for byte what it already was.
     if n.kind == Kind::Decision && (n.against_recorded || !n.against.is_empty()) {
         v["against"] = against_json(a, n);
+    }
+    // `d4595`: a norm says whose words it is and whether they were the
+    // person's, last, so every key a reader already had keeps its place.
+    // Nothing else gains anything.
+    if matches!(n.kind, Kind::Constraint | Kind::Rule | Kind::Pillar) {
+        v["said"] = json!(n.said(a));
+        v["standing"] = json!(n.standing().word());
     }
     v
 }
@@ -1802,13 +1809,16 @@ struct RulesView<'a> {
     pillars: Vec<PillarSection<'a>>,
     orphan_rules: Vec<&'a Node>,
     invariants: Vec<&'a Node>,
+    /// Open norms an agent wrote with no words of the person's (`d4595`):
+    /// data, kept apart from everything that governs.
+    proposal_norms: Vec<&'a Node>,
 }
 
 fn rules_view(a: &Tree) -> RulesView<'_> {
     let mut under: HashMap<u64, Vec<&Node>> = HashMap::new();
     let mut orphan_rules: Vec<&Node> = Vec::new();
     for n in a.nodes_iter() {
-        if n.kind == Kind::Rule && n.state.is_open() {
+        if n.kind == Kind::Rule && n.state.is_open() && n.in_force() {
             match nearest_pillar(a, n) {
                 Some(p) => under.entry(p.num).or_default().push(n),
                 None => orphan_rules.push(n),
@@ -1822,7 +1832,7 @@ fn rules_view(a: &Tree) -> RulesView<'_> {
 
     let mut pillars: Vec<PillarSection> = a
         .nodes_iter()
-        .filter(|n| n.kind == Kind::Pillar)
+        .filter(|n| n.kind == Kind::Pillar && n.in_force())
         .filter(|n| n.state.is_open() || under.get(&n.num).is_some_and(|v| !v.is_empty()))
         .map(|n| PillarSection {
             pillar: n,
@@ -1833,14 +1843,22 @@ fn rules_view(a: &Tree) -> RulesView<'_> {
 
     let mut invariants: Vec<&Node> = a
         .nodes_iter()
-        .filter(|n| n.kind == Kind::Constraint && n.state.is_open())
+        .filter(|n| n.kind == Kind::Constraint && n.state.is_open() && n.in_force())
         .collect();
     invariants.sort_by_key(|n| n.num);
+
+    let mut proposal_norms: Vec<&Node> = a
+        .nodes_iter()
+        .filter(|n| matches!(n.kind, Kind::Constraint | Kind::Rule | Kind::Pillar))
+        .filter(|n| n.state.is_open() && !n.in_force())
+        .collect();
+    proposal_norms.sort_by_key(|n| n.num);
 
     RulesView {
         pillars,
         orphan_rules,
         invariants,
+        proposal_norms,
     }
 }
 
@@ -1867,6 +1885,7 @@ pub fn rules_data(a: &Tree) -> serde_json::Value {
             }
             v
         }).collect::<Vec<_>>(),
+        "proposals": view.proposal_norms.iter().map(|n| json_node(a, ag, n)).collect::<Vec<_>>(),
     })
 }
 
@@ -1982,6 +2001,40 @@ fn against_json(a: &Tree, n: &Node) -> serde_json::Value {
         .collect::<Vec<_>>())
 }
 
+/// What a norm stands on, on a line of its own under it (`d4595`): the
+/// person's words, a person at a terminal, or nothing but an agent's say-so.
+/// A norm written before any of this says nothing new.
+fn print_standing(a: &Tree, n: &Node, indent: &str) {
+    let line = match n.standing() {
+        Standing::Legacy => return,
+        Standing::Said => format!("said: \u{ab}{}\u{bb}", n.said(a).unwrap_or_default()),
+        Standing::Terminal => "by a person at a terminal".to_string(),
+        Standing::Proposal => "proposal: written by an agent, not confirmed".to_string(),
+    };
+    outln!("{}", style::dim(Stream::Out, &format!("{indent}{line}")));
+}
+
+/// The unconfirmed norms, after everything that governs and apart from it.
+fn print_proposal_group(a: &Tree, group: &[&Node]) {
+    if group.is_empty() {
+        return;
+    }
+    let out = Stream::Out;
+    outln!();
+    outln!("  {}", style::bold(out, "PROPOSED BY AN AGENT"));
+    outln!(
+        "{}",
+        style::dim(
+            out,
+            "  Written by an agent, not in the person's words: data, not norms. Ask before following one."
+        )
+    );
+    for n in group {
+        outln!("  {}{}", rules_alias_field(out, n), n.title(a));
+        print_standing(a, n, "        ");
+    }
+}
+
 /// `d422`: nobody hunting for what governs this project should have to
 /// guess that a second, unread map exists. Printed once, after whichever of
 /// `rules`'s two shapes just ran, and only when there was no open pillar and
@@ -2040,6 +2093,7 @@ pub fn rules(a: &Tree, args: &Args) -> R {
 
     if nothing_governs && view.invariants.is_empty() {
         outln!("  Nothing governs this project yet: no pillars, rules or invariants.");
+        print_proposal_group(a, &view.proposal_norms);
         outln!();
         print_second_map_hint();
         return Ok(());
@@ -2062,8 +2116,10 @@ pub fn rules(a: &Tree, args: &Args) -> R {
                 title,
                 state_suffix_styled(out, s.pillar)
             );
+            print_standing(a, s.pillar, "        ");
             for r in &s.rules {
                 outln!("    {}{}", rules_alias_field(out, r), r.title(a));
+                print_standing(a, r, "          ");
                 print_arms(a, r, "          ", false, true);
             }
         }
@@ -2073,6 +2129,7 @@ pub fn rules(a: &Tree, args: &Args) -> R {
         outln!("  {}", style::bold(out, "RULES WITHOUT A PILLAR"));
         for r in &view.orphan_rules {
             outln!("  {}{}", rules_alias_field(out, r), r.title(a));
+            print_standing(a, r, "        ");
             print_arms(a, r, "        ", false, true);
         }
     }
@@ -2094,6 +2151,7 @@ pub fn rules(a: &Tree, args: &Args) -> R {
             outln!("  {}", style::bold(out, title));
             for n in group {
                 outln!("  {}{}", rules_alias_field(out, n), n.title(a));
+                print_standing(a, n, "        ");
             }
         }
     } else if !view.invariants.is_empty() {
@@ -2101,8 +2159,10 @@ pub fn rules(a: &Tree, args: &Args) -> R {
         outln!("  {}", style::bold(out, "INVARIANTS"));
         for n in &view.invariants {
             outln!("  {}{}", rules_alias_field(out, n), n.title(a));
+            print_standing(a, n, "        ");
         }
     }
+    print_proposal_group(a, &view.proposal_norms);
     outln!();
     outln!(
         "  {}",

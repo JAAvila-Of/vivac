@@ -288,6 +288,54 @@ impl Sandbox {
         )
     }
 
+    /// A message the person typed, as the prompt hook receives it: what a
+    /// norm may quote through `said` (`d4595`). No session id, so it touches
+    /// no session's state.
+    #[allow(dead_code)]
+    pub fn say(&self, message: &str) {
+        let payload = serde_json::json!({
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": message,
+        })
+        .to_string();
+        let (out, code) = self.run_stdin(&["session", "prompt", "--hook"], &payload);
+        assert_eq!(code, 0, "the prompt hook failed:\n{out}");
+    }
+
+    /// `add` for a norm, through the real path: the person says the norm's
+    /// words first, then the norm is written quoting them with `--said`. No
+    /// terminal exists in a test, and nothing but this path may stand in for
+    /// one. The words are the title, and a short title gets a few more words
+    /// so that it is long enough to quote.
+    #[allow(dead_code)]
+    pub fn norm_run(&self, args: &[&str]) -> (String, i32) {
+        let title = args[1];
+        let said = if title.chars().count() >= 12 {
+            title.to_string()
+        } else {
+            format!("{title}, a norm of this work")
+        };
+        self.say(&said);
+        let mut full: Vec<&str> = args.to_vec();
+        if !full.contains(&"--said") {
+            full.extend(["--said", &said]);
+        }
+        self.run(&full)
+    }
+
+    /// [`Self::norm_run`], which has to succeed.
+    #[allow(dead_code)]
+    pub fn norm_ok(&self, args: &[&str]) -> String {
+        let (out, code) = self.norm_run(args);
+        assert_eq!(
+            code,
+            0,
+            "`vivac {}` failed with {code}:\n{out}",
+            args.join(" ")
+        );
+        out
+    }
+
     /// The raw log. Some things are only provable against what was written,
     /// not against what a command chose to print.
     #[allow(dead_code)]

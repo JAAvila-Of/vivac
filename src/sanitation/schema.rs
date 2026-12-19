@@ -16,7 +16,8 @@ pub(super) fn event(value: &Value) -> Result<()> {
     closed(value, "seq id ts actor lane payload")?;
     let body = &value["payload"];
     let fields = match body["type"].as_str().ok_or_else(refused)? {
-        "node.created" => "type node num kind title why parent blocks refs governs arms against",
+        "node.created" => "type node num kind title why parent blocks refs governs arms against said origin",
+        "node.attested" => "type node said",
         "state.changed" => "type node state outcome forced until",
         "node.noted" => "type node note",
         "edge.blocks" => "type node blocks",
@@ -25,7 +26,7 @@ pub(super) fn event(value: &Value) -> Result<()> {
         "stack.promoted" => "type node",
         "flag.raised" => "type node flag reason on",
         "flag.cleared" => "type node flag",
-        "arm.added" => "type node dir command",
+        "arm.added" => "type node dir command person",
         "arm.removed" => "type node dir command",
         "against.added" => "type node against",
         "vivac.created" => "type vivac num kind stack working_set next_intent anchor anchors node_ref label",

@@ -308,6 +308,8 @@ mod tests {
                 governs: vec![],
                 arms: vec![],
                 against: None,
+                said: None,
+                origin: None,
             },
         )
     }

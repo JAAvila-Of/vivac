@@ -36,6 +36,8 @@ fn node(num: u64, kind: Kind, title: &str) -> Body {
         governs: vec![],
         arms: vec![],
         against: None,
+        said: None,
+        origin: None,
     }
 }
 

@@ -413,7 +413,7 @@ fn a_norm_the_person_sets_is_taught_as_a_constraint() {
     let (plain, _) = c.run_stdin(&["session", "start", "--hook"], "{}");
     assert!(
         plain.contains(
-            "  a norm is set        vivac_add  title, type: constraint, why: their words\n                       under the work at hand; root if they say it is global\n                       a constraint even when they call it a rule\n"
+            "  a norm is set        vivac_add  title, type: constraint, said\n                       said: their exact words, one message,\n                       verbatim, in their language\n                       under the work at hand; root if they say it is global\n                       a constraint even when they call it a rule\n"
         ),
         "{plain}"
     );

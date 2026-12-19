@@ -58,6 +58,8 @@ fn created(num: u64, title: &str) -> Body {
         governs: vec![],
         arms: vec![],
         against: None,
+        said: None,
+        origin: None,
     }
 }
 

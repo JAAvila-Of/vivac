@@ -3154,6 +3154,8 @@ mod tests {
                 governs: vec![],
                 arms: vec![],
                 against: None,
+                said: None,
+                origin: None,
             },
         )
     }
@@ -3375,6 +3377,8 @@ mod tests {
                     governs: vec![],
                     arms: vec![],
                     against: None,
+                    said: None,
+                    origin: None,
                 }
             } else {
                 let revision = format!("{:026x}", 20_000 + index);

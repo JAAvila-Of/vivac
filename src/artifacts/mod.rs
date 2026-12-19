@@ -3612,6 +3612,8 @@ mod tests {
                     governs: vec![],
                     arms: vec![],
                     against: None,
+                    said: None,
+                    origin: None,
                 }],
                 0,
                 false,
@@ -3693,6 +3695,8 @@ mod tests {
                     governs: vec![],
                     arms: vec![],
                     against: None,
+                    said: None,
+                    origin: None,
                 },
             );
         }
@@ -3787,6 +3791,8 @@ mod tests {
                     governs: vec![],
                     arms: vec![],
                     against: None,
+                    said: None,
+                    origin: None,
                 },
             );
         }
@@ -3898,6 +3904,8 @@ mod tests {
                 governs: vec![],
                 arms: vec![],
                 against: None,
+                said: None,
+                origin: None,
             },
         );
         for index in 0..10_000u64 {
@@ -3955,6 +3963,8 @@ mod tests {
                 governs: vec![],
                 arms: vec![],
                 against: None,
+                said: None,
+                origin: None,
             },
         );
         for index in 0..10_000u64 {
@@ -3976,6 +3986,8 @@ mod tests {
                     governs: vec![],
                     arms: vec![],
                     against: None,
+                    said: None,
+                    origin: None,
                 },
             );
             ctx.tree.artifact_history.push((
@@ -4050,6 +4062,8 @@ mod tests {
                 governs: vec![],
                 arms: vec![],
                 against: None,
+                said: None,
+                origin: None,
             },
         );
         let objects = root.join(".vivac-artifacts").join("objects");
@@ -4308,6 +4322,8 @@ mod tests {
                     governs: vec![],
                     arms: vec![],
                     against: None,
+                    said: None,
+                    origin: None,
                 }],
                 0,
                 false,
@@ -5741,6 +5757,8 @@ mod tests {
             governs: vec![],
             arms: vec![],
             against: None,
+            said: None,
+            origin: None,
         };
         let mut tail = tail_event(
             create(&child, 3, Some(parent.clone())),
@@ -5827,6 +5845,8 @@ mod tests {
             governs: vec![],
             arms: vec![],
             against: None,
+            said: None,
+            origin: None,
         });
         for index in 0..10_000u64 {
             bodies.push(receipt(10_000 + index, 20_000 + index, 30_000 + index));
@@ -5959,6 +5979,8 @@ mod tests {
             governs: vec![],
             arms: vec![],
             against: None,
+            said: None,
+            origin: None,
         });
         for index in 0..10_000u64 {
             bodies.push(receipt(10_000 + index, 20_000 + index, 30_000 + index));
@@ -6118,6 +6140,8 @@ mod tests {
             governs: vec![],
             arms: vec![],
             against: None,
+            said: None,
+            origin: None,
         });
         for index in 0..10_000u64 {
             bodies.push(receipt(10_000 + index, 20_000 + index, 30_000 + index));
@@ -6242,6 +6266,8 @@ mod tests {
             governs: vec![],
             arms: vec![],
             against: None,
+            said: None,
+            origin: None,
         });
         for index in 0..10_000u64 {
             bodies.push(receipt(10_000 + index, 20_000 + index, 30_000 + index));
@@ -6558,6 +6584,8 @@ mod tests {
             governs: vec![],
             arms: vec![],
             against: None,
+            said: None,
+            origin: None,
         });
         for index in 0..10_000u64 {
             let revision = format!("{:026x}", 20_000 + index);

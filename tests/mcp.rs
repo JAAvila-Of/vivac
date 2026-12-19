@@ -158,6 +158,7 @@ fn the_tool_list_has_only_the_declared_tools() {
             "vivac_agents",
             "vivac_arm",
             "vivac_artifacts",
+            "vivac_attest",
             "vivac_brief",
             "vivac_decide",
             "vivac_declare",
@@ -469,7 +470,7 @@ fn find_comes_back_as_the_json_the_cli_would_print() {
 fn rules_comes_back_as_the_json_the_cli_would_print() {
     let c = seeded("rules");
     std::fs::create_dir(c.0.join("vivac")).unwrap();
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Security",
         "--type",
@@ -477,7 +478,7 @@ fn rules_comes_back_as_the_json_the_cli_would_print() {
         "--why",
         "vetoes on the spot",
     ]);
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Never store a secret",
         "--parent",
@@ -1297,7 +1298,7 @@ fn power_is_an_unknown_argument_on_vivac_add_and_writes_nothing() {
     assert_eq!(
         text,
         "vivac_add does not take power.\n\n  \
-         It takes: title parent why type blocks pending ref governs arm arm_dir against root supersedes"
+         It takes: title parent why type blocks pending ref governs arm arm_dir against root supersedes said"
     );
     assert_eq!(before, c.log(), "a refused vivac_add still wrote:\n{text}");
 }
@@ -1336,6 +1337,7 @@ fn a_call_with_only_arguments_its_schema_declares_still_works() {
 fn vivac_add_arms_a_rule_using_only_its_own_declared_schema() {
     let c = Sandbox::new_seeded("add-arm-schema");
     std::fs::create_dir(c.0.join("vivac")).unwrap();
+    c.say("Never store a secret, said the person");
     let mut s = hello(&c);
     let call = json!({
         "jsonrpc": "2.0",
@@ -1348,7 +1350,8 @@ fn vivac_add_arms_a_rule_using_only_its_own_declared_schema() {
                 "why": "guard",
                 "type": "rule",
                 "arm": ["cargo test"],
-                "arm_dir": "."
+                "arm_dir": ".",
+                "said": "Never store a secret, said the person"
             }
         }
     })
@@ -1859,7 +1862,7 @@ fn save_by_mcp_writes_the_same_events_as_save_by_the_cli() {
 #[test]
 fn decide_against_by_mcp_writes_the_same_events_as_by_the_cli() {
     let cli = Sandbox::new_seeded("decide-against-cli");
-    cli.ok(&[
+    cli.norm_ok(&[
         "add",
         "Security",
         "--type",
@@ -1867,7 +1870,7 @@ fn decide_against_by_mcp_writes_the_same_events_as_by_the_cli() {
         "--why",
         "vetoes on the spot",
     ]);
-    cli.ok(&[
+    cli.norm_ok(&[
         "add",
         "Keep the write path local",
         "--parent",
@@ -1899,7 +1902,7 @@ fn decide_against_by_mcp_writes_the_same_events_as_by_the_cli() {
 #[test]
 fn declare_by_mcp_writes_the_same_events_as_declare_by_the_cli() {
     let cli = Sandbox::new_seeded("declare-cli");
-    cli.ok(&[
+    cli.norm_ok(&[
         "add",
         "Security",
         "--type",
@@ -1907,7 +1910,7 @@ fn declare_by_mcp_writes_the_same_events_as_declare_by_the_cli() {
         "--why",
         "vetoes on the spot",
     ]);
-    cli.ok(&[
+    cli.norm_ok(&[
         "add",
         "Keep the write path local",
         "--parent",
@@ -2254,7 +2257,7 @@ fn park_text_is_byte_for_byte_the_cli_output() {
 #[test]
 fn arm_text_is_byte_for_byte_the_cli_output() {
     let cli = Sandbox::new_seeded("arm-text-cli");
-    cli.ok(&[
+    cli.norm_ok(&[
         "add",
         "Keep the write path local",
         "--type",
@@ -2276,7 +2279,7 @@ fn arm_text_is_byte_for_byte_the_cli_output() {
 #[test]
 fn declare_text_is_byte_for_byte_the_cli_output() {
     let cli = Sandbox::new_seeded("declare-text-cli");
-    cli.ok(&[
+    cli.norm_ok(&[
         "add",
         "Security",
         "--type",
@@ -2284,7 +2287,7 @@ fn declare_text_is_byte_for_byte_the_cli_output() {
         "--why",
         "vetoes on the spot",
     ]);
-    cli.ok(&[
+    cli.norm_ok(&[
         "add",
         "Keep the write path local",
         "--parent",
@@ -2341,7 +2344,7 @@ fn save_text_is_byte_for_byte_the_cli_output() {
 #[test]
 fn decide_with_no_against_on_a_governed_tree_warns_in_its_text() {
     let c = Sandbox::new_seeded("decide-no-against-text");
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Security",
         "--type",
@@ -2349,7 +2352,7 @@ fn decide_with_no_against_on_a_governed_tree_warns_in_its_text() {
         "--why",
         "vetoes on the spot",
     ]);
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Keep the write path local",
         "--parent",
@@ -2380,7 +2383,7 @@ fn decide_with_no_against_on_a_governed_tree_warns_in_its_text() {
 fn the_declare_hint_over_mcp_names_the_tool_and_the_cli_keeps_the_command() {
     let build = |name: &str| {
         let c = Sandbox::new_seeded(name);
-        c.ok(&[
+        c.norm_ok(&[
             "add",
             "Security",
             "--type",
@@ -2388,7 +2391,7 @@ fn the_declare_hint_over_mcp_names_the_tool_and_the_cli_keeps_the_command() {
             "--why",
             "vetoes on the spot",
         ]);
-        c.ok(&[
+        c.norm_ok(&[
             "add",
             "Keep the write path local",
             "--parent",
@@ -3025,7 +3028,7 @@ fn agent_review_schema_exposes_shared_plans_without_more_tools() {
     let mut s = hello(&c);
     let list = s.ask(r#"{"jsonrpc":"2.0","id":94,"method":"tools/list"}"#);
     let tools = list["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 17);
+    assert_eq!(tools.len(), 18);
     assert!(tools.iter().any(|tool| tool["name"] == "vivac_artifacts"));
     let tool = tools
         .iter()
@@ -3321,7 +3324,7 @@ fn vivac_push_returns_norms_in_json() {
     c.ok(&["focus", "g1"]);
     c.ok(&["push", "Branch B", "--why", "second"]);
     c.ok(&["focus", "t2"]);
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Norm of branch B",
         "--parent",
@@ -3343,7 +3346,7 @@ fn vivac_push_returns_norms_in_json() {
     let payload = mcp_write_payload(&into_b);
     assert_eq!(
         payload["norms"],
-        serde_json::json!([{"alias": "c4", "title": "Norm of branch B"}]),
+        serde_json::json!([{"alias": "c4", "title": "«Norm of branch B»"}]),
         "{payload}"
     );
     assert!(
