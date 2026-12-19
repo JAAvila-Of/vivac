@@ -302,6 +302,7 @@ attempts
 attended
 attention
 attestation
+attested
 attribute
 attributes
 attribution
@@ -494,6 +495,7 @@ breakage
 breaking
 breaks
 breath
+bridge
 brief
 briefly
 bring
@@ -1121,6 +1123,7 @@ deliver
 delivered
 deliveries
 delivering
+delivers
 delivery
 delta
 demand
@@ -1647,6 +1650,7 @@ fetches
 fetching
 few
 fewer
+fewest
 field
 fields
 fifteen
@@ -1749,6 +1753,7 @@ forcing
 foreground
 foreign
 forever
+forge
 forged
 forget
 forgets
@@ -2285,6 +2290,7 @@ its
 itself
 j
 january
+japanese
 jar
 jars
 javascript
@@ -2789,6 +2795,7 @@ newly
 news
 next
 nfd
+nfkc
 nicety
 nine
 no
@@ -3046,6 +3053,7 @@ password
 passwords
 past
 paste
+pasted
 pastes
 patched
 path
@@ -3300,6 +3308,7 @@ proper
 properly
 property
 proposal
+proposals
 propose
 proposed
 proposes
@@ -3382,6 +3391,7 @@ quick
 quiet
 quietly
 quitting
+quotable
 quotations
 quote
 quoted
@@ -4449,6 +4459,7 @@ taken
 takes
 taking
 talk
+talked
 talking
 talks
 tall
