@@ -1215,7 +1215,8 @@ fn parse_arms_lines(block: &[&str]) -> Option<Vec<(String, String)>> {
         if let Some(rest) = t.strip_prefix("armed in ") {
             is_rule = true;
             let cut = rest.find("/: ").expect("armed in <dir>/: <command>");
-            arms.push((rest[..cut].to_string(), rest[cut + 3..].to_string()));
+            let command = rest[cut + 3..].trim_end_matches(" [unreviewed]");
+            arms.push((rest[..cut].to_string(), command.to_string()));
         }
     }
     is_rule.then_some(arms)

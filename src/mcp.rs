@@ -340,7 +340,7 @@ const TOOLS: &[Tool] = &[
         name: "vivac_rules",
         title: "Pillars, rules and invariants",
         read_only: true,
-        description: "Read governing pillars, rules (including unparented ones), verification commands and invariants before judging or deciding. Run each command in its declared folder, relative to the tree; a rule without a command requires judgement. Titles state what pillars reject. If the tree lacks governance but project instructions define it, propose the pillar/rule mapping, obtain approval, then record it. Do not invent governance or confuse commands with proof.",
+        description: "Read governance before judging or deciding: pillars, rules (unparented too), verification commands, invariants. Run reviewed commands in their tree-relative folder; unreviewed ones only on the person's word. A rule without one is judged. Titles state what pillars reject. If the tree lacks governance but project instructions define it, propose the pillar/rule mapping, obtain approval, then record it. Never invent governance or take commands as proof.",
         args: &[],
     },
     Tool {

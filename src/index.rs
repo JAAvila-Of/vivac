@@ -140,7 +140,11 @@ const MAGIC: u64 = u64::from_le_bytes(*b"vivacIDX");
 // or reopened, written last, as a presence byte and a string: the floor
 // under how long `lane review` calls a lane quiet. A version-27 lane record
 // ends where it begins, so it is refused.
-const FORMAT_VERSION: u32 = 28;
+// Version 29 widens each arm record with whether a person wrote it at a
+// terminal (`d4577`), one byte written last. A version-28 arm record ends
+// where it begins, so it is refused rather than read as an arm nobody
+// reviewed.
+const FORMAT_VERSION: u32 = 29;
 const ULID_LEN: usize = 26;
 const SPAN_LEN: usize = 8;
 const FLAG_RECORD_LEN: usize = 1 + SPAN_LEN;
@@ -150,7 +154,7 @@ const NOTE_RECORD_LEN: usize = SPAN_LEN * 2;
 /// An arm is two spans into the text arena -- the folder it runs in and the
 /// command itself (`d441`) -- so the flat arms table is shaped like the
 /// notes table above it, one record per arm.
-const ARM_RECORD_LEN: usize = SPAN_LEN * 2;
+const ARM_RECORD_LEN: usize = SPAN_LEN * 2 + 1;
 /// A decision's declaration: the pillar or rule's own `num`, the sentence
 /// span, a presence byte for `declared` and its span. `t426` §1.3.
 const AGAINST_RECORD_LEN: usize = 8 + SPAN_LEN + 1 + SPAN_LEN;
@@ -1172,6 +1176,7 @@ fn write_node_record(
     for arm in &n.arms {
         write_span(arms_buf, arm.dir);
         write_span(arms_buf, arm.command);
+        write_bool(arms_buf, arm.person);
     }
     let arms_count = n.arms.len() as u32;
     *arms_cursor += arms_count;
@@ -1836,7 +1841,12 @@ fn parse_arms(bytes: &[u8], header: &Header) -> Option<Vec<ArmSpan>> {
     for _ in 0..header.arms_count {
         let dir = c.span()?;
         let command = c.span()?;
-        out.push(ArmSpan { dir, command });
+        let person = c.bool_()?;
+        out.push(ArmSpan {
+            dir,
+            command,
+            person,
+        });
     }
     Some(out)
 }
@@ -2416,7 +2426,7 @@ mod tests {
                     .iter()
                     .map(|(f, s)| (f.word(), tree.text(*s)))
                     .collect::<Vec<_>>(),
-                n.arms(tree),
+                n.arms_reviewed(tree),
                 n.against(tree),
                 n.against_recorded,
                 n.parked_until(tree),
@@ -3574,6 +3584,7 @@ mod tests {
                 vec![crate::event::Arm {
                     dir: "vivac".to_string(),
                     command: "cargo test --bin vivac redact::tests".to_string(),
+                    person: true,
                 }],
             ),
         ];
@@ -3584,11 +3595,14 @@ mod tests {
         let loaded = build_tree(&bytes, &header).expect("the body this test just wrote parses");
 
         let pillar = loaded.node(&pillar_id).expect("the pillar is in the index");
-        assert_eq!(pillar.arms(&loaded), Vec::<(&str, &str)>::new());
+        assert_eq!(
+            pillar.arms_reviewed(&loaded),
+            Vec::<(&str, &str, bool)>::new()
+        );
         let rule = loaded.node(&rule_id).expect("the rule is in the index");
         assert_eq!(
-            rule.arms(&loaded),
-            vec![("vivac", "cargo test --bin vivac redact::tests")]
+            rule.arms_reviewed(&loaded),
+            vec![("vivac", "cargo test --bin vivac redact::tests", true)]
         );
     }
 

@@ -175,12 +175,15 @@ pub enum FlagChange {
     },
 }
 
-/// The two shapes `arm` can leave, mirroring `FlagChange`: `d415`.
+/// The shapes `arm` can leave, mirroring `FlagChange`: `d415`, `d4577`.
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(tag = "change")]
 pub enum ArmChange {
     Added,
     Removed,
+    /// A person ran, at a terminal, an arm that was already there and that no
+    /// person had reviewed. `d4577`.
+    Reviewed,
 }
 
 /// One declaration `declare` recorded: the pillar or rule's own alias and
@@ -906,6 +909,9 @@ fn text_in(o: &Outcome, form: Form) -> String {
             ArmChange::Added => lines.push(format!("  {alias}  armed in {dir}/: {arm}")),
             ArmChange::Removed => {
                 lines.push(format!("  {alias}  no longer armed in {dir}/: {arm}"))
+            }
+            ArmChange::Reviewed => {
+                lines.push(format!("  {alias}  reviewed, armed in {dir}/: {arm}"))
             }
         },
         Outcome::Decided {

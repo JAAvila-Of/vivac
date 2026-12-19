@@ -1370,6 +1370,7 @@ fn arms_of(
         .map(|command| Arm {
             dir: normalized.clone(),
             command,
+            person: crate::session::person_at_terminal(via_mcp),
         })
         .collect())
 }
@@ -2568,20 +2569,28 @@ pub fn arm(ctx: &mut Ctx, p: params::Arm) -> Result<Outcome, Failure> {
     };
     let dir = validate_arm_dir(&dir, &ctx.store.root)?;
     validate_arm_text(&p.command)?;
-    let has = n
-        .arms(&ctx.tree)
-        .contains(&(dir.as_str(), p.command.as_str()));
+    let existing = n
+        .arms_reviewed(&ctx.tree)
+        .into_iter()
+        .find(|(d, c, _)| *d == dir.as_str() && *c == p.command.as_str());
+    let has = existing.is_some();
+    let person = crate::session::person_at_terminal(p.via_mcp);
+    let is_review = !p.off && person && existing.is_some_and(|(_, _, reviewed)| !reviewed);
     if p.off && !has {
         return Err(Failure::usage(format!(
             "{0} has no such arm; vivac why {0} lists the ones it has.",
             n.alias()
         )));
     }
-    if !p.off && has {
-        return Err(Failure::usage(format!(
-            "{} already has that arm.",
-            n.alias()
-        )));
+    if !p.off && has && !is_review {
+        let unreviewed = existing.is_some_and(|(_, _, reviewed)| !reviewed);
+        let mut message = format!("{} already has that arm.", n.alias());
+        if unreviewed {
+            message.push_str(
+                "\n  It stays unreviewed until a person runs this same command in a terminal.",
+            );
+        }
+        return Err(Failure::usage(message));
     }
     guard_text(&[("arm", &p.command)])?;
     let body = if p.off {
@@ -2595,6 +2604,7 @@ pub fn arm(ctx: &mut Ctx, p: params::Arm) -> Result<Outcome, Failure> {
             node: n.id.clone(),
             dir: dir.clone(),
             command: p.command.clone(),
+            person,
         }
     };
     ctx.emit(vec![body])?;
@@ -2604,6 +2614,8 @@ pub fn arm(ctx: &mut Ctx, p: params::Arm) -> Result<Outcome, Failure> {
         arm: p.command,
         change: if p.off {
             outcome::ArmChange::Removed
+        } else if is_review {
+            outcome::ArmChange::Reviewed
         } else {
             outcome::ArmChange::Added
         },

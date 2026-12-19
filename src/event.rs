@@ -234,6 +234,11 @@ impl Scope {
 pub struct Arm {
     pub dir: String,
     pub command: String,
+    /// True only when a person wrote it at a terminal (`d4577`); absent, as
+    /// on every arm written before, means no person is known to have
+    /// reviewed it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub person: bool,
 }
 
 /// A decision, judged against a pillar or a rule: the node it was judged
@@ -479,6 +484,11 @@ pub enum Body {
         node: String,
         dir: String,
         command: String,
+        /// True only when a person wrote it at a terminal (`d4577`); absent,
+        /// as on every arm written before, means no person is known to have
+        /// reviewed it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        person: bool,
     },
     /// The mirror of `arm.added`, shaped like `flag.cleared`.
     #[serde(rename = "arm.removed")]
@@ -1162,6 +1172,7 @@ mod tests {
                 node: "n".into(),
                 dir: "vivac".into(),
                 command: "x".into(),
+                person: false,
             },
             Body::ArmRemoved {
                 node: "n".into(),
@@ -1570,6 +1581,66 @@ mod tests {
                 on: None,
             }
         );
+    }
+
+    #[test]
+    fn an_arm_nobody_reviewed_writes_the_bytes_it_always_wrote() {
+        let added = Body::ArmAdded {
+            node: "n".into(),
+            dir: ".".into(),
+            command: "x".into(),
+            person: false,
+        };
+        assert_eq!(
+            serde_json::to_string(&added).unwrap(),
+            r#"{"type":"arm.added","node":"n","dir":".","command":"x"}"#
+        );
+        let arm = Arm {
+            dir: ".".into(),
+            command: "x".into(),
+            person: false,
+        };
+        assert_eq!(
+            serde_json::to_string(&arm).unwrap(),
+            r#"{"dir":".","command":"x"}"#
+        );
+    }
+
+    #[test]
+    fn an_arm_a_person_wrote_round_trips_with_its_mark() {
+        let added = Body::ArmAdded {
+            node: "n".into(),
+            dir: ".".into(),
+            command: "x".into(),
+            person: true,
+        };
+        let s = serde_json::to_string(&added).unwrap();
+        assert!(s.ends_with(r#""command":"x","person":true}"#), "{s}");
+        assert_eq!(serde_json::from_str::<Body>(&s).unwrap(), added);
+        let arm = Arm {
+            dir: ".".into(),
+            command: "x".into(),
+            person: true,
+        };
+        let s = serde_json::to_string(&arm).unwrap();
+        assert_eq!(s, r#"{"dir":".","command":"x","person":true}"#);
+        assert_eq!(serde_json::from_str::<Arm>(&s).unwrap(), arm);
+    }
+
+    #[test]
+    fn an_old_arm_line_with_no_person_key_reads_as_unreviewed() {
+        let line = r#"{"type":"arm.added","node":"n","dir":".","command":"x"}"#;
+        assert_eq!(
+            serde_json::from_str::<Body>(line).unwrap(),
+            Body::ArmAdded {
+                node: "n".into(),
+                dir: ".".into(),
+                command: "x".into(),
+                person: false,
+            }
+        );
+        let arm: Arm = serde_json::from_str(r#"{"dir":".","command":"x"}"#).unwrap();
+        assert!(!arm.person);
     }
 
     #[test]

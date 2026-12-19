@@ -186,7 +186,11 @@ pillar owns it, which is also where a rule about how the pillars weigh against
 each other goes. A rule can carry the command that verifies it, at birth with
 `--arm` or later with `vivac arm`; a rule with none is one somebody has to
 judge. vivac never runs an arm: it hands it to whoever is doing the checking,
-through `vivac rules` or the same read over MCP.
+through `vivac rules` or the same read over MCP. An arm records whether a
+person wrote it at a terminal; one written any other way (by an agent, over
+MCP, or by any vivac before this one) is shown as unreviewed and handed back
+as something to run only on a person's word. A person reviews it by running
+the same `vivac arm` in a terminal.
 
 ```sh
 vivac add "Security: vetoes on the spot" --type pillar --why "the tree maps where a system is weak"

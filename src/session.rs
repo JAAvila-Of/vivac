@@ -106,6 +106,13 @@ pub fn ended(context: Option<&str>) {
     }
 }
 
+/// A person typing at a terminal, as far as this process can tell: stdin is
+/// a terminal and no harness has exported the id of an agent's session.
+/// Never true over MCP. `d4577`.
+pub(crate) fn person_at_terminal(via_mcp: bool) -> bool {
+    !via_mcp && crate::setup::stdin_is_terminal() && folder::harness_ids().is_empty()
+}
+
 /// The folder a manual command answers for (`d4165`): the one its session
 /// started in, when the harness names the session in the environment, the
 /// session's folder is kept, and it is in the same tree as `cwd`. `None`
