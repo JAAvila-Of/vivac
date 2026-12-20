@@ -248,7 +248,7 @@ fn norms_born_in_the_lane_stay_in_force() {
     let b = lane(&t, "lf-norms-lane", "docs", |_| {});
     b.ok(&["push", "Write the guide", "--why", "the work"]);
     let goal = num_of(&t, "Write the guide");
-    b.ok(&[
+    b.norm_ok(&[
         "add",
         "Pages stay short",
         "--type",
@@ -996,7 +996,7 @@ fn the_file_hook_brings_no_norms_in_a_finished_lane() {
         "Web/src/**",
     ]);
     let parent = num_of(&t, "Build the screens");
-    t.ok(&[
+    t.norm_ok(&[
         "add",
         "Screens keep their own styles",
         "--parent",
@@ -1166,7 +1166,7 @@ fn the_prompt_hook_brings_no_norms_in_a_finished_lane() {
     let t = tree("lf-prompt");
     t.ok(&["push", "Main work", "--why", "the tree's own"]);
     let main_work = format!("g{}", num_of(&t, "Main work"));
-    t.ok(&[
+    t.norm_ok(&[
         "add",
         "Pages stay short",
         "--type",
@@ -1519,7 +1519,7 @@ fn lane_with_a_norm(name: &str, scope: Option<&str>) -> (Sandbox, Sandbox) {
     let b = lane(&t, &format!("{name}-lane"), "docs", |_| {});
     b.ok(&["push", "Write the guide", "--why", "the work"]);
     let goal = format!("g{}", num_of(&t, "Write the guide"));
-    b.ok(&[
+    b.norm_ok(&[
         "add",
         "Cite every source",
         "--type",
@@ -1538,7 +1538,7 @@ fn the_norms_of_the_closing_work_are_listed_before_and_after() {
     let norm = format!("c{}", num_of(&t, "Cite every source"));
     // Laid out like the rest of the list: a heading and a command where its
     // other headings and commands start, the norm where its nodes do.
-    let row = format!("      {norm:<6} Cite every source");
+    let row = format!("      {norm:<6} «Cite every source»");
     let replace = format!(
         "  one that holds for the whole project:  vivac add \"<title>\" --type constraint --root --supersedes {norm}"
     );

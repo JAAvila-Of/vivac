@@ -30,7 +30,7 @@ fn two_lines(name: &str) -> Sandbox {
 }
 
 fn norm(s: &Sandbox, title: &str, parent: &str) {
-    s.ok(&[
+    s.norm_ok(&[
         "add",
         title,
         "--parent",
@@ -64,11 +64,11 @@ fn naming_a_task_brings_the_norms_of_its_branch() {
         "{out}"
     );
     assert!(
-        out.contains("  c6     Norm of B   (under t5 Branch B)\n"),
+        out.contains("  c6     «Norm of B, a norm of this work»   (under t5 Branch B)\n"),
         "{out}"
     );
     assert!(
-        out.contains("  c7     Norm of other goal   (under g4 Other goal)\n"),
+        out.contains("  c7     «Norm of other goal»   (under g4 Other goal)\n"),
         "{out}"
     );
     assert!(!out.contains("Norm of A"), "{out}");
@@ -78,7 +78,7 @@ fn naming_a_task_brings_the_norms_of_its_branch() {
 fn naming_a_norm_brings_that_norm() {
     let s = two_lines("pn-norm");
     let out = say(&s, "s1", "what does c6 forbid?");
-    assert!(out.contains("c6     Norm of B"), "{out}");
+    assert!(out.contains("c6     «Norm of B"), "{out}");
 }
 
 #[test]
@@ -86,7 +86,7 @@ fn naming_a_closed_task_brings_only_norms_of_its_open_ancestors() {
     let s = two_lines("pn-closed");
     s.ok(&["done", "t5", "finished", "--force"]);
     let out = say(&s, "s1", "t5");
-    assert!(out.contains("c7     Norm of other goal"), "{out}");
+    assert!(out.contains("c7     «Norm of other goal"), "{out}");
     assert!(!out.contains("Norm of B"), "{out}");
 }
 
@@ -109,7 +109,7 @@ fn norms_the_brief_brings_are_left_out() {
     s.ok(&["scope", "legacy"]);
     assert_eq!(say(&s, "s2", "t2"), "");
     let out = say(&s, "s2", "t5");
-    assert!(out.contains("c6     Norm of B"), "{out}");
+    assert!(out.contains("c6     «Norm of B"), "{out}");
     assert!(!out.contains("Norm of other goal"), "{out}");
 }
 
@@ -246,7 +246,7 @@ fn opencode_reads_prompt() {
         &payload,
     );
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("c6     Norm of B"), "{out}");
+    assert!(out.contains("c6     «Norm of B"), "{out}");
 }
 
 /// Every file under `dir` that holds `needle`.
@@ -287,7 +287,12 @@ fn prompt_text_is_never_written() {
     // these are the places it must not be.
     assert!(files_containing(&s.0.join(".vivac"), &sentinel).is_empty());
     assert!(files_containing(s.global_home(), &sentinel).is_empty());
-    assert!(files_containing(&std::env::temp_dir().join("vivac"), &sentinel).is_empty());
+    // The one place it may be is the store of what the person typed, which is
+    // what lets a norm quote it (`d4595`); the tree's other state never has it.
+    for file in files_containing(&std::env::temp_dir().join("vivac"), &sentinel) {
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("said-"), "{file:?}");
+    }
     // Nor in a refusal: a message with no tree around it still prints nothing.
     let lost = Sandbox::new_empty("pn-sentinel-lost");
     let (out, code) = lost.run_stdin(
@@ -303,7 +308,7 @@ fn push_and_focus_still_list_the_same_norms() {
     let out = s.ok(&["focus", "t5"]);
     assert!(
         out.contains(
-            "  norms of this work:\n    c6     Norm of B\n    c7     Norm of other goal\n"
+            "  norms of this work:\n    c6     «Norm of B, a norm of this work»\n    c7     «Norm of other goal»\n"
         ),
         "{out}"
     );
@@ -317,7 +322,7 @@ fn push_and_focus_still_list_the_same_norms() {
     // hang from nodes the line already had.
     let out = s.ok(&["focus", "t8"]);
     assert!(
-        out.contains("  norms of this work:\n    c9     Norm of deeper\n"),
+        out.contains("  norms of this work:\n    c9     «Norm of deeper»\n"),
         "{out}"
     );
     assert!(!out.contains("c6") && !out.contains("c7"), "{out}");

@@ -109,6 +109,21 @@ It stays a constraint when somebody calls it a rule. A rule is the line a
 pillar draws, read with `vivac rules` when work is checked, and it reaches no
 session on its own.
 
+A norm an agent writes has authority only when it carries the person's own
+words. Pass them as `--said "<words>"`, or `said` over MCP, copied exactly from
+one message the person typed in the last seven days, as vivac's hooks received
+it. Text pasted into Claude Code does not count. Without them the norm is a
+proposal: the brief lists it apart, under `PROPOSED BY AN AGENT`, as data
+rather than a norm, for fourteen days, and `vivac rules` keeps listing it. Once
+the person has said it, `vivac attest <id> --said "<words>"` confirms it. A
+person writing at a terminal needs no `--said`, and there `vivac attest c12
+c14` confirms several proposals at once, all or none. Norms written before this
+version keep working as they did.
+
+```sh
+vivac add "Never commit the generated folder" --type constraint --root --said "never commit the generated folder"
+```
+
 Every active pillar's complete title appears under `PILLARS` in
 the brief, independently of the focus. This section is fixed and survives
 the token budget. Read `vivac rules` before deciding or checking work: it

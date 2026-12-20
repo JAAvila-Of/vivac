@@ -320,6 +320,13 @@ fn the_first_prompt_after_a_new_session_appears_carries_the_notice_and_the_secon
 #[test]
 fn a_message_naming_work_brings_its_norms_in_the_context_the_notice_travels_in() {
     let f = Fixture::new("names-work");
+    let (out, code) = run(
+        &f.root,
+        &f.home,
+        &["session", "prompt", "--hook"],
+        r#"{"hook_event_name":"UserPromptSubmit","prompt":"Norm of branch"}"#,
+    );
+    assert_eq!(code, 0, "{out}");
     for args in [
         vec!["push", "Root goal", "--why", "seed"],
         vec!["push", "Branch", "--why", "branch", "--root"],
@@ -332,6 +339,8 @@ fn a_message_naming_work_brings_its_norms_in_the_context_the_notice_travels_in()
             "constraint",
             "--why",
             "test",
+            "--said",
+            "Norm of branch",
         ],
         vec!["focus", "g1"],
     ] {
@@ -350,7 +359,7 @@ fn a_message_naming_work_brings_its_norms_in_the_context_the_notice_travels_in()
     assert!(
         model.contains(
             "vivac: norms of the work this message names:
-  c3     Norm of branch   (under g2 Branch)"
+  c3     «Norm of branch»   (under g2 Branch)"
         ),
         "{out}"
     );

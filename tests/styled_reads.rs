@@ -705,8 +705,8 @@ fn stack_lanes_is_styled_on_the_alias_and_plain_without_force() {
 /// reads governance nodes, not the goal/task pair the wrap fixture is
 /// built from.
 fn seed_governance(c: &Sandbox) {
-    c.ok(&["add", "A pillar", "--type", "pillar", "--why", "testing"]);
-    c.ok(&[
+    c.norm_ok(&["add", "A pillar", "--type", "pillar", "--why", "testing"]);
+    c.norm_ok(&[
         "add",
         "An armed rule",
         "--parent",
@@ -990,7 +990,7 @@ fn brief_is_styled_on_a_terminal_and_never_wrapped() {
         "--why",
         "the old provider is shutting down",
     ]);
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "No dependencies under a copyleft licence",
         "--parent",

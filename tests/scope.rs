@@ -128,7 +128,7 @@ fn two_branches(name: &str) -> Sandbox {
 }
 
 fn norm(s: &Sandbox, title: &str, parent: &str) {
-    s.ok(&[
+    s.norm_ok(&[
         "add",
         title,
         "--parent",
@@ -141,7 +141,7 @@ fn norm(s: &Sandbox, title: &str, parent: &str) {
 }
 
 fn root_norm(s: &Sandbox, title: &str) {
-    s.ok(&[
+    s.norm_ok(&[
         "add",
         title,
         "--root",

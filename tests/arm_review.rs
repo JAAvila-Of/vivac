@@ -27,7 +27,7 @@ fn rule_sandbox(name: &str) -> Sandbox {
 }
 
 fn add_armed_rule(c: &Sandbox) {
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Never store a secret",
         "--type",
@@ -82,6 +82,7 @@ fn an_arm_written_without_a_terminal_is_unreviewed() {
 #[test]
 fn a_harness_session_variable_does_not_make_an_arm_reviewed() {
     let c = rule_sandbox("review-harness");
+    c.say("Never store a secret, said the person");
     let o = Command::new(BIN)
         .current_dir(&c.0)
         .envs(c.isolation())
@@ -98,6 +99,8 @@ fn a_harness_session_variable_does_not_make_an_arm_reviewed() {
             ".",
             "--why",
             "guard",
+            "--said",
+            "Never store a secret, said the person",
         ])
         .output()
         .unwrap();
@@ -109,7 +112,7 @@ fn a_harness_session_variable_does_not_make_an_arm_reviewed() {
 #[test]
 fn an_arm_added_later_without_a_terminal_is_unreviewed() {
     let c = rule_sandbox("review-arm-later");
-    c.ok(&["add", "A rule", "--type", "rule", "--why", "guard"]);
+    c.norm_ok(&["add", "A rule", "--type", "rule", "--why", "guard"]);
     c.ok(&["arm", "1", "check B", "--dir", "."]);
     assert!(!c.log().contains(r#""person""#), "{}", c.log());
     assert_eq!(arms_json(&c)[0]["reviewed"], false);
@@ -135,7 +138,7 @@ fn an_arm_in_the_log_with_person_true_is_reviewed_and_a_mixed_rule_marks_only_th
 #[test]
 fn a_rule_with_all_arms_reviewed_shows_no_marker_and_no_explanation() {
     let c = rule_sandbox("review-all");
-    c.ok(&["add", "A rule", "--type", "rule", "--why", "guard"]);
+    c.norm_ok(&["add", "A rule", "--type", "rule", "--why", "guard"]);
     let node = first_node(&c);
     append_arm_added(&c, &node, "checkB", true);
     let out = c.ok(&["rules"]);
@@ -158,7 +161,7 @@ fn repeating_an_unreviewed_arm_without_a_terminal_says_it_stays_unreviewed() {
 #[test]
 fn repeating_a_reviewed_arm_gets_no_second_line() {
     let c = rule_sandbox("review-repeat-reviewed");
-    c.ok(&["add", "A rule", "--type", "rule", "--why", "guard"]);
+    c.norm_ok(&["add", "A rule", "--type", "rule", "--why", "guard"]);
     let node = first_node(&c);
     append_arm_added(&c, &node, "checkB", true);
     let (out, code) = c.run(&["arm", "1", "checkB", "--dir", "."]);
@@ -170,7 +173,7 @@ fn repeating_a_reviewed_arm_gets_no_second_line() {
 #[test]
 fn an_old_arm_line_with_no_person_key_reads_as_unreviewed() {
     let c = rule_sandbox("review-old-line");
-    c.ok(&["add", "A rule", "--type", "rule", "--why", "guard"]);
+    c.norm_ok(&["add", "A rule", "--type", "rule", "--why", "guard"]);
     let node = first_node(&c);
     append_arm_added(&c, &node, "checkB", false);
     assert!(!c.log().contains(r#""person""#), "{}", c.log());
@@ -224,10 +227,11 @@ impl Drop for Server {
 #[test]
 fn an_arm_written_over_mcp_is_unreviewed() {
     let c = rule_sandbox("review-mcp");
+    c.say("Never store a secret, said the person");
     let mut s = Server::start(&c);
     s.ask(r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#);
     let r = s.ask(
-        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"vivac_add","arguments":{"title":"A rule","type":"rule","why":"guard","arm":["X"],"arm_dir":"."}}}"#,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"vivac_add","arguments":{"title":"A rule","type":"rule","why":"guard","arm":["X"],"arm_dir":".","said":"Never store a secret, said the person"}}}"#,
     );
     assert_eq!(r["result"]["isError"], false, "{r}");
     assert!(!c.log().contains(r#""person""#), "{}", c.log());

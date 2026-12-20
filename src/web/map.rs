@@ -1338,6 +1338,8 @@ mod tests {
                 governs: vec![],
                 arms: vec![],
                 against: None,
+                said: None,
+                origin: None,
             },
         );
         id
@@ -1462,6 +1464,8 @@ mod tests {
                 governs: vec![],
                 arms: vec![],
                 against: None,
+                said: None,
+                origin: None,
             },
         );
         seq += 1;
@@ -2021,6 +2025,8 @@ mod tests {
                 governs: vec![],
                 arms: vec![],
                 against: None,
+                said: None,
+                origin: None,
             },
         );
         tree.sort_nodes();
@@ -2279,6 +2285,8 @@ mod tests {
                 governs: vec![],
                 arms: vec![],
                 against: None,
+                said: None,
+                origin: None,
             },
         );
         tree.sort_nodes();

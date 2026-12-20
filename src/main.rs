@@ -275,10 +275,15 @@ const USAGE: &str = r#"vivac - provenance of work
           [--arm-dir <dir>]    where it runs, relative to where .vivac lives
           [--against "r12: <why>"]  on a decision: what it was judged against
           [--pending]  on a finding: keep it open, it asks for something
+          [--said "<words>"]  on a norm: the person's exact words, as they typed
+                              them; without it the norm is a proposal
     vivac done <id> ["<outcome>"] [--force]
     vivac note [<id>] "<note>"
     vivac block <id> [--off]
     vivac arm <rule> "<command>" --dir <dir> [--off]
+    vivac attest <id>... [--said "<words>"]   confirm a proposal: with the
+                                              person's exact words, or with
+                                              none at a terminal
     vivac declare <decision> --against "r12: <why>"
     vivac decide "<title>" --reason "<r>" [--parent N | --root]
           [--alternative X] [--supersedes d9] [--blocks]
@@ -557,6 +562,7 @@ const COMMANDS: &[&str] = &[
     "note",
     "block",
     "arm",
+    "attest",
     "declare",
     "decide",
     "flag",
@@ -1036,12 +1042,14 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
             "root",
             "supersedes",
             "pending",
+            "said",
         ],
         "done" => &["force"],
         "abandon" => &["cascade", "rescue"],
         "focus" => &["reopen"],
         "block" => &["off"],
         "arm" => &["dir", "off"],
+        "attest" => &["said"],
         "declare" => &["against"],
         "tree" => &["all", "json"],
         "reconcile" => &["since", "all", "json"],
@@ -1667,6 +1675,7 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
         "park" | "abandon" | "done" | "note" | "flag" | "arm" => 2,
         "focus" | "push" | "pop" | "promote" | "add" | "block" | "decide" | "save" | "restore"
         | "import" | "tree" | "session" | "find" | "declare" => 1,
+        "attest" => usize::MAX,
         _ => 0,
     };
     if let [first, ..] = a.extra(takes) {
@@ -1761,6 +1770,7 @@ fn may_append(cmd: &str) -> bool {
             | "note"
             | "block"
             | "arm"
+            | "attest"
             | "promote"
             | "abandon"
             | "focus"
@@ -1788,6 +1798,7 @@ fn write_op(cmd: &str, ctx: &mut ops::Ctx, a: &Args) -> Result<Option<outcome::O
         "note" => ops::note(ctx, params::Note::from_args(a)?)?,
         "block" => ops::block(ctx, params::Block::from_args(a)?)?,
         "arm" => ops::arm(ctx, params::Arm::from_args(a)?)?,
+        "attest" => ops::attest(ctx, params::Attest::from_args(a)?)?,
         "promote" => ops::promote(ctx, params::Promote::from_args(a)?)?,
         "abandon" => ops::abandon(ctx, params::Abandon::from_args(a)?)?,
         "focus" => ops::focus(ctx, params::Focus::from_args(a)?)?,

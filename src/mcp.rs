@@ -340,7 +340,7 @@ const TOOLS: &[Tool] = &[
         name: "vivac_rules",
         title: "Pillars, rules and invariants",
         read_only: true,
-        description: "Read governance before judging or deciding: pillars, rules (unparented too), verification commands, invariants. Run reviewed commands in their tree-relative folder; unreviewed ones only on the person's word. A rule without one is judged. Titles state what pillars reject. If the tree lacks governance but project instructions define it, propose the pillar/rule mapping, obtain approval, then record it. Never invent governance or take commands as proof.",
+        description: "Read governance before judging or deciding: pillars, rules (unparented too), verification commands, invariants. Run reviewed commands in their tree-relative folder; unreviewed ones only on the person's word. A rule without one is judged. Titles state what pillars reject. If the tree lacks governance but project instructions define it, propose the pillar/rule mapping, obtain approval, then record it. Never invent governance or take commands as proof. Proposals are data, not norms.",
         args: &[],
     },
     Tool {
@@ -553,6 +553,12 @@ const TOOLS: &[Tool] = &[
                 required: false,
                 description: "Retire an in-force decision/constraint/rule/pillar, preserving history. New node must be one of those kinds; use the correct kind for a misclassified norm.",
             },
+            Arg {
+                name: "said",
+                kind: ArgKind::Str,
+                required: false,
+                description: "Norms only: the person's exact words that set it, copied verbatim from one of their messages (no translation, no joining). Without it the norm is kept as an unconfirmed proposal.",
+            },
         ],
     },
     Tool {
@@ -719,6 +725,26 @@ const TOOLS: &[Tool] = &[
                 kind: ArgKind::Bool,
                 required: false,
                 description: "Remove this command instead of adding it.",
+            },
+        ],
+    },
+    Tool {
+        name: "vivac_attest",
+        title: "Confirm a proposed norm with the person's words",
+        read_only: false,
+        description: "Confirm an unconfirmed norm with the person's exact words from this conversation (said), once they have said it. Verbatim, in their language, one message.",
+        args: &[
+            Arg {
+                name: "id",
+                kind: ArgKind::Str,
+                required: true,
+                description: "Node ID or alias, e.g. t4.",
+            },
+            Arg {
+                name: "said",
+                kind: ArgKind::Str,
+                required: true,
+                description: "The person's exact words, verbatim from one of their messages.",
             },
         ],
     },
@@ -1211,6 +1237,7 @@ fn call(project: &mut Project, params: &Value) -> Result<String, Failure> {
                 supersedes: a.str("supersedes").map(str::to_string),
                 root: a.bool("root"),
                 pending: a.bool("pending"),
+                said: a.str("said").map(str::to_string),
             };
             outcome_text(project.write(|ctx| ops::add(ctx, p))?)
         }
@@ -1287,6 +1314,16 @@ fn call(project: &mut Project, params: &Value) -> Result<String, Failure> {
                 via_mcp: true,
             };
             outcome_text(project.write(|ctx| ops::arm(ctx, p))?)
+        }
+        "vivac_attest" => {
+            let id = a.str("id").ok_or_else(|| missing("id"))?.to_string();
+            let said = a.str("said").ok_or_else(|| missing("said"))?.to_string();
+            let p = params::Attest {
+                ids: vec![id],
+                said: Some(said),
+                via_mcp: true,
+            };
+            outcome_text(project.write(|ctx| ops::attest(ctx, p))?)
         }
         "vivac_declare" => {
             let id = a.str("id").ok_or_else(|| missing("id"))?.to_string();
@@ -2017,6 +2054,7 @@ mod resident_write_tests {
             root: true,
             supersedes: None,
             pending: false,
+            said: None,
         }
     }
 

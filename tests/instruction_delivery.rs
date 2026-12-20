@@ -139,7 +139,7 @@ fn opening_events(sandbox: &Sandbox) -> Vec<Value> {
 fn acceptance_matrix(harness: &str, nested: bool) {
     let sandbox = Sandbox::new_seeded("instruction-delivery");
     let alternate = Sandbox::new_seeded("alternate-delivery-tree");
-    alternate.ok(&[
+    alternate.norm_ok(&[
         "add",
         "Alternate tree mandate must not enter the emitted context",
         "--root",
@@ -209,10 +209,13 @@ fn acceptance_matrix(harness: &str, nested: bool) {
             ("pillar", &pillar_title, &pillar_body),
             ("constraint", &constraint_title, &constraint_body),
         ] {
+            sandbox.say(title);
             run(
                 &sandbox,
                 &sandbox.0,
-                &["add", title, "--root", "--type", kind, "--why", body],
+                &[
+                    "add", title, "--root", "--type", kind, "--why", body, "--said", title,
+                ],
                 None,
             );
         }

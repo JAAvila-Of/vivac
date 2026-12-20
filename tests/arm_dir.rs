@@ -33,7 +33,7 @@ fn rule_sandbox(name: &str) -> Sandbox {
 #[test]
 fn add_with_an_arm_and_its_folder_writes_the_pair() {
     let c = rule_sandbox("dir-add");
-    let (out, code) = c.run(&[
+    let (out, code) = c.norm_run(&[
         "add",
         "Never store a secret",
         "--type",
@@ -86,7 +86,7 @@ fn push_with_an_arm_and_its_folder_writes_the_pair() {
 fn arm_without_arm_dir_is_refused_and_writes_nothing() {
     let c = rule_sandbox("dir-missing-add");
     let before = c.log();
-    let (out, code) = c.run(&[
+    let (out, code) = c.norm_run(&[
         "add", "A rule", "--type", "rule", "--arm", "X", "--why", "guard",
     ]);
     assert_eq!(code, 2, "{out}");
@@ -105,7 +105,7 @@ fn arm_without_arm_dir_is_refused_and_writes_nothing() {
 fn arm_dir_without_an_arm_is_refused_and_writes_nothing() {
     let c = rule_sandbox("dir-without-arm");
     let before = c.log();
-    let (out, code) = c.run(&[
+    let (out, code) = c.norm_run(&[
         "add",
         "A rule",
         "--type",
@@ -123,7 +123,7 @@ fn arm_dir_without_an_arm_is_refused_and_writes_nothing() {
 #[test]
 fn arm_command_without_dir_is_refused_and_writes_nothing() {
     let c = rule_sandbox("dir-missing-arm-cmd");
-    c.ok(&["add", "A rule", "--type", "rule", "--why", "guard"]);
+    c.norm_ok(&["add", "A rule", "--type", "rule", "--why", "guard"]);
     let before = c.log();
     let (out, code) = c.run(&["arm", "1", "X"]);
     assert_eq!(code, 2, "{out}");
@@ -154,7 +154,7 @@ fn absolute_folders_are_rejected_on_every_system() {
         "~/x",
     ] {
         let before = c.log();
-        let (out, code) = c.run(&[
+        let (out, code) = c.norm_run(&[
             "add",
             "A rule",
             "--type",
@@ -181,7 +181,7 @@ fn a_dotdot_component_is_rejected_wherever_it_sits() {
     let c = rule_sandbox("dir-dotdot");
     for bad in ["../x", "vivac/../..", "vivac/../vivac"] {
         let before = c.log();
-        let (out, code) = c.run(&[
+        let (out, code) = c.norm_run(&[
             "add",
             "A rule",
             "--type",
@@ -207,7 +207,7 @@ fn a_dotdot_component_is_rejected_wherever_it_sits() {
 fn a_folder_that_does_not_exist_is_refused_and_writes_nothing() {
     let c = rule_sandbox("dir-absent");
     let before = c.log();
-    let (out, code) = c.run(&[
+    let (out, code) = c.norm_run(&[
         "add",
         "A rule",
         "--type",
@@ -232,7 +232,7 @@ fn a_file_instead_of_a_folder_is_refused_and_writes_nothing() {
     let c = rule_sandbox("dir-is-a-file");
     std::fs::write(c.0.join("plain.txt"), "hi").unwrap();
     let before = c.log();
-    let (out, code) = c.run(&[
+    let (out, code) = c.norm_run(&[
         "add",
         "A rule",
         "--type",
@@ -261,7 +261,7 @@ fn the_folder_is_normalized_before_it_is_written() {
     let c = rule_sandbox("dir-normalize");
     std::fs::create_dir(c.0.join("vivac").join("src")).unwrap();
 
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "R1",
         "--type",
@@ -279,7 +279,7 @@ fn the_folder_is_normalized_before_it_is_written() {
         c.log()
     );
 
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "R2",
         "--type",
@@ -297,7 +297,7 @@ fn the_folder_is_normalized_before_it_is_written() {
         c.log()
     );
 
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "R3",
         "--type",
@@ -323,7 +323,7 @@ fn the_folder_is_normalized_before_it_is_written() {
 #[test]
 fn the_folder_resolves_against_the_tree_root_not_the_process_cwd() {
     let c = rule_sandbox("dir-from-subdir");
-    c.ok(&["add", "A rule", "--type", "rule", "--why", "guard"]);
+    c.norm_ok(&["add", "A rule", "--type", "rule", "--why", "guard"]);
     let sub = c.0.join("vivac");
     let out = Command::new(BIN)
         .current_dir(&sub)
@@ -350,7 +350,7 @@ fn the_folder_resolves_against_the_tree_root_not_the_process_cwd() {
 #[test]
 fn the_same_command_in_two_folders_are_two_different_arms() {
     let c = rule_sandbox("dir-identity");
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "A rule",
         "--type",
@@ -372,7 +372,7 @@ fn the_same_command_in_two_folders_are_two_different_arms() {
 #[test]
 fn off_with_the_right_command_and_the_wrong_folder_finds_nothing_to_remove() {
     let c = rule_sandbox("dir-off-wrong-dir");
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "A rule",
         "--type",
@@ -403,7 +403,7 @@ fn the_redaction_guard_covers_the_folder() {
     let c = rule_sandbox("dir-secret");
     std::fs::create_dir(c.0.join("sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345")).ok();
     let before = c.log();
-    let (out, code) = c.run(&[
+    let (out, code) = c.norm_run(&[
         "add",
         "A rule",
         "--type",
@@ -427,7 +427,7 @@ fn the_redaction_guard_covers_the_folder() {
 #[test]
 fn rules_and_why_show_the_folder_the_arm_runs_in() {
     let c = rule_sandbox("dir-display");
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Never store a secret",
         "--type",
@@ -472,7 +472,7 @@ fn rules_and_why_show_the_folder_the_arm_runs_in() {
 #[test]
 fn arm_confirms_with_the_folder_when_added_and_when_removed() {
     let c = rule_sandbox("dir-confirm-named");
-    c.ok(&["add", "A rule", "--type", "rule", "--why", "guard"]);
+    c.norm_ok(&["add", "A rule", "--type", "rule", "--why", "guard"]);
 
     let added = c.ok(&["arm", "1", "check A", "--dir", "vivac"]);
     assert!(added.contains("r1  armed in vivac/: check A"), "{added}");
@@ -487,7 +487,7 @@ fn arm_confirms_with_the_folder_when_added_and_when_removed() {
 #[test]
 fn arm_confirms_the_tree_root_folder_as_dot() {
     let c = rule_sandbox("dir-confirm-dot");
-    c.ok(&["add", "A rule", "--type", "rule", "--why", "guard"]);
+    c.norm_ok(&["add", "A rule", "--type", "rule", "--why", "guard"]);
 
     let added = c.ok(&["arm", "1", "check root", "--dir", "."]);
     assert!(added.contains("r1  armed in ./: check root"), "{added}");
@@ -496,7 +496,7 @@ fn arm_confirms_the_tree_root_folder_as_dot() {
 #[test]
 fn deleting_the_index_does_not_change_rules_or_why_of_an_armed_rule() {
     let c = rule_sandbox("dir-index-guard");
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Never store a secret",
         "--type",
@@ -602,7 +602,7 @@ fn vivac_add_with_an_arm_and_no_arm_dir_reports_the_mcp_form_and_writes_nothing(
 #[test]
 fn vivac_arm_without_dir_reports_the_mcp_form_and_writes_nothing() {
     let c = rule_sandbox("dir-mcp-arm");
-    c.ok(&["add", "A rule", "--type", "rule", "--why", "guard"]);
+    c.norm_ok(&["add", "A rule", "--type", "rule", "--why", "guard"]);
     let before = c.log();
     let mut s = Server::start(&c);
     s.ask(r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#);

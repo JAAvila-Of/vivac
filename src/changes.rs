@@ -98,6 +98,8 @@ pub struct Tail {
     /// A `declare` call: one `against.added`, however many declarations it
     /// carried. `t426` §3.3.
     pub declarations: usize,
+    /// A proposal confirmed with the person's words: `node.attested`.
+    pub attested: usize,
     /// Stops inside the stretch. Not printed in the tail: it goes in the
     /// header, where it says how far back the boundary is, which is the one
     /// place the number means something.
@@ -200,6 +202,10 @@ pub fn collect<'a>(tree: &'a Tree, log: &[Event], since_seq: u64) -> Changed<'a>
             },
             Body::AgainstAdded { node, .. } => match tree.node(node) {
                 Some(_) => result.tail.declarations += 1,
+                None => result.tail.unreadable += 1,
+            },
+            Body::NodeAttested { node, .. } => match tree.node(node) {
+                Some(_) => result.tail.attested += 1,
                 None => result.tail.unreadable += 1,
             },
             Body::ArtifactCaptured { producer, .. }
@@ -399,6 +405,13 @@ pub(crate) fn tail_phrase(tail: &Tail) -> Option<String> {
             "{} late declaration{}",
             tail.declarations,
             plural(tail.declarations)
+        ));
+    }
+    if tail.attested > 0 {
+        parts.push(format!(
+            "{} attestation{}",
+            tail.attested,
+            plural(tail.attested)
         ));
     }
     if tail.artifacts > 0 {
@@ -654,6 +667,7 @@ fn as_json(tree: &Tree, result: &Changed) -> serde_json::Value {
             "edge_changes": result.tail.edges,
             "arm_changes": result.tail.arms,
             "late_declarations": result.tail.declarations,
+            "attestations": result.tail.attested,
             "artifact_deliveries": result.tail.artifacts,
             "unreadable": result.tail.unreadable,
         },
@@ -692,6 +706,8 @@ mod tests {
                 governs: vec![],
                 arms: vec![],
                 against: None,
+                said: None,
+                origin: None,
             },
         )
     }
@@ -894,6 +910,8 @@ mod tests {
                     governs: vec![],
                     arms: vec![],
                     against: None,
+                    said: None,
+                    origin: None,
                 },
             ),
             ev_lane(
@@ -969,6 +987,8 @@ mod tests {
                     governs: vec![],
                     arms: vec![],
                     against: None,
+                    said: None,
+                    origin: None,
                 },
             ),
         ];

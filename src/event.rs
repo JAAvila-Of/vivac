@@ -241,6 +241,19 @@ pub struct Arm {
     pub person: bool,
 }
 
+/// Where a norm got its authority from (`d4595`). A norm written before this
+/// existed has none recorded and is neither of these: it is legacy.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum NormOrigin {
+    /// It quotes the person's own words.
+    Said,
+    /// A person wrote it at a terminal.
+    Terminal,
+    /// An agent wrote it with no words of the person's: data, not a norm.
+    Proposal,
+}
+
 /// A decision, judged against a pillar or a rule: the node it was judged
 /// against and the sentence saying how it holds. `t426` §1.1. `node` is a
 /// ULID, resolved at write time the same way `parent` is; `why` is the
@@ -427,6 +440,26 @@ pub enum Body {
         /// the order of what already exists never moves.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         against: Option<Vec<Against>>,
+        /// A norm's authority: the person's own words, copied verbatim from
+        /// something they typed (`d4595`). Only on a constraint, rule or
+        /// pillar; absent on every other kind and on every line written
+        /// before it existed, which keeps those lines byte for byte.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        said: Option<String>,
+        /// Where a norm's authority came from. Absent means the norm was
+        /// written before attestation existed: it is legacy, and it keeps
+        /// the standing it always had.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<NormOrigin>,
+    },
+    /// A proposal becomes a norm: with the person's words, or, with none, by
+    /// a person confirming it at a terminal. It only appends, so no earlier
+    /// line is rewritten.
+    #[serde(rename = "node.attested")]
+    NodeAttested {
+        node: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        said: Option<String>,
     },
     #[serde(rename = "state.changed")]
     StateChanged {
@@ -817,6 +850,7 @@ impl Body {
     pub fn is_capture(&self) -> bool {
         match self {
             Body::NodeCreated { .. }
+            | Body::NodeAttested { .. }
             | Body::StateChanged { .. }
             | Body::NodeNoted { .. }
             | Body::BlockChanged { .. }
@@ -864,6 +898,7 @@ impl Body {
     /// first time somebody forgot.
     pub(crate) const KNOWN_EVENTS: &'static [&'static str] = &[
         "node.created",
+        "node.attested",
         "state.changed",
         "node.noted",
         "edge.blocks",
@@ -956,6 +991,7 @@ mod tests {
     fn tag_of(b: &Body) -> &'static str {
         match b {
             Body::NodeCreated { .. } => "node.created",
+            Body::NodeAttested { .. } => "node.attested",
             Body::StateChanged { .. } => "state.changed",
             Body::NodeNoted { .. } => "node.noted",
             Body::BlockChanged { .. } => "edge.blocks",
@@ -1139,6 +1175,12 @@ mod tests {
                 governs: vec![],
                 arms: vec![],
                 against: None,
+                said: None,
+                origin: None,
+            },
+            Body::NodeAttested {
+                node: "n".into(),
+                said: Some("the person's own words".into()),
             },
             Body::StateChanged {
                 node: "n".into(),
@@ -1272,6 +1314,50 @@ mod tests {
         }
         let state = serde_json::to_string(&State::WithLane).unwrap();
         assert_eq!(state, r#""with_lane""#);
+    }
+
+    #[test]
+    fn a_line_written_before_attestation_round_trips_byte_for_byte() {
+        let line = r#"{"type":"node.created","node":"n","num":3,"kind":"constraint","title":"t","why":"","parent":null,"blocks":false,"refs":[],"governs":[]}"#;
+        let body: Body = serde_json::from_str(line).unwrap();
+        assert!(matches!(
+            body,
+            Body::NodeCreated {
+                said: None,
+                origin: None,
+                ..
+            }
+        ));
+        assert_eq!(serde_json::to_string(&body).unwrap(), line);
+    }
+
+    #[test]
+    fn said_and_origin_come_last_and_round_trip() {
+        let line = r#"{"type":"node.created","node":"n","num":3,"kind":"constraint","title":"t","why":"","parent":null,"blocks":false,"refs":[],"governs":[],"said":"the person's words","origin":"said"}"#;
+        let body: Body = serde_json::from_str(line).unwrap();
+        assert!(matches!(
+            &body,
+            Body::NodeCreated { said: Some(s), origin: Some(NormOrigin::Said), .. }
+                if s == "the person's words"
+        ));
+        assert_eq!(serde_json::to_string(&body).unwrap(), line);
+        for (word, origin) in [
+            ("said", NormOrigin::Said),
+            ("terminal", NormOrigin::Terminal),
+            ("proposal", NormOrigin::Proposal),
+        ] {
+            assert_eq!(
+                serde_json::to_string(&origin).unwrap(),
+                format!("\"{word}\"")
+            );
+        }
+        let attested = r#"{"type":"node.attested","node":"n","said":"the person's words"}"#;
+        let body: Body = serde_json::from_str(attested).unwrap();
+        assert_eq!(serde_json::to_string(&body).unwrap(), attested);
+        let at_a_terminal = r#"{"type":"node.attested","node":"n"}"#;
+        let body: Body = serde_json::from_str(at_a_terminal).unwrap();
+        assert!(matches!(body, Body::NodeAttested { said: None, .. }));
+        assert_eq!(serde_json::to_string(&body).unwrap(), at_a_terminal);
     }
 
     #[test]

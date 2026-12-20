@@ -194,6 +194,9 @@ pub struct Add {
     pub supersedes: Option<String>,
     /// Only on a finding: keep it open, because it asks for something.
     pub pending: bool,
+    /// Only on a norm: the person's own words that set it, copied verbatim
+    /// from something they typed (`d4595`).
+    pub said: Option<String>,
 }
 
 impl Add {
@@ -218,6 +221,7 @@ impl Add {
             root: a.has("root"),
             supersedes: a.opt("supersedes").map(str::to_string),
             pending: a.has("pending"),
+            said: a.opt("said").map(str::to_string),
         })
     }
 }
@@ -456,6 +460,31 @@ impl Arm {
             command: command.to_string(),
             dir: a.opt("dir").map(str::to_string),
             off: a.has("off"),
+            via_mcp: false,
+        })
+    }
+}
+
+/// `attest <id>... [--said "<words>"]`: a proposal confirmed with the
+/// person's own words, or by a person at a terminal (`d4595`).
+pub struct Attest {
+    pub ids: Vec<String>,
+    /// Absent when a person at a terminal confirms without words.
+    pub said: Option<String>,
+    /// See `Push::via_mcp`.
+    pub via_mcp: bool,
+}
+
+impl Attest {
+    pub fn from_args(a: &Args) -> Result<Attest, Failure> {
+        if a.positionals.is_empty() {
+            return Err(Failure::usage(
+                "usage: vivac attest <id>... [--said \"<the person's exact words>\"]",
+            ));
+        }
+        Ok(Attest {
+            ids: a.positionals.clone(),
+            said: a.opt("said").map(str::to_string),
             via_mcp: false,
         })
     }

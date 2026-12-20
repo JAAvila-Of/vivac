@@ -8,7 +8,7 @@
 //! they start to hurt.
 
 use crate::anchor::AnchorRef;
-use crate::event::{Body, Event, Flag, Kind, State, VivacKind};
+use crate::event::{Body, Event, Flag, Kind, NormOrigin, State, VivacKind};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
@@ -168,6 +168,38 @@ pub struct Node {
     /// front is dormant is read off it, and it is never written to the log:
     /// it is derived.
     pub touched: Span,
+    /// The person's own words a norm quotes (`d4595`): only a constraint,
+    /// rule or pillar carries one, and a proposal confirmed later gains it.
+    pub said: Option<Span>,
+    /// Where a norm's authority came from. `None` is a norm written before
+    /// attestation existed, which keeps the standing it always had.
+    pub origin: Option<NormOrigin>,
+}
+
+/// How much a norm may be believed (`d4595`), read off its origin. Anything
+/// that is not a norm is `Legacy`, which counts as in force: the question
+/// only ever gets asked of norms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// Written before attestation existed.
+    Legacy,
+    /// Quotes the person's own words.
+    Said,
+    /// Written by a person at a terminal.
+    Terminal,
+    /// Written by an agent with no words of the person's: data, not a norm.
+    Proposal,
+}
+
+impl Standing {
+    pub fn word(self) -> &'static str {
+        match self {
+            Standing::Legacy => "legacy",
+            Standing::Said => "said",
+            Standing::Terminal => "terminal",
+            Standing::Proposal => "proposal",
+        }
+    }
 }
 
 /// Days a front can go untouched before it stops counting as open work.
@@ -272,6 +304,31 @@ impl Node {
     /// A rule's arms, resolved to text, oldest first: the folder and the
     /// command of each one, in that order, and whether a person wrote it at
     /// a terminal. `d441`, `d4577`.
+    /// The person's words this norm quotes, if it does.
+    pub fn said<'t>(&self, tree: &'t Tree) -> Option<&'t str> {
+        self.said.map(|s| tree.text(s))
+    }
+    pub fn standing(&self) -> Standing {
+        match self.origin {
+            None => Standing::Legacy,
+            Some(NormOrigin::Said) => Standing::Said,
+            Some(NormOrigin::Terminal) => Standing::Terminal,
+            Some(NormOrigin::Proposal) => Standing::Proposal,
+        }
+    }
+    /// Whether this node counts as a norm: anything but a proposal.
+    pub fn in_force(&self) -> bool {
+        self.standing() != Standing::Proposal
+    }
+    /// What a norm is handed over as: the person's words when it quotes
+    /// them, since the title is the agent's own and carries no authority,
+    /// and the title otherwise.
+    pub fn norm_text(&self, tree: &Tree) -> String {
+        match self.said(tree) {
+            Some(said) if self.standing() == Standing::Said => format!("\u{ab}{said}\u{bb}"),
+            _ => self.title(tree).to_string(),
+        }
+    }
     pub fn arms_reviewed<'t>(&self, tree: &'t Tree) -> Vec<(&'t str, &'t str, bool)> {
         self.arms
             .iter()
@@ -821,6 +878,7 @@ impl Tree {
                 | Body::FlagCleared { node, .. }
                 | Body::ArmAdded { node, .. }
                 | Body::ArmRemoved { node, .. }
+                | Body::NodeAttested { node, .. }
                 | Body::AgainstAdded { node, .. } => self.ulid_index.get(node).copied(),
                 _ => None,
             };
@@ -842,6 +900,7 @@ impl Tree {
             | Body::FlagCleared { node, .. }
             | Body::ArmAdded { node, .. }
             | Body::ArmRemoved { node, .. }
+            | Body::NodeAttested { node, .. }
             | Body::AgainstAdded { node, .. }
             | Body::Promoted { node } => self.ulid_index.get(node).copied(),
             _ => None,
@@ -865,6 +924,8 @@ impl Tree {
                 governs,
                 arms,
                 against,
+                said,
+                origin,
             } => {
                 if !can_create {
                     if self.ulid_index.contains_key(node) {
@@ -904,6 +965,7 @@ impl Tree {
                         person: a.person,
                     })
                     .collect();
+                let said_span = said.as_deref().map(|s| self.intern(s));
                 let against_recorded = against.is_some();
                 let against_spans: Vec<AgainstSpan> = against
                     .iter()
@@ -955,6 +1017,8 @@ impl Tree {
                         review_on: None,
                         notes_since_child: 0,
                         touched: opened_span,
+                        said: said_span,
+                        origin: *origin,
                     },
                 );
                 self.last_moment = opened_span;
@@ -1016,6 +1080,21 @@ impl Tree {
                 if let Some(n) = self.nodes.get_mut(&num) {
                     n.notes.push(Note { at, text });
                     n.notes_since_child += 1;
+                }
+            }
+            Body::NodeAttested { node, said } => {
+                let span = said.as_deref().map(|s| self.intern(s));
+                let num = self.resolve_ulid(node);
+                if let Some(n) = self.nodes.get_mut(&num) {
+                    if n.origin == Some(NormOrigin::Proposal) {
+                        // No words: a person confirmed it at a terminal.
+                        n.origin = Some(if span.is_some() {
+                            NormOrigin::Said
+                        } else {
+                            NormOrigin::Terminal
+                        });
+                        n.said = span;
+                    }
                 }
             }
             Body::BlockChanged { node, blocks } => {
@@ -1462,7 +1541,7 @@ impl Tree {
     }
 
     /// The norms a session working on `num` would receive from `push` or
-    /// `focus`: the open constraints that hang directly from `num` or from any
+    /// `focus`: the open constraints, in force, that hang directly from `num` or from any
     /// of its ancestors, leaving out the ones whose work is closed. An open
     /// constraint named as `num` is found the same way, through its parent.
     /// Ordered by number.
@@ -1471,7 +1550,7 @@ impl Tree {
             .ancestors(num)
             .iter()
             .flat_map(|n| self.children(n.num))
-            .filter(|n| n.kind == Kind::Constraint && n.state.is_open())
+            .filter(|n| n.kind == Kind::Constraint && n.state.is_open() && n.in_force())
             .filter(|n| self.norm_place(n) == NormPlace::OpenWork)
             .collect();
         found.sort_by_key(|n| n.num);
@@ -2086,6 +2165,8 @@ mod tests {
                 governs: vec![],
                 arms: vec![],
                 against: None,
+                said: None,
+                origin: None,
             },
         }
     }
@@ -2109,6 +2190,8 @@ mod tests {
                 governs: vec![],
                 arms: vec![],
                 against: None,
+                said: None,
+                origin: None,
             },
         }
     }
@@ -2443,6 +2526,8 @@ mod tests {
                 governs: vec![],
                 arms: vec![],
                 against: None,
+                said: None,
+                origin: None,
             },
         )
     }
@@ -3029,6 +3114,8 @@ mod tests {
                 governs: vec![],
                 arms: vec![],
                 against: None,
+                said: None,
+                origin: None,
             },
         }
     }
@@ -3119,6 +3206,8 @@ mod tests {
                 governs: vec![],
                 arms: vec![],
                 against: None,
+                said: None,
+                origin: None,
             },
         }
     }

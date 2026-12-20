@@ -113,7 +113,7 @@ fn refused(c: &Sandbox, args: &[&str], message: &str) {
 fn add_supersedes_a_standing_decision_with_a_constraint() {
     let c = seeded("sup-add-constraint");
     let d = decision(&c, "Everything goes through the queue");
-    let out = c.ok(&[
+    let out = c.norm_ok(&[
         "add",
         "Everything goes through the queue, always",
         "--type",
@@ -158,7 +158,7 @@ fn add_supersedes_a_standing_decision_with_a_constraint() {
 #[test]
 fn push_supersedes_a_rule_with_a_rule() {
     let c = seeded("sup-push-rule");
-    let old = alias_of(&c.ok(&["add", "Old rule", "--type", "rule", "--root", "--why", "w"]));
+    let old = alias_of(&c.norm_ok(&["add", "Old rule", "--type", "rule", "--root", "--why", "w"]));
     let out = c.ok(&[
         "push",
         "New rule",
@@ -183,7 +183,7 @@ fn push_supersedes_a_rule_with_a_rule() {
 #[test]
 fn a_pillar_is_replaced_by_a_rule_and_a_rule_by_a_decision() {
     let c = seeded("sup-pillar-rule-decision");
-    let pillar = alias_of(&c.ok(&[
+    let pillar = alias_of(&c.norm_ok(&[
         "add",
         "Old pillar",
         "--type",
@@ -192,7 +192,7 @@ fn a_pillar_is_replaced_by_a_rule_and_a_rule_by_a_decision() {
         "--why",
         "w",
     ]));
-    let rule = alias_of(&c.ok(&[
+    let rule = alias_of(&c.norm_ok(&[
         "add",
         "Rule in its place",
         "--type",
@@ -278,8 +278,8 @@ fn superseding_a_task_or_a_finding_is_refused() {
 #[test]
 fn superseding_something_no_longer_in_force_is_refused() {
     let c = seeded("sup-not-open");
-    let rule = alias_of(&c.ok(&["add", "Old rule", "--type", "rule", "--root", "--why", "w"]));
-    c.ok(&[
+    let rule = alias_of(&c.norm_ok(&["add", "Old rule", "--type", "rule", "--root", "--why", "w"]));
+    c.norm_ok(&[
         "add",
         "Its replacement",
         "--type",
@@ -378,7 +378,7 @@ fn the_old_node_is_checked_before_the_new_kind() {
 fn nothing_is_reparented() {
     let c = seeded("sup-parent");
     let d = decision(&c, "Standing, at the root");
-    let out = c.ok(&[
+    let out = c.norm_ok(&[
         "add",
         "Replacement",
         "--type",
@@ -476,7 +476,7 @@ fn mcp_add_with_supersedes_writes_what_the_cli_writes() {
         std::fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
     }
 
-    cli.ok(&[
+    cli.norm_ok(&[
         "add",
         "Replacement",
         "--type",
@@ -487,10 +487,12 @@ fn mcp_add_with_supersedes_writes_what_the_cli_writes() {
         "--supersedes",
         &d,
     ]);
+    twin.say("Replacement, a norm of this work");
     let mut s = Server::start(&twin);
     let r = s.call(
         "vivac_add",
-        json!({"title": "Replacement", "type": "constraint", "root": true, "why": "w", "supersedes": d}),
+        json!({"title": "Replacement", "type": "constraint", "root": true, "why": "w", "supersedes": d,
+            "said": "Replacement, a norm of this work"}),
     );
     assert_eq!(r["result"]["isError"], false, "{r}");
     assert_eq!(events(&cli), events(&twin));

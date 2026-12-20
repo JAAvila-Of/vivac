@@ -22,7 +22,7 @@ const LIMIT: usize = 5;
 /// The text of the message, by harness: Claude Code, Codex and OpenCode send
 /// it as `prompt`; Antigravity sends it as `lastUserInput`, and only the call
 /// numbered `0` of a turn carries what the person wrote.
-fn message_of(input: &serde_json::Value, context: Option<&str>) -> Option<String> {
+pub(super) fn message_of(input: &serde_json::Value, context: Option<&str>) -> Option<String> {
     let field = if context == Some(opening::ANTIGRAVITY_CONTEXT) {
         if input
             .get("invocationNum")

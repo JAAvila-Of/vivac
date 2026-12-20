@@ -208,7 +208,7 @@ fn closed_stdin_preserves_the_child_error_and_output() {
 fn claude_module_opening_is_complete_and_byte_bounded() {
     let c = Sandbox::new_seeded("claude-module-ready");
     let title = "Unicode mandate: acci\u{f3}n \u{1f9ed} remains complete";
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         title,
         "--root",
@@ -243,7 +243,7 @@ fn claude_subagent_opening_is_fresh_complete_and_records_only_the_child() {
     assert_eq!(code, 0, "{parent}{stderr}");
     let parent: serde_json::Value = serde_json::from_str(&parent).unwrap();
     let title = "Fresh child mandate: acci\u{f3}n \u{1f9ed} stays complete";
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         title,
         "--root",
@@ -540,7 +540,7 @@ fn claude_module_unicode_overflow_rejects_before_custody_or_receipt() {
     ]);
     std::fs::create_dir_all(c.0.join(".claude/agents")).unwrap();
     std::fs::write(c.0.join(".claude/agents/reviewer.md"), "---\nname: reviewer\ndescription: Review the change.\nmodel: sonnet\n---\nInspect the requested files.\n").unwrap();
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Large mandate",
         "--root",
@@ -556,6 +556,7 @@ fn claude_module_unicode_overflow_rejects_before_custody_or_receipt() {
             let mut event: serde_json::Value = serde_json::from_str(line).unwrap();
             if event["payload"]["title"] == "Large mandate" {
                 event["payload"]["title"] = "\u{1f9ed}".repeat(15_001).into();
+                event["payload"]["said"] = "\u{1f9ed}".repeat(15_001).into();
             }
             event.to_string()
         })
@@ -648,7 +649,7 @@ fn broken_lane_location_rejects_the_codex_opening_with_control_json() {
 fn codex_opening_emits_complete_json_context_and_one_receipt() {
     let c = Sandbox::new_seeded("codex-context");
     let title = "Unicode mandate: acción 🧭 remains complete";
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         title,
         "--root",
@@ -742,7 +743,7 @@ fn codex_subagent_assert_rejected(stdout: &str) {
 fn codex_subagent_emits_the_complete_root_product_and_records_the_child_identity() {
     let c = Sandbox::new_seeded("codex-subagent-product");
     let title = "Complete Unicode mandate: acción β 界 🧭";
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         title,
         "--root",
@@ -978,7 +979,7 @@ fn codex_subagent_explicit_unknown_events_reject_without_effects() {
 #[test]
 fn codex_subagent_oversize_unicode_product_rejects_without_partial_context_or_effects() {
     let c = codex_subagent_custody_fixture("codex-subagent-oversize");
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Large child mandate",
         "--root",
@@ -994,6 +995,7 @@ fn codex_subagent_oversize_unicode_product_rejects_without_partial_context_or_ef
             let mut event: serde_json::Value = serde_json::from_str(line).unwrap();
             if event["payload"]["title"] == "Large child mandate" {
                 event["payload"]["title"] = "🧭".repeat(15_001).into();
+                event["payload"]["said"] = "🧭".repeat(15_001).into();
             }
             event.to_string()
         })
@@ -1120,7 +1122,7 @@ fn oversized_codex_opening_rejects_without_a_receipt_or_custody() {
     ]);
     std::fs::create_dir_all(c.0.join(".claude/agents")).unwrap();
     std::fs::write(c.0.join(".claude/agents/reviewer.md"), "---\nname: reviewer\ndescription: Review the change.\nmodel: sonnet\n---\nInspect the requested files.\n").unwrap();
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Large mandate",
         "--root",
@@ -1136,6 +1138,7 @@ fn oversized_codex_opening_rejects_without_a_receipt_or_custody() {
             let mut event: serde_json::Value = serde_json::from_str(line).unwrap();
             if event["payload"]["title"] == "Large mandate" {
                 event["payload"]["title"] = serde_json::Value::String("🧭".repeat(15_001));
+                event["payload"]["said"] = serde_json::Value::String("🧭".repeat(15_001));
             }
             event.to_string()
         })
@@ -1183,7 +1186,7 @@ fn custody_notice_overflow_does_not_record_an_opening() {
         "Preserve native agents automatically",
     ]);
     let title = "Transport boundary mandate";
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         title,
         "--root",
@@ -1203,6 +1206,7 @@ fn custody_notice_overflow_does_not_record_an_opening() {
             let mut event: serde_json::Value = serde_json::from_str(line).unwrap();
             if event["payload"]["title"] == title {
                 event["payload"]["title"] = replacement.clone().into();
+                event["payload"]["said"] = replacement.clone().into();
             }
             event.to_string()
         })
@@ -1841,7 +1845,7 @@ fn a_real_session_identifier_is_recorded_as_a_digest_and_not_refused() {
 /// The seven capture seams and their arguments, byte for byte. The head
 /// obligations and deferred tool loading are checked separately below.
 /// `capture_seams_lines_never_widen_past_76_columns` checks the emitted text.
-const CAPTURE_SEAMS_BLOCK: &str = "  new line of work     vivac_push  title, why, parent\n                       or root, when it continues nothing in the tree\n  a choice is settled  vivac_decide  title, reason, alternative\n                       yours or the person's\n  a norm is set        vivac_add  title, type: constraint, why: their words\n                       under the work at hand; root if they say it is global\n                       a constraint even when they call it a rule\n  you report findings  vivac_add  title, type: finding, why\n                       as you tell the person, one for each thing found\n                       born as a closed record; pending: true opens it\n  told \"not now\"       vivac_park  id, reason: their words\n                       nothing to park yet? vivac_add it, then park it\n  changed outside git  vivac_note  id, note: what changed, where\n                       CI, a tracker, the cloud: the tree is its only record\n                       never a finding, a choice or something left to do\n  the work is done     vivac_pop  outcome\n                       and again if that settles the node it returns to\n  a lane is finished   vivac lane finish  show the list; --yes <code> on yes\n";
+const CAPTURE_SEAMS_BLOCK: &str = "  new line of work     vivac_push  title, why, parent\n                       or root, when it continues nothing in the tree\n  a choice is settled  vivac_decide  title, reason, alternative\n                       yours or the person's\n  a norm is set        vivac_add  title, type: constraint, said\n                       said: their exact words, one message,\n                       verbatim, in their language\n                       under the work at hand; root if they say it is global\n                       a constraint even when they call it a rule\n  you report findings  vivac_add  title, type: finding, why\n                       as you tell the person, one for each thing found\n                       born as a closed record; pending: true opens it\n  told \"not now\"       vivac_park  id, reason: their words\n                       nothing to park yet? vivac_add it, then park it\n  changed outside git  vivac_note  id, note: what changed, where\n                       CI, a tracker, the cloud: the tree is its only record\n                       never a finding, a choice or something left to do\n  the work is done     vivac_pop  outcome\n                       and again if that settles the node it returns to\n  a lane is finished   vivac lane finish  show the list; --yes <code> on yes\n";
 
 /// The hook carries every seam and the complete head obligations. A focused
 /// opening explains how to continue work left by another session.
@@ -2802,7 +2806,7 @@ fn claude_fallback_rejects_invalid_input_in_silence_without_effects() {
 #[test]
 fn claude_fallback_that_does_not_fit_gives_the_notice_and_records_nothing() {
     let c = Sandbox::new_seeded("claude-fallback-large");
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Large mandate",
         "--root",
@@ -2820,6 +2824,7 @@ fn claude_fallback_that_does_not_fit_gives_the_notice_and_records_nothing() {
                 // 12 000 UTF-16 units in 24 000 bytes: inside the module's
                 // byte limit and past the fallback's unit limit.
                 event["payload"]["title"] = "\u{1f9ed}".repeat(6_000).into();
+                event["payload"]["said"] = "\u{1f9ed}".repeat(6_000).into();
             }
             event.to_string()
         })

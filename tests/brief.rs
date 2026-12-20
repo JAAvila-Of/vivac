@@ -16,7 +16,7 @@ fn populated(name: &str) -> Sandbox {
         "--why",
         "the old provider is shutting down",
     ]);
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "No dependencies under a copyleft licence",
         "--parent",
@@ -621,7 +621,7 @@ fn a_blocking_question_under_the_focus_appears_only_in_blocks() {
 #[test]
 fn no_focus_open_goals_skips_governance_kind() {
     let c = Sandbox::new_seeded("no-focus-sections");
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "No secrets in the tree",
         "--type",
@@ -630,7 +630,7 @@ fn no_focus_open_goals_skips_governance_kind() {
         "the security pillar",
     ]);
     c.ok(&["decide", "Keep it simple", "--reason", "fewer moving parts"]);
-    c.ok(&["add", "A root rule", "--type", "rule", "--why", "governs"]);
+    c.norm_ok(&["add", "A root rule", "--type", "rule", "--why", "governs"]);
     c.ok(&["add", "A goal to park", "--type", "goal", "--why", "later"]);
     c.ok(&["park", "4", "not ready yet"]);
     c.ok(&["add", "Second open goal", "--type", "goal", "--why", "next"]);
@@ -1539,7 +1539,7 @@ fn block_of(brief: &str, title: &str) -> String {
 fn review_tree(name: &str) -> Sandbox {
     let c = Sandbox::new_seeded(name);
     c.ok(&["push", "Ship the release", "--why", "seed"]);
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Never ship on a Friday",
         "--parent",
@@ -1931,7 +1931,7 @@ fn project_and_lineage_invariants(name: &str, with_lineage_one: bool) -> Sandbox
     let c = Sandbox::new_seeded(name);
     c.ok(&["push", "Root", "--why", "seed"]);
     c.ok(&["push", "Work", "--why", "the level under test"]);
-    c.ok(&[
+    c.norm_ok(&[
         "add",
         "Never log a token",
         "--parent",
@@ -1942,7 +1942,7 @@ fn project_and_lineage_invariants(name: &str, with_lineage_one: bool) -> Sandbox
         "it leaks",
     ]);
     if with_lineage_one {
-        c.ok(&[
+        c.norm_ok(&[
             "add",
             "Keep the adapter synchronous",
             "--parent",

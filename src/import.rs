@@ -319,6 +319,8 @@ pub fn import(ctx: &mut Ctx, args: &Args) -> R {
                 governs: vec![],
                 arms: vec![],
                 against: None,
+                said: None,
+                origin: None,
             },
             instant(&n.opened).expect("validated in the pre-pass above"),
         );

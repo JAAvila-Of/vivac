@@ -13,9 +13,9 @@
 //! keeping?" was called zero times, under a protocol declared mandatory.
 
 use crate::anchor::{self, Anchor};
-use crate::event::{Against, Arm, Body, Event, Flag, Kind, State, VivacKind};
+use crate::event::{Against, Arm, Body, Event, Flag, Kind, NormOrigin, State, VivacKind};
 use crate::failure::{Failure, R};
-use crate::model::{fold, Node, Tree, NOTES_SINCE_CHILD_EVERY};
+use crate::model::{fold, Node, Standing, Tree, NOTES_SINCE_CHILD_EVERY};
 use crate::outcome::{self, Outcome};
 use crate::params;
 use crate::store::Store;
@@ -1369,10 +1369,113 @@ fn arms_of(
         .into_iter()
         .map(|command| Arm {
             dir: normalized.clone(),
+            person: crate::session::person_at_terminal(via_mcp)
+                || crate::session::said_appears(&ctx.store.root, &command),
             command,
-            person: crate::session::person_at_terminal(via_mcp),
         })
         .collect())
+}
+
+/// The words a norm may quote must be words the person typed in this tree's
+/// recent sessions, as the prompt hook received them (`d4595`). Nothing is
+/// written when they are not, and the refusal says what to do instead.
+fn check_said(ctx: &Ctx, said: &str) -> Result<(), Failure> {
+    if crate::session::said_appears(&ctx.store.root, said) {
+        return Ok(());
+    }
+    Err(Failure::usage(
+        "  said is not in what the person typed in this tree's recent sessions.\n  \
+         Copy their words exactly, in their language, without joining two messages;\n  \
+         or leave said out and the norm is kept as a proposal.",
+    ))
+}
+
+/// What a node is born with as a norm (`d4595`). `said` is only for a
+/// constraint, rule or pillar, and only when the person typed it. Without it
+/// a norm is confirmed by a person at a terminal, and otherwise it is a
+/// proposal: kept, and handed over as data. Every other kind carries neither.
+fn authority_of(
+    ctx: &Ctx,
+    kind: Kind,
+    said: Option<String>,
+    via_mcp: bool,
+) -> Result<(Option<String>, Option<NormOrigin>), Failure> {
+    let norm = matches!(kind, Kind::Constraint | Kind::Rule | Kind::Pillar);
+    match said {
+        Some(_) if !norm => {
+            let flag = if via_mcp { "said" } else { "--said" };
+            Err(Failure::usage(format!(
+                "{flag} goes on a norm (constraint, rule or pillar), and this is {}",
+                kind.with_article()
+            )))
+        }
+        Some(said) => {
+            check_said(ctx, &said)?;
+            Ok((Some(said), Some(NormOrigin::Said)))
+        }
+        None if !norm => Ok((None, None)),
+        None if crate::session::person_at_terminal(via_mcp) => {
+            Ok((None, Some(NormOrigin::Terminal)))
+        }
+        None => Ok((None, Some(NormOrigin::Proposal))),
+    }
+}
+
+/// `attest <id>... [--said "<words>"]` -- a proposal confirmed, either with
+/// the person's words once they have said them, or, with none, by a person at
+/// a terminal (`d4595`). Appends one line for each and rewrites none, and
+/// writes all of them or none. Only a proposal can be confirmed: a norm
+/// already in force has nothing to confirm.
+pub fn attest(ctx: &mut Ctx, p: params::Attest) -> Result<Outcome, Failure> {
+    const TERMINAL_HINT: &str =
+        "\n  A person at a terminal can confirm it without said: vivac attest <id>";
+    let mut nodes: Vec<Node> = Vec::new();
+    for id in &p.ids {
+        let n = ctx.resolve(id)?.clone();
+        if n.standing() != Standing::Proposal {
+            return Err(Failure::usage(format!(
+                "{} is not a proposal: only a norm an agent wrote without the person's words can be confirmed.",
+                n.alias()
+            )));
+        }
+        if nodes.iter().any(|seen| seen.num == n.num) {
+            return Err(Failure::usage(format!("{} is named twice.", n.alias())));
+        }
+        nodes.push(n);
+    }
+    match &p.said {
+        Some(said) => {
+            if nodes.len() > 1 {
+                return Err(Failure::usage(
+                    "--said confirms one norm: it quotes words that were about one.",
+                ));
+            }
+            check_said(ctx, said).map_err(|e| match e {
+                Failure::Usage(m) => Failure::usage(format!("{m}{TERMINAL_HINT}")),
+                other => other,
+            })?;
+            guard_text(&[("said", said)])?;
+        }
+        None if crate::session::person_at_terminal(p.via_mcp) => {}
+        None => {
+            return Err(Failure::usage(format!(
+                "usage: vivac attest <id> --said \"<the person's exact words>\"{TERMINAL_HINT}"
+            )));
+        }
+    }
+    ctx.emit(
+        nodes
+            .iter()
+            .map(|n| Body::NodeAttested {
+                node: n.id.clone(),
+                said: p.said.clone(),
+            })
+            .collect(),
+    )?;
+    Ok(Outcome::Attested {
+        aliases: nodes.iter().map(Node::alias).collect(),
+        said: p.said,
+    })
 }
 
 /// Splits one `--against` entry on the **first** `:`: the id to its left,
@@ -1461,6 +1564,11 @@ struct Born<'a> {
     /// Already validated by `against_of`. Empty for every kind that is not
     /// a decision, since only a decision may carry one.
     against: Vec<Against>,
+    /// What a norm is born with (`authority_of`): the person's words it
+    /// quotes and where its authority came from. Both `None` for every kind
+    /// that is not a norm.
+    said: Option<String>,
+    origin: Option<NormOrigin>,
 }
 
 /// Creates a node. Returns the event, the alias number assigned, and
@@ -1478,6 +1586,7 @@ fn born(ctx: &Ctx, b: Born) -> Result<(Body, u64, String, bool), Failure> {
     fields.extend(b.governs.iter().map(|g| ("governs", g.as_str())));
     fields.extend(b.arms.iter().map(|a| ("arm", a.command.as_str())));
     fields.extend(b.against.iter().map(|a| ("against", a.why.as_str())));
+    fields.extend(b.said.iter().map(|s| ("said", s.as_str())));
     guard_text(&fields)?;
 
     let node = id::ulid();
@@ -1501,6 +1610,8 @@ fn born(ctx: &Ctx, b: Born) -> Result<(Body, u64, String, bool), Failure> {
             governs: b.governs,
             arms: b.arms,
             against,
+            said: b.said,
+            origin: b.origin,
         },
         num,
         node,
@@ -1538,6 +1649,8 @@ pub(crate) fn agent_revision(
             blocks: false,
             arms: vec![],
             against,
+            said: None,
+            origin: None,
         },
     )?;
     Ok((event, node))
@@ -1595,6 +1708,8 @@ pub fn push(ctx: &mut Ctx, p: params::Push) -> Result<Outcome, Failure> {
     };
     let arms = arms_of(ctx, p.arms, p.arm_dir, kind, p.via_mcp)?;
     let against = against_of(ctx, p.against, kind)?;
+    let (said, origin) = authority_of(ctx, kind, None, p.via_mcp)?;
+    let proposal = origin == Some(NormOrigin::Proposal);
     let (ev, num, node, no_against) = born(
         ctx,
         Born {
@@ -1607,6 +1722,8 @@ pub fn push(ctx: &mut Ctx, p: params::Push) -> Result<Outcome, Failure> {
             blocks: p.blocks,
             arms,
             against,
+            said,
+            origin,
         },
     )?;
     // What leaves the stack, and what joins it to reach the target's own
@@ -1696,6 +1813,7 @@ pub fn push(ctx: &mut Ctx, p: params::Push) -> Result<Outcome, Failure> {
         under: target.map(|t| t.alias()),
         superseded: superseded.map(|v| outcome::SupersededNode { alias: v.alias() }),
         norms: norms_of_new_spine(&ctx.tree, &spine_before),
+        proposal,
     })
 }
 
@@ -1724,14 +1842,14 @@ pub(crate) fn norms_closing_with(tree: &Tree, nums: &[u64]) -> Vec<outcome::Norm
     let mut found: Vec<&Node> = nums
         .iter()
         .flat_map(|&num| tree.children(num))
-        .filter(|n| n.kind == Kind::Constraint && n.state.is_open())
+        .filter(|n| n.kind == Kind::Constraint && n.state.is_open() && n.in_force())
         .collect();
     found.sort_by_key(|n| n.num);
     found
         .into_iter()
         .map(|n| outcome::NormRow {
             alias: n.alias(),
-            title: n.title(tree).to_string(),
+            title: n.norm_text(tree),
         })
         .collect()
 }
@@ -1754,7 +1872,7 @@ fn norms_of_new_spine(tree: &Tree, before: &HashSet<u64>) -> Vec<outcome::NormRo
         .filter(|n| n.parent.is_some_and(|p| joined.contains(&p)))
         .map(|n| outcome::NormRow {
             alias: n.alias(),
-            title: n.title(tree).to_string(),
+            title: n.norm_text(tree),
         })
         .collect()
 }
@@ -2158,6 +2276,8 @@ pub fn add(ctx: &mut Ctx, p: params::Add) -> Result<Outcome, Failure> {
     }
     let arms = arms_of(ctx, p.arms, p.arm_dir, kind, p.via_mcp)?;
     let against = against_of(ctx, p.against, kind)?;
+    let (said, origin) = authority_of(ctx, kind, p.said, p.via_mcp)?;
+    let proposal = origin == Some(NormOrigin::Proposal);
     let (ev, num, id, no_against) = born(
         ctx,
         Born {
@@ -2170,6 +2290,8 @@ pub fn add(ctx: &mut Ctx, p: params::Add) -> Result<Outcome, Failure> {
             blocks: p.blocks,
             arms,
             against,
+            said,
+            origin,
         },
     )?;
     // A finding that asks nothing is a record: it is born closed, in the
@@ -2210,6 +2332,7 @@ pub fn add(ctx: &mut Ctx, p: params::Add) -> Result<Outcome, Failure> {
         blocks: p.blocks,
         no_against,
         superseded: superseded.map(|v| outcome::SupersededNode { alias: v.alias() }),
+        proposal,
     })
 }
 
@@ -2574,7 +2697,8 @@ pub fn arm(ctx: &mut Ctx, p: params::Arm) -> Result<Outcome, Failure> {
         .into_iter()
         .find(|(d, c, _)| *d == dir.as_str() && *c == p.command.as_str());
     let has = existing.is_some();
-    let person = crate::session::person_at_terminal(p.via_mcp);
+    let person = crate::session::person_at_terminal(p.via_mcp)
+        || crate::session::said_appears(&ctx.store.root, &p.command);
     let is_review = !p.off && person && existing.is_some_and(|(_, _, reviewed)| !reviewed);
     if p.off && !has {
         return Err(Failure::usage(format!(
@@ -2668,6 +2792,8 @@ pub fn decide(ctx: &mut Ctx, p: params::Decide) -> Result<Outcome, Failure> {
             blocks: p.blocks,
             arms: vec![],
             against,
+            said: None,
+            origin: None,
         },
     )?;
 
@@ -3402,6 +3528,8 @@ mod tests {
                 governs: vec![],
                 arms: vec![],
                 against: None,
+                said: None,
+                origin: None,
             },
         }
     }

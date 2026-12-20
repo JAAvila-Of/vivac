@@ -285,6 +285,10 @@ pub enum Outcome {
         /// The norms of the branch this push moved into. Absent when none.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         norms: Vec<NormRow>,
+        /// A norm kept as a proposal because no words of the person's came
+        /// with it (`d4595`).
+        #[serde(skip_serializing_if = "is_false")]
+        proposal: bool,
     },
     Popped {
         closed: Closed,
@@ -320,6 +324,10 @@ pub enum Outcome {
         /// `d994`: the governing node this one replaced. Always present;
         /// `null` when it replaced none, as `Decided` has it.
         superseded: Option<SupersededNode>,
+        /// A norm kept as a proposal because no words of the person's came
+        /// with it (`d4595`).
+        #[serde(skip_serializing_if = "is_false")]
+        proposal: bool,
     },
     /// A finding that asked nothing, born closed.
     Recorded {
@@ -380,6 +388,12 @@ pub enum Outcome {
         dir: String,
         arm: String,
         change: ArmChange,
+    },
+    /// Norms confirmed (`d4595`): with the person's words, or, with
+    /// none, by a person at a terminal.
+    Attested {
+        aliases: Vec<String>,
+        said: Option<String>,
     },
     Decided {
         alias: String,
@@ -638,6 +652,19 @@ pub fn to_tools_text(o: &Outcome) -> String {
     text_in(o, Form::Tools)
 }
 
+/// The one line that says a norm was kept as a proposal, and how it is
+/// confirmed (`d4595`).
+fn proposal_line(alias: &str, form: Form) -> String {
+    match form {
+        Form::Cli => format!(
+            "  {alias}  kept as a proposal: it has no said. Once the person says it, confirm it: vivac attest {alias} --said \"<their words>\""
+        ),
+        Form::Tools => format!(
+            "  {alias}  kept as a proposal: it has no said. Once the person says it, confirm it with vivac_attest (id {alias}, said: their exact words)"
+        ),
+    }
+}
+
 fn text_in(o: &Outcome, form: Form) -> String {
     let mut lines: Vec<String> = Vec::new();
     match o {
@@ -652,8 +679,12 @@ fn text_in(o: &Outcome, form: Form) -> String {
             under,
             superseded,
             norms,
+            proposal,
         } => {
             lines.push(format!("  {alias}  {title}"));
+            if *proposal {
+                lines.push(proposal_line(alias, form));
+            }
             if let Some(s) = superseded {
                 lines.push(format!("        {} becomes superseded", s.alias));
             }
@@ -753,12 +784,16 @@ fn text_in(o: &Outcome, form: Form) -> String {
             blocks,
             no_against,
             superseded,
+            proposal,
         } => {
             let where_at = match parent {
                 Some(p) => format!(" under {}", p.alias),
                 None => " (root)".to_string(),
             };
             lines.push(format!("  {alias}  {title}{where_at}"));
+            if *proposal {
+                lines.push(proposal_line(alias, form));
+            }
             if let Some(s) = superseded {
                 lines.push(format!("        {} becomes superseded", s.alias));
             }
@@ -914,6 +949,17 @@ fn text_in(o: &Outcome, form: Form) -> String {
                 lines.push(format!("  {alias}  reviewed, armed in {dir}/: {arm}"))
             }
         },
+        Outcome::Attested { aliases, said } => {
+            for alias in aliases {
+                match said {
+                    Some(said) => {
+                        lines.push(format!("  {alias}  confirmed with the person's words"));
+                        lines.push(format!("        \u{ab}{said}\u{bb}"));
+                    }
+                    None => lines.push(format!("  {alias}  confirmed by a person at a terminal")),
+                }
+            }
+        }
         Outcome::Decided {
             alias,
             title,
