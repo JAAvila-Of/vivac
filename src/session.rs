@@ -362,7 +362,15 @@ pub fn start(ctx: &mut crate::ops::Ctx, a: &Args, project: &str) -> R {
     // Code's own hook reference says plain-text stdout on `SessionStart`
     // becomes context the agent can see and act on (`f403`, `f404`), so there
     // is no envelope to build and no format only this one hook understands.
-    let text = crate::brief::to_text(&ctx.tree, &ctx.store.root, &ctx.lane_dir, a, project, true)?;
+    let text = crate::brief::to_text(
+        &ctx.tree,
+        &ctx.store.root,
+        &ctx.lane_dir,
+        a,
+        project,
+        true,
+        true,
+    )?;
     print!("{text}");
     reconciliation(&ctx.lane_dir);
     if let Some(notice) = collision_notice(
@@ -627,8 +635,15 @@ fn prepare_opening(
             return Err(Failure::Model("Cannot prepare complete opening context: the tree contains unreadable event lines. Run vivac check to inspect the store; restore a readable log before relying on opening context.".to_string()));
         }
         let seen = ctx.seen;
-        let mut text =
-            crate::brief::to_text(&ctx.tree, &ctx.store.root, &ctx.lane_dir, a, project, true)?;
+        let mut text = crate::brief::to_text(
+            &ctx.tree,
+            &ctx.store.root,
+            &ctx.lane_dir,
+            a,
+            project,
+            true,
+            true,
+        )?;
         if text.len() > opening::CONTEXT_BYTES {
             return Ok(None);
         }

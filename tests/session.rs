@@ -227,7 +227,10 @@ fn claude_module_opening_is_complete_and_byte_bounded() {
     assert_eq!(response["protocol"], "vivac.claude.opening.v1");
     assert_eq!(response["status"], "ready");
     let context = response["context"].as_str().unwrap();
-    assert_eq!(context, expected);
+    assert_eq!(
+        common::mask_frame_id(context),
+        common::mask_frame_id(&expected)
+    );
     assert!(context.contains(title));
     assert!(context.contains("WRITE AT THESE SEAMS"));
     assert!(context.len() <= 60_000);
@@ -263,9 +266,12 @@ fn claude_subagent_opening_is_fresh_complete_and_records_only_the_child() {
     assert_eq!(code, 0, "{stdout}{stderr}");
     assert!(stderr.is_empty(), "{stderr}");
     let response: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(response["protocol"], "vivac.claude.opening.v1");
+    assert_eq!(response["status"], "ready");
+    assert_eq!(response.as_object().unwrap().len(), 3, "{response}");
     assert_eq!(
-        response,
-        serde_json::json!({"protocol":"vivac.claude.opening.v1", "status":"ready", "context":expected})
+        common::mask_frame_id(response["context"].as_str().unwrap()),
+        common::mask_frame_id(&expected)
     );
     let context = response["context"].as_str().unwrap();
     assert!(context.contains(title));
@@ -677,7 +683,11 @@ fn codex_opening_emits_complete_json_context_and_one_receipt() {
         .unwrap();
     assert!(context.contains(title), "{context}");
     assert!(context.contains("WRITE AT THESE SEAMS"), "{context}");
-    assert_eq!(context, expected, "the transport changed the opening text");
+    assert_eq!(
+        common::mask_frame_id(context),
+        common::mask_frame_id(&expected),
+        "the transport changed the opening text"
+    );
     assert!(context.len() <= 60_000);
     assert_eq!(
         c.log().matches("session.started").count(),
@@ -725,7 +735,10 @@ fn bounded_opening_imports_automatic_custody_and_records_one_stable_snapshot() {
     let (expected, code) = c.run_stdin(&["session", "start", "--hook"], "{}");
     assert_eq!(code, 0);
     let expected = expected.replace("changes applied false;", "changes applied true;");
-    assert_eq!(context, expected);
+    assert_eq!(
+        common::mask_frame_id(context),
+        common::mask_frame_id(&expected)
+    );
 }
 
 fn codex_subagent_assert_rejected(stdout: &str) {
@@ -778,11 +791,13 @@ fn codex_subagent_emits_the_complete_root_product_and_records_the_child_identity
         .as_str()
         .unwrap();
     assert_eq!(
-        context.as_bytes(),
-        root["hookSpecificOutput"]["additionalContext"]
-            .as_str()
-            .unwrap()
-            .as_bytes()
+        common::mask_frame_id(context).as_bytes(),
+        common::mask_frame_id(
+            root["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .unwrap()
+        )
+        .as_bytes()
     );
     assert!(context.contains(title));
     assert!(context.contains("WRITE AT THESE SEAMS"));
@@ -2703,8 +2718,12 @@ fn claude_fallback_opens_a_session_without_a_valid_receipt_and_marks_it_delivere
             "SessionStart"
         );
         assert_eq!(
-            response["hookSpecificOutput"]["additionalContext"],
-            expected
+            common::mask_frame_id(
+                response["hookSpecificOutput"]["additionalContext"]
+                    .as_str()
+                    .unwrap()
+            ),
+            common::mask_frame_id(&expected)
         );
         assert_eq!(response.as_object().unwrap().len(), 1);
         assert!(!stdout.contains(&session));
@@ -2753,8 +2772,12 @@ fn claude_fallback_opens_a_subagent_and_records_only_the_child() {
         "SubagentStart"
     );
     assert_eq!(
-        response["hookSpecificOutput"]["additionalContext"],
-        expected
+        common::mask_frame_id(
+            response["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .unwrap()
+        ),
+        common::mask_frame_id(&expected)
     );
     assert_eq!(c.log().matches("session.started").count(), before + 1);
     assert!(c.log().contains("subagent"));

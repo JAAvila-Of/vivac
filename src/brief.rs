@@ -43,16 +43,31 @@ struct Section {
     /// shows it whole. Empty for a fixed section, which is never trimmed.
     name: &'static str,
     command: &'static str,
+    /// Whether the lines are text of the tree that is not a norm in force,
+    /// and so go inside the data frame (`d4610`). The header, the norms in
+    /// force and vivac's own fixed words are not.
+    data: bool,
 }
 
 impl Section {
+    /// A section the budget never trims. It is **not** data: vivac's own
+    /// words. Mark one that carries the tree's text with [`Self::with_data`].
     fn fixed(lines: Vec<String>) -> Section {
         Section {
             lines,
             truncable: false,
             name: "",
             command: "",
+            data: false,
         }
+    }
+    fn with_data(mut self) -> Section {
+        self.data = true;
+        self
+    }
+    fn with_norms(mut self) -> Section {
+        self.data = false;
+        self
     }
     /// A section the budget may drop. It carries its own name and the command
     /// that shows it entire, because a trim that does not say where to read
@@ -63,6 +78,7 @@ impl Section {
             truncable: true,
             name,
             command,
+            data: true,
         }
     }
 }
@@ -235,24 +251,17 @@ pub(crate) fn norms_by_branch<'a>(
         .collect()
 }
 
-/// The longest title a norm row carries for the norm and for the work it
-/// hangs from, so a row stays on one line.
+/// The longest title a norm row carries, so a row stays on one line.
 const NORM_TITLE_WIDTH: usize = 60;
-const NORM_PARENT_WIDTH: usize = 32;
 
-/// One row of norms delivered outside the brief: the norm and the work it
-/// hangs from.
+/// One row of norms delivered outside the brief: the norm and the alias of
+/// the work it hangs from. The work's own title is not carried: it is text
+/// of the tree, and these rows go out with no frame around them (`d4610`).
 pub(crate) fn norm_row(tree: &Tree, norm: &Node) -> String {
     let under = norm
         .parent
         .and_then(|p| tree.node_by_num(p))
-        .map(|p| {
-            format!(
-                "   (under {} {})",
-                p.alias(),
-                clip(p.title(tree), NORM_PARENT_WIDTH)
-            )
-        })
+        .map(|p| format!("   (under {})", p.alias()))
         .unwrap_or_default();
     format!(
         "  {:<6} {}{under}",
@@ -618,7 +627,15 @@ pub fn finished_line(date: &str) -> String {
 }
 
 pub fn brief(a: &Tree, root: &Path, lane_dir: &Path, args: &Args, project: &str) -> R {
-    let text = to_text(a, root, lane_dir, args, project, false)?;
+    let text = to_text(
+        a,
+        root,
+        lane_dir,
+        args,
+        project,
+        false,
+        crate::frame::stdout_is_framed(),
+    )?;
     print!("{}", style_text(&text));
     Ok(())
 }
@@ -1509,6 +1526,10 @@ fn capture_seams_block(has_focus: bool) -> Vec<String> {
 /// a person reading `vivac brief` learns nothing from instructions for the
 /// session agent. Both blocks belong here, appended once, rather than being
 /// built twice by callers that would have to agree on them by hand.
+///
+/// `in_frame` is separate from `for_hook` because the two vary on their own:
+/// the MCP tool is in a frame and takes no guidance, and `vivac brief` on a
+/// terminal takes neither (`d4610`).
 pub fn to_text(
     a: &Tree,
     root: &Path,
@@ -1516,6 +1537,7 @@ pub fn to_text(
     args: &Args,
     project: &str,
     for_hook: bool,
+    in_frame: bool,
 ) -> Result<String, crate::failure::Failure> {
     let today = args.opt("now").unwrap_or("").to_string();
     let today = if today.is_empty() {
@@ -1567,7 +1589,7 @@ pub fn to_text(
     // moved, three candidates at most, one `to resume` (`t427`).
     let branch_moved = branch_moved_block(a, lane_dir);
     if !branch_moved.is_empty() {
-        s.push(Section::fixed(branch_moved));
+        s.push(Section::fixed(branch_moved).with_data());
     }
     // `t429`'s second fix: repeated numbers are named, never hidden. One
     // line, bounded, and only when there are any.
@@ -1596,10 +1618,13 @@ pub fn to_text(
             String::new(),
         ]));
     }
-    s.push(Section::fixed(match focus {
-        Some(_) => spine(a, &lineage, &date),
-        None => no_focus_block(a),
-    }));
+    s.push(
+        Section::fixed(match focus {
+            Some(_) => spine(a, &lineage, &date),
+            None => no_focus_block(a),
+        })
+        .with_data(),
+    );
 
     // Governance belongs to this tree, independently of the focus or path.
     // Mandates are fixed: neither a row cap nor the token budget may hide one.
@@ -1696,11 +1721,14 @@ pub fn to_text(
         ));
     }
     s.push(Section::fixed(heading("INVARIANTS", project_rows)));
-    s.push(Section::loose_with(
-        heading("INVARIANTS OF THIS WORK", invariant_rows(&by_path)),
-        "INVARIANTS OF THIS WORK",
-        "vivac rules",
-    ));
+    s.push(
+        Section::loose_with(
+            heading("INVARIANTS OF THIS WORK", invariant_rows(&by_path)),
+            "INVARIANTS OF THIS WORK",
+            "vivac rules",
+        )
+        .with_norms(),
+    );
 
     // 4b. What agents wrote as norms without the person's words (`d4595`):
     //     data, not norms. Newest first, a few of them, and only while they
@@ -1730,7 +1758,7 @@ pub fn to_text(
         .iter()
         .map(|n| format!("  {:<6} {}", n.alias(), n.title(a)))
         .collect();
-    s.push(Section::fixed(heading("BLOCKS", questions)));
+    s.push(Section::fixed(heading("BLOCKS", questions)).with_data());
 
     // 6. Flags on the path, or one hop off it.
     let mut flagged: Vec<&Node> = a
@@ -2088,7 +2116,7 @@ pub fn to_text(
         guidance.push(Section::fixed(capture_seams_block(focus.is_some())));
     }
 
-    emit(s, guidance, budget, a)
+    emit(s, guidance, budget, a, in_frame)
 }
 
 /// Clears truncatable sections from the bottom up until `s` fits in
@@ -2125,22 +2153,32 @@ fn trim(s: &mut [Section], budget: usize) -> Vec<usize> {
 /// pruning, not that the brief should lie by silent omission.
 ///
 /// `guidance` is appended after the trimming and is not part of the count:
-/// neither the budget nor the footer's token figure see it.
+/// neither the budget nor the footer's token figure see it. The frame and
+/// its notice, which `in_frame` asks for, are not part of the count either.
 fn emit(
     mut s: Vec<Section>,
     guidance: Vec<Section>,
     budget: usize,
     a: &Tree,
+    in_frame: bool,
 ) -> Result<String, crate::failure::Failure> {
     let requested = tokens_of(&s);
     let cleared = trim(&mut s, budget);
     let spent = tokens_of(&s);
 
+    let mut parts: Vec<(bool, String)> = s
+        .iter()
+        .chain(guidance.iter())
+        .map(|x| {
+            let mut text = String::new();
+            for l in &x.lines {
+                text.push_str(l);
+                text.push('\n');
+            }
+            (in_frame && x.data, text)
+        })
+        .collect();
     let mut o = String::new();
-    for l in s.iter().chain(guidance.iter()).flat_map(|x| x.lines.iter()) {
-        o.push_str(l);
-        o.push('\n');
-    }
     let parked_nodes = a
         .nodes_iter()
         .filter(|n| n.state == State::Suspended)
@@ -2178,7 +2216,9 @@ fn emit(
             ));
         }
     }
-    Ok(o)
+    parts.push((false, o));
+    let parts: Vec<(bool, &str)> = parts.iter().map(|(d, t)| (*d, t.as_str())).collect();
+    Ok(crate::frame::render(&parts))
 }
 
 #[cfg(test)]

@@ -80,7 +80,7 @@ pub fn finish(root: &Path, located: &Located, a: &Args) -> Result<i32, Failure> 
     let Some(given) = given else {
         let selection = choose(&ctx, &lane, &keep)?;
         let code = select::code(&lane, &ctx.tree, &selection);
-        print_list(&ctx.tree, &word, &selection, &losses, false);
+        crate::output::data(|| print_list(&ctx.tree, &word, &selection, &losses, false));
         if !selection.close.is_empty() {
             outln!("  To keep one open:  vivac lane finish {word} --keep <id>");
         }
@@ -101,7 +101,7 @@ pub fn finish(root: &Path, located: &Located, a: &Args) -> Result<i32, Failure> 
     let code = select::code(&lane, &ctx.tree, &selection);
     if code != given {
         outln!("  That is not the code of what lane {word} would close now. The list now:");
-        print_list(&ctx.tree, &word, &selection, &losses, false);
+        crate::output::data(|| print_list(&ctx.tree, &word, &selection, &losses, false));
         outln!("  To finish it:  {again} --yes {code}");
         outln!("  Nothing was closed.");
         return Ok(1);

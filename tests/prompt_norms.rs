@@ -64,11 +64,11 @@ fn naming_a_task_brings_the_norms_of_its_branch() {
         "{out}"
     );
     assert!(
-        out.contains("  c6     «Norm of B, a norm of this work»   (under t5 Branch B)\n"),
+        out.contains("  c6     «Norm of B, a norm of this work»   (under t5)\n"),
         "{out}"
     );
     assert!(
-        out.contains("  c7     «Norm of other goal»   (under g4 Other goal)\n"),
+        out.contains("  c7     «Norm of other goal»   (under g4)\n"),
         "{out}"
     );
     assert!(!out.contains("Norm of A"), "{out}");

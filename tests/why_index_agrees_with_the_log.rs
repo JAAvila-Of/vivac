@@ -67,15 +67,15 @@ fn deleting_the_index_does_not_change_why_with_nodes_born_in_different_lanes() {
     let index_path = c.0.join(".vivac").join("index");
     assert!(index_path.exists(), "no index to delete");
 
-    let main_before = c.ok(&["why", "1"]);
+    let main_before = common::mask_frame_id(&c.ok(&["why", "1"]));
     let main_json_before = c.ok(&["why", "1", "--json"]);
-    let second_before = c.ok(&["why", "2"]);
+    let second_before = common::mask_frame_id(&c.ok(&["why", "2"]));
     let second_json_before = c.ok(&["why", "2", "--json"]);
 
     std::fs::remove_file(&index_path).unwrap();
 
-    assert_eq!(main_before, c.ok(&["why", "1"]));
+    assert_eq!(main_before, common::mask_frame_id(&c.ok(&["why", "1"])));
     assert_eq!(main_json_before, c.ok(&["why", "1", "--json"]));
-    assert_eq!(second_before, c.ok(&["why", "2"]));
+    assert_eq!(second_before, common::mask_frame_id(&c.ok(&["why", "2"])));
     assert_eq!(second_json_before, c.ok(&["why", "2", "--json"]));
 }

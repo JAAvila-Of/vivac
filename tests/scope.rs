@@ -111,7 +111,7 @@ fn under<'a>(brief: &'a str, title: &str) -> Vec<&'a str> {
         Some(at) => brief
             .lines()
             .skip(at + 1)
-            .take_while(|l| !l.is_empty())
+            .take_while(|l| !l.is_empty() && !common::is_frame_line(l))
             .collect(),
     }
 }

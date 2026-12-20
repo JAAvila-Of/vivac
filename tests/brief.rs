@@ -92,7 +92,7 @@ fn determinism() {
     let c = populated("det");
     let a = c.ok(&["brief", "--now", "2026-09-15T10:00:00Z"]);
     let b = c.ok(&["brief", "--now", "2026-09-15T10:00:00Z"]);
-    assert_eq!(a, b);
+    assert_eq!(common::mask_frame_id(&a), common::mask_frame_id(&b));
     assert!(a.contains("2026-09-15"), "--now overrides the clock:\n{a}");
 }
 
@@ -774,7 +774,9 @@ fn last_vivac_block(out: &str) -> Vec<&str> {
             break;
         }
     }
-    lines.take_while(|l| !l.trim().is_empty()).collect()
+    lines
+        .take_while(|l| !l.trim().is_empty() && !common::is_frame_line(l))
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -1205,7 +1207,11 @@ fn a_tree_with_a_single_lane_and_no_repositories_prints_exactly_what_it_did() {
         "a tree with no declared repositories must not gain this section:\n{a}"
     );
     let b = c.ok(&["brief", "--now", "2026-09-17T10:00:00Z"]);
-    assert_eq!(a, b, "same log, same bytes (`MODEL.md` §2 principle 5)");
+    assert_eq!(
+        common::mask_frame_id(&a),
+        common::mask_frame_id(&b),
+        "same log, same bytes (`MODEL.md` §2 principle 5)"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1964,7 +1970,7 @@ fn under<'a>(brief: &'a str, title: &str) -> Vec<&'a str> {
         Some(at) => brief
             .lines()
             .skip(at + 1)
-            .take_while(|l| !l.is_empty())
+            .take_while(|l| !l.is_empty() && !common::is_frame_line(l))
             .collect(),
     }
 }
