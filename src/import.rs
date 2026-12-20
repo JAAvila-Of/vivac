@@ -209,11 +209,19 @@ pub fn import(ctx: &mut Ctx, args: &Args) -> R {
             ("outcome", &n.outcome),
             ("note", &n.note),
         ];
-        if let Some(mut h) = redact::check_fields(&fields) {
+        let refs: Vec<(&str, &str)> = n.refs.iter().map(|r| ("ref", r.as_str())).collect();
+        let found = redact::check_fields(&fields)
+            .or_else(|| crate::session::read_secret_in(&ctx.store.root, &fields));
+        if let Some(mut h) = found {
             h.field = format!("node #{} ({})", n.id, h.field);
             return Err(Failure::Redaction(Box::new(h)));
         }
-        if let Some(mut h) = n.refs.iter().find_map(|r| redact::check_field("ref", r)) {
+        let found = n
+            .refs
+            .iter()
+            .find_map(|r| redact::check_field("ref", r))
+            .or_else(|| crate::session::read_secret_in(&ctx.store.root, &refs));
+        if let Some(mut h) = found {
             h.field = format!("node #{} (ref)", n.id);
             return Err(Failure::Redaction(Box::new(h)));
         }

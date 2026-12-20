@@ -37,8 +37,9 @@
 //! inside Codex. The closing summary names both.
 
 use super::claude_code::{
-    append_hook, hook_state, not_object_conflict, read_json, remove_hook, skill_fingerprint_intact,
-    skill_state, skill_text, unreadable_conflict, HookState, JsonFile, SkillState,
+    append_hook, hook_state, not_object_conflict, read_json, remove_hook,
+    remove_previous_tool_hook, skill_fingerprint_intact, skill_state, skill_text, tool_hook_state,
+    unreadable_conflict, HookState, JsonFile, SkillState,
 };
 use super::json::{self, Value};
 use super::tree;
@@ -58,8 +59,12 @@ const SESSION_START_COMMAND: &str = "vivac session start --hook --context codex"
 const SESSION_END_COMMAND: &str = "vivac session end --hook";
 const SESSION_PROMPT_COMMAND: &str = "vivac session prompt --hook";
 const SESSION_TOOL_COMMAND: &str = "vivac session tool --hook";
-/// The one tool of Codex that names the files it edits, in a field of its own.
-pub(super) const TOOL_MATCHER: &str = "apply_patch";
+/// The tool of Codex that names the files it edits in a field of its own, and
+/// its shell, which can read a file by any name.
+pub(super) const TOOL_MATCHER: &str = "apply_patch|Bash";
+/// The matcher values an earlier setup wrote for the same hook. An entry that holds
+/// one of them is setup's own and is replaced.
+pub(super) const PREVIOUS_TOOL_MATCHERS: [&str; 1] = ["apply_patch"];
 const SESSION_START_MATCHER: &str = "startup|resume|clear|compact";
 
 /// `d654`: written whole, between the two marker comments a later `--undo`
@@ -605,7 +610,7 @@ impl HookPlan {
             start_upgrade,
             stop: hook_state(root, "Stop", "end", SESSION_END_COMMAND),
             prompt: hook_state(root, "UserPromptSubmit", "prompt", SESSION_PROMPT_COMMAND),
-            tool: hook_state(root, "PreToolUse", "tool", SESSION_TOOL_COMMAND),
+            tool: tool_hook_state(root, SESSION_TOOL_COMMAND, &PREVIOUS_TOOL_MATCHERS),
             subagent_missing: matches!(subagent, HookState::Missing),
         })
     }
@@ -656,6 +661,7 @@ impl HookPlan {
             );
         }
         if self.tool_missing() {
+            remove_previous_tool_hook(&mut merged, SESSION_TOOL_COMMAND, &PREVIOUS_TOOL_MATCHERS);
             append_hook(
                 &mut merged,
                 "PreToolUse",
@@ -673,6 +679,7 @@ impl HookPlan {
         if self.start_upgrade {
             configure_opening(&mut before, "SessionStart", false);
         }
+        remove_previous_tool_hook(&mut before, SESSION_TOOL_COMMAND, &PREVIOUS_TOOL_MATCHERS);
         before
     }
 }

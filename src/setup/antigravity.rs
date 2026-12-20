@@ -48,26 +48,52 @@ const SESSION_START_COMMAND: &str = "vivac session start --hook --context antigr
 const SESSION_PROMPT_COMMAND: &str = "vivac session prompt --hook --context antigravity";
 const SESSION_END_COMMAND: &str = "vivac session end --hook --context antigravity";
 
-/// The three events of the group, each with the command it runs.
+/// The three events of the group that are written flat, each with the command
+/// it runs.
 pub(super) const EVENTS: [(&str, &str); 3] = [
     ("SessionStart", SESSION_START_COMMAND),
     ("PreInvocation", SESSION_PROMPT_COMMAND),
     ("Stop", SESSION_END_COMMAND),
 ];
 
-fn our_group() -> Value {
+/// The fourth event, which Antigravity only fires from an entry with a
+/// matcher: its entries are groups of hooks, not hooks (`d4605`).
+pub(super) const TOOL_EVENT: &str = "PreToolUse";
+pub(super) const TOOL_COMMAND: &str = "vivac session tool --hook --context antigravity";
+/// The tool that reads a file, and the one that runs a command, which can read
+/// a file by any name.
+pub(super) const TOOL_MATCHER: &str = "read_file|run_command";
+
+fn flat_entry(command: &str) -> Value {
+    Value::object(vec![
+        ("type", Value::str("command")),
+        ("command", Value::str(command)),
+        ("timeout", Value::Number(HOOK_TIMEOUT.into())),
+    ])
+}
+
+/// The group an earlier setup wrote: the three flat events, with no tool hook.
+fn previous_group() -> Value {
     let mut group = vec![("enabled", Value::Bool(true))];
     for (event, command) in EVENTS {
-        group.push((
-            event,
-            Value::Array(vec![Value::object(vec![
-                ("type", Value::str("command")),
-                ("command", Value::str(command)),
-                ("timeout", Value::Number(HOOK_TIMEOUT.into())),
-            ])]),
-        ));
+        group.push((event, Value::Array(vec![flat_entry(command)])));
     }
     Value::object(group)
+}
+
+fn our_group() -> Value {
+    let mut group = match previous_group() {
+        Value::Object(fields) => fields,
+        _ => unreachable!("a group is an object"),
+    };
+    group.push((
+        TOOL_EVENT.to_string(),
+        Value::Array(vec![Value::object(vec![
+            ("matcher", Value::str(TOOL_MATCHER)),
+            ("hooks", Value::Array(vec![flat_entry(TOOL_COMMAND)])),
+        ])]),
+    ));
+    Value::Object(group)
 }
 
 /// What a project's server runs, and what every earlier vivac wrote at the
@@ -161,6 +187,9 @@ fn same(a: &Value, b: &Value) -> bool {
 enum GroupState {
     Missing,
     Ours,
+    /// The group an earlier setup wrote, which has no tool hook. Setup's own,
+    /// so it is replaced rather than refused.
+    Previous,
     /// A group called `vivac` that holds anything else.
     Foreign,
 }
@@ -169,6 +198,7 @@ fn group_state(root: &Value) -> GroupState {
     match root.get(GROUP) {
         None => GroupState::Missing,
         Some(group) if same(group, &our_group()) => GroupState::Ours,
+        Some(group) if same(group, &previous_group()) => GroupState::Previous,
         Some(_) => GroupState::Foreign,
     }
 }
@@ -179,7 +209,7 @@ pub(super) fn installed(here: &Path) -> bool {
     let hooks = read_json(&paths(here, &PROJECT).hooks);
     hooks
         .value
-        .is_some_and(|root| matches!(group_state(&root), GroupState::Ours))
+        .is_some_and(|root| matches!(group_state(&root), GroupState::Ours | GroupState::Previous))
 }
 
 /// `root` without the group setup wrote.
@@ -643,6 +673,10 @@ impl Inspection {
         matches!(self.group, GroupState::Missing)
     }
 
+    fn group_previous(&self) -> bool {
+        matches!(self.group, GroupState::Previous)
+    }
+
     fn skill_missing_or_replaceable(&self) -> bool {
         matches!(
             self.skill_file_state,
@@ -659,6 +693,7 @@ impl Inspection {
             && !self.mcp_missing()
             && !self.mcp_stale()
             && !self.group_missing()
+            && !self.group_previous()
             && !self.skill_missing_or_replaceable()
             && !self.agents_skill.needs_write()
             && !self.artifacts_skill.needs_write()
@@ -691,19 +726,29 @@ impl Inspection {
                 item
             }
         };
-        let mut hooks_item = PlanItem::new(
-            verb(self.hooks.exists, group_missing),
-            place.hooks,
-            if group_missing {
-                "the \"vivac\" hook group"
-            } else {
-                "already has the \"vivac\" hook group"
-            },
-        );
+        let mut hooks_item = if self.group_previous() {
+            PlanItem::new(
+                "update",
+                place.hooks,
+                "the \"vivac\" hook group an earlier vivac wrote, with the tool hook",
+            )
+            .with_sub(TOOL_EVENT, TOOL_COMMAND)
+        } else {
+            PlanItem::new(
+                verb(self.hooks.exists, group_missing),
+                place.hooks,
+                if group_missing {
+                    "the \"vivac\" hook group"
+                } else {
+                    "already has the \"vivac\" hook group"
+                },
+            )
+        };
         if group_missing {
             for (event, command) in EVENTS {
                 hooks_item = hooks_item.with_sub(event, command);
             }
+            hooks_item = hooks_item.with_sub(TOOL_EVENT, TOOL_COMMAND);
         }
         let mut items = vec![
             mcp_item,
@@ -753,7 +798,7 @@ impl Inspection {
                 &new_mcp,
             ));
         }
-        if self.group_missing() {
+        if self.group_missing() || self.group_previous() {
             let mut new_hooks = self.hooks_root.clone();
             new_hooks.set(GROUP, our_group());
             writes.push(json_write(
@@ -964,7 +1009,7 @@ pub(super) fn inspect_undo(here: &Path, place: &Place) -> Result<UndoInspection,
             ServerState::Ours | ServerState::Stale
         );
     let group = group_state(&hooks_root);
-    let group_ours = hooks.exists && matches!(group, GroupState::Ours);
+    let group_ours = hooks.exists && matches!(group, GroupState::Ours | GroupState::Previous);
     let skill_intact = skill_raw.as_deref().is_some_and(skill_fingerprint_intact);
     Ok(UndoInspection {
         agents_skill: super::agents_skill::Skill::read(here, place.agents_label),

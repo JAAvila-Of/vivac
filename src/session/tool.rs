@@ -199,6 +199,12 @@ fn note_for(cwd: &std::path::Path, a: &Args) -> Option<String> {
     Some(text)
 }
 
+/// Whether the OpenCode plugin marked the payload as one of a child session.
+fn is_child(raw: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(raw)
+        .is_ok_and(|input| input.get("child").and_then(serde_json::Value::as_bool) == Some(true))
+}
+
 /// The session the payload names, in the field its harness uses.
 struct HookSession(Option<String>);
 
@@ -218,6 +224,14 @@ impl HookSession {
 /// Code and Codex take the note_for as extra context of the call, and
 /// OpenCode's plugin appends the printed text to the tool's result.
 pub fn tool(cwd: &std::path::Path, a: &Args) {
+    // Before the norms, and apart from them: it keeps what a file that usually
+    // holds secrets holds, and never says anything (`d4600`).
+    super::read_secrets::keep_reads(cwd, a.opt("context"), super::hook_stdin());
+    // A child session of OpenCode takes fingerprints and nothing else: its
+    // plugin says so, and no norm is delivered to it.
+    if a.opt("context") == Some(super::opening::OPENCODE_CONTEXT) && is_child(super::hook_stdin()) {
+        return;
+    }
     let Some(text) = note_for(cwd, a) else {
         return;
     };

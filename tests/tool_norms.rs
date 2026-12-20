@@ -409,7 +409,7 @@ fn setup_adds_the_tool_hook_to_an_earlier_codex_installation_and_doctor_names_it
     s.ok(&["setup", "codex", "--yes"]);
     assert_eq!(check_status(&s, "codex", "codex PreToolUse"), "ok");
     let text = std::fs::read_to_string(&hooks).unwrap();
-    assert!(text.contains("\"matcher\": \"apply_patch\""), "{text}");
+    assert!(text.contains("\"matcher\": \"apply_patch|Bash\""), "{text}");
     s.ok(&["setup", "codex", "--undo", "--yes"]);
     assert!(!hooks.exists());
 }

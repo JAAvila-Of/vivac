@@ -1,7 +1,8 @@
 // Written by `vivac setup opencode`; `vivac setup opencode --undo` removes it.
 // It holds no vivac logic. It hands the vivac binary a session id, the
-// session's folder, the text of each message and the path of each file read or
-// edited, and passes on what the binary prints. The binary keeps neither.
+// session's folder, the text of each message, the path of each file read or
+// edited and the command of a shell that may name a file of secrets, and passes
+// on what the binary prints. The binary keeps neither.
 import { Plugin } from "@opencode/plugin"
 import { spawn } from "node:child_process"
 
@@ -13,6 +14,8 @@ const UNREACHABLE =
   "Native work can continue; run vivac doctor opencode in the project. " +
   "Tell the person this at the start of your reply."
 const FILE_TOOLS = new Set(["read", "write", "edit"])
+// A superset of the names that usually hold secrets; the binary decides the exact class.
+const SECRET_NAMES = /\.env|appsettings|application|secrets|credentials|compose/i
 const TURN_ENDS = new Set([
   "session.execution.succeeded",
   "session.execution.failed",
@@ -80,16 +83,36 @@ export default Plugin.define({
     })
 
     // A file the agent reads or edits: the notes vivac has for it go at the end
-    // of the tool's own result, which is what the model reads next.
+    // of the tool's own result, which is what the model reads next. A search or a
+    // shell command is handed over only when it names a file that may hold secrets,
+    // so no command starts a process of its own.
     await ctx.tool.hook("execute.after", async (event: any) => {
-      if (!FILE_TOOLS.has(event.tool) || event.status !== "completed" || !event.result) return
+      const watched =
+        FILE_TOOLS.has(event.tool) ||
+        (event.tool === "grep" && SECRET_NAMES.test(String(event.input?.path ?? ""))) ||
+        (event.tool === "shell" && SECRET_NAMES.test(String(event.input?.command ?? "")))
+      if (!watched || event.status !== "completed" || !event.result) return
       const s = await session(event.sessionID)
-      if (s.child) return
+      // A child session gets no notes, but what it reads flows back to its parent.
+      if (s.child) {
+        await vivac("tool", {
+          sessionID: event.sessionID,
+          directory: s.directory,
+          tool: event.tool,
+          path: event.input?.path,
+          command: event.input?.command,
+          workdir: event.input?.workdir,
+          child: true,
+        })
+        return
+      }
       const text = await vivac("tool", {
         sessionID: event.sessionID,
         directory: s.directory,
         tool: event.tool,
         path: event.input?.path,
+        command: event.input?.command,
+        workdir: event.input?.workdir,
       })
       if (!text) return
       if (typeof event.result.output === "string") event.result.output += "\n" + text

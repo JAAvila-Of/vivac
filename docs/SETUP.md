@@ -95,7 +95,7 @@ anything is written.
 
 | File | What it gets |
 |---|---|
-| `.claude/settings.json` | `SessionStart` and `SubagentStart` run `vivac session start --hook --context claude-fallback`, which delivers the opening only when the module did not; `UserPromptSubmit` runs `vivac session guard --hook` to report an unverified opening receipt without blocking work, then `vivac session prompt --hook` for custody, capture reminders and the norms of work your message names; `PreToolUse` on `Read`, `Write`, `Edit`, `MultiEdit` and `NotebookEdit` runs `vivac session tool --hook` for the norms of the file; `Stop` runs `vivac session end --hook`; `SessionEnd` runs `vivac session ended --hook`, so the lane stops counting a session as soon as Claude Code closes it |
+| `.claude/settings.json` | `SessionStart` and `SubagentStart` run `vivac session start --hook --context claude-fallback`, which delivers the opening only when the module did not; `UserPromptSubmit` runs `vivac session guard --hook` to report an unverified opening receipt without blocking work, then `vivac session prompt --hook` for custody, capture reminders and the norms of work your message names; `PreToolUse` on `Read`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Grep`, `Bash` and `PowerShell` runs `vivac session tool --hook` for the norms of the file and the [secrets the agent read](USAGE.md#secrets-the-agent-read); `Stop` runs `vivac session end --hook`; `SessionEnd` runs `vivac session ended --hook`, so the lane stops counting a session as soon as Claude Code closes it |
 | `.claude/skills/vivac-opening/` | the experimental opening module: `.claude-plugin/plugin.json`, `hooks/hooks.json`, `hooks/register.mjs`, and an ownership receipt, `.vivac-owned.json` |
 | `.mcp.json` | the server, which runs `vivac mcp` |
 | `.claude/skills/vivac-migrate/` | the skill an agent follows to bring another record into the tree — see [Migrating](MIGRATING.md) |
@@ -469,7 +469,7 @@ vivac setup codex
 
 The same pieces, in the three places Codex reads inside a project:
 `.codex/config.toml` gets the server, `.codex/hooks.json` gets `SessionStart`,
-`SubagentStart`, `UserPromptSubmit`, `PreToolUse` on `apply_patch` and `Stop`
+`SubagentStart`, `UserPromptSubmit`, `PreToolUse` on `apply_patch` and `Bash`, and `Stop`
 running the session commands, and
 `.agents/skills/` gets the same `vivac-migrate`, `vivac-agents` and `vivac-artifacts` workflows.
 Nothing goes in your own configuration directory.
@@ -572,8 +572,8 @@ vivac setup antigravity
 Antigravity's CLI, app and IDE read the same `.agents/` folder, so one run
 serves all three. `.agents/mcp_config.json` gets the server and
 `.agents/hooks.json` gets a hook group named `vivac`, with `SessionStart`,
-`PreInvocation` and `Stop` running the session commands with
-`--context antigravity`. `.agents/skills/` gets the same three workflows Codex
+`PreInvocation`, `PreToolUse` on `read_file` and `run_command`, and `Stop`
+running the session commands with `--context antigravity`. `.agents/skills/` gets the same three workflows Codex
 reads from there. Nothing goes in your own configuration directory. It refuses
 where there is no tree, merges and takes itself back by the same rules as
 Codex. The skills belong to both harnesses: undoing one leaves them while the
@@ -584,9 +584,10 @@ before every call to the model, and only the first call of a turn does
 anything: the others exit before the tree is read. That first call injects
 what `UserPromptSubmit` gives the other harnesses, and nothing when there is
 nothing to say, because whatever a hook injects stays in the conversation.
-`Stop` closes the turn as it does in Codex. There is no hook for files:
+`Stop` closes the turn as it does in Codex. `PreToolUse` only keeps the
+[secrets the agent read](USAGE.md#secrets-the-agent-read) and says nothing:
 Antigravity's hook before a tool can only pass text by refusing the call, and
-vivac never refuses one. Commands the agent runs carry
+vivac never refuses one, so the norms of a file do not reach Antigravity. Commands the agent runs carry
 `ANTIGRAVITY_CONVERSATION_ID`, so they answer for the folder the conversation
 started in, as described in [Lanes](LANES.md).
 
@@ -668,7 +669,9 @@ The plugin answers three OpenCode hooks:
   turn, to what the model is sent.
 - **The tool hook** runs after `read`, `write` and `edit`, hands `vivac session
   tool` the file's path, and appends the norms of that file to the tool's
-  result.
+  result. After `grep` and `shell` it runs only when the path or the command
+  names a file that may hold secrets, and only to keep the
+  [secrets the agent read](USAGE.md#secrets-the-agent-read).
 
 What the context hook adds never enters the conversation's history:
 

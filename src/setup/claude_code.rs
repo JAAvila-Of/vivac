@@ -37,8 +37,13 @@ const SESSION_END_COMMAND: &str = "vivac session end --hook";
 const SESSION_PROMPT_COMMAND: &str = "vivac session prompt --hook";
 const SESSION_TOOL_COMMAND: &str = "vivac session tool --hook";
 const SESSION_ENDED_COMMAND: &str = "vivac session ended --hook";
-/// The tools of Claude Code that name the file they act on in a field.
-pub(super) const TOOL_MATCHER: &str = "Read|Write|Edit|MultiEdit|NotebookEdit";
+/// The tools of Claude Code that name the file they act on in a field, and
+/// the two that run a shell command, which can read a file by any name.
+/// `PowerShell` is what Claude Code on Windows registers when `Bash` is not there.
+pub(super) const TOOL_MATCHER: &str = "Read|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell|Grep";
+/// The matcher values an earlier setup wrote for the same hook. An entry that holds
+/// one of them is setup's own and is replaced.
+pub(super) const PREVIOUS_TOOL_MATCHERS: [&str; 1] = ["Read|Write|Edit|MultiEdit|NotebookEdit"];
 
 const FRONTMATTER: &str = include_str!("skill-frontmatter.md");
 const BODY: &str = include_str!("skill-body.md");
@@ -194,6 +199,44 @@ pub(super) fn hook_state(root: &Value, event: &str, session_word: &str, ours: &s
         }
     }
     HookState::Missing
+}
+
+/// Whether an entry of the `PreToolUse` hook carries one of `previous`, the
+/// matcher values an earlier setup wrote.
+fn is_previous_matcher(matcher: Option<&str>, previous: &[&str]) -> bool {
+    matcher.is_some_and(|m| previous.contains(&m))
+}
+
+/// What `PreToolUse` says about setup's own tool hook, `Missing` when the
+/// entry is one an earlier setup wrote with a narrower matcher: setup puts
+/// the current one in its place.
+pub(super) fn tool_hook_state(root: &Value, ours: &str, previous: &[&str]) -> HookState {
+    let previous_entry = root
+        .get("hooks")
+        .and_then(|h| h.get("PreToolUse"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|entry| {
+            is_previous_matcher(entry.get("matcher").and_then(Value::as_str), previous)
+                && entry
+                    .get("hooks")
+                    .and_then(Value::as_array)
+                    .is_some_and(|hs| {
+                        hs.len() == 1 && hs[0].get("command").and_then(Value::as_str) == Some(ours)
+                    })
+        });
+    match hook_state(root, "PreToolUse", "tool", ours) {
+        HookState::Exact if previous_entry => HookState::Missing,
+        state => state,
+    }
+}
+
+/// Takes off the tool hook entries of setup that hold an earlier matcher.
+pub(super) fn remove_previous_tool_hook(root: &mut Value, ours: &str, previous: &[&str]) -> bool {
+    remove_hook_where(root, "PreToolUse", ours, |matcher| {
+        is_previous_matcher(matcher, previous)
+    })
 }
 
 fn our_hook_entry(command: &str) -> Value {
@@ -371,7 +414,7 @@ impl HookNeeds {
             guard_state,
             stop_state: hook_state(root, "Stop", "end", SESSION_END_COMMAND),
             prompt_state: hook_state(root, "UserPromptSubmit", "prompt", SESSION_PROMPT_COMMAND),
-            tool_state: hook_state(root, "PreToolUse", "tool", SESSION_TOOL_COMMAND),
+            tool_state: tool_hook_state(root, SESSION_TOOL_COMMAND, &PREVIOUS_TOOL_MATCHERS),
             ended_state: hook_state(root, "SessionEnd", "ended", SESSION_ENDED_COMMAND),
             legacy: session_start_handlers.legacy,
             session_fallback_missing: !session_start_handlers.fallback,
@@ -448,6 +491,7 @@ pub(super) fn add_missing_hooks(root: &mut Value, add: &HookAdditions) {
         append_hook(root, "UserPromptSubmit", SESSION_PROMPT_COMMAND, None);
     }
     if add.tool {
+        remove_previous_tool_hook(root, SESSION_TOOL_COMMAND, &PREVIOUS_TOOL_MATCHERS);
         append_hook(root, "PreToolUse", SESSION_TOOL_COMMAND, Some(TOOL_MATCHER));
     }
     if add.session_fallback {
@@ -505,6 +549,7 @@ pub(super) fn take_off_hooks(root: &mut Value) -> HooksTaken {
 pub(super) fn without_legacy_opening(root: &Value) -> Value {
     let mut before = root.clone();
     remove_managed_hook(&mut before, "SessionStart", SESSION_START_COMMAND);
+    remove_previous_tool_hook(&mut before, SESSION_TOOL_COMMAND, &PREVIOUS_TOOL_MATCHERS);
     before
 }
 
@@ -619,6 +664,16 @@ pub(super) fn append_hook(root: &mut Value, event: &str, command: &str, matcher:
 /// `pub(super)`: `codex.rs` takes its own two hooks off through this same
 /// function (`t592` tranche 2, piece C).
 pub(super) fn remove_hook(root: &mut Value, event: &str, command: &str) -> bool {
+    remove_hook_where(root, event, command, |_| true)
+}
+
+/// `remove_hook`, only for the entries whose `matcher` `matches` accepts.
+fn remove_hook_where(
+    root: &mut Value,
+    event: &str,
+    command: &str,
+    matches: impl Fn(Option<&str>) -> bool,
+) -> bool {
     let mut removed = false;
     let Some(hooks) = root.get("hooks").cloned() else {
         return false;
@@ -635,7 +690,8 @@ pub(super) fn remove_hook(root: &mut Value, event: &str, command: &str) -> bool 
                 .map(|hs| {
                     hs.len() == 1 && hs[0].get("command").and_then(Value::as_str) == Some(command)
                 })
-                .unwrap_or(false);
+                .unwrap_or(false)
+                && matches(entry.get("matcher").and_then(Value::as_str));
             if is_ours {
                 removed = true;
             }
@@ -1290,8 +1346,7 @@ fn apply(roots: &super::Roots, a: &Args) -> Result<i32, Failure> {
             settings.eol,
             settings.trailing_newline,
         );
-        let mut before = settings_root.clone();
-        remove_managed_hook(&mut before, "SessionStart", SESSION_START_COMMAND);
+        let before = without_legacy_opening(&settings_root);
         writes.push(super::PlannedWrite {
             path: paths.settings.clone(),
             action: super::Action::Write(rendered),

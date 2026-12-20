@@ -46,16 +46,17 @@ fn now_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// `temp/vivac/said-<hash>`: the first event's id and the canonical folder,
-/// the same idea as `state_key` without lane or session.
-fn store_path(root: &Path) -> PathBuf {
+/// `temp/vivac/<kind>-<hash>`: the first event's id and the canonical folder,
+/// the same idea as `state_key` without lane or session. `said` and the
+/// fingerprints of what an agent read share the key, and differ in the name.
+pub(super) fn store_path(root: &Path, kind: &str) -> PathBuf {
     let project_id = crate::store::first_event_id(root).unwrap_or_default();
     let folder = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let key = format!("{project_id}\u{0}{}", folder.to_string_lossy());
     let hash = crate::setup::fnv1a64(key.as_bytes());
     std::env::temp_dir()
         .join("vivac")
-        .join(format!("said-{hash:016x}"))
+        .join(format!("{kind}-{hash:016x}"))
 }
 
 /// The message with every pasted span taken out. Claude Code delivers pasted
@@ -130,14 +131,20 @@ fn read_records(path: &Path) -> Vec<Record> {
 }
 
 fn write_records(path: &Path, records: &[Record]) -> std::io::Result<()> {
-    let dir = path.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(dir)?;
     let mut text = String::from(HEADER);
     text.push('\n');
     for record in records {
         text.push_str(&serde_json::to_string(record)?);
         text.push('\n');
     }
+    write_atomic(path, &text)
+}
+
+/// `text` as the whole of `path`: written beside it and renamed over it, so a
+/// reader sees the old file or the new one. Private to the owner on Unix.
+pub(super) fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(dir)?;
     let temp = dir.join(format!(
         ".{}.{}",
         path.file_name().and_then(|n| n.to_str()).unwrap_or("said"),
@@ -186,13 +193,13 @@ fn appears_at(path: &Path, span: &str, now: u64) -> bool {
 
 /// Keeps what the person typed, for the tree at `root`. Best effort.
 pub(crate) fn keep(root: &Path, message: &str) {
-    keep_at(&store_path(root), message, now_secs());
+    keep_at(&store_path(root, "said"), message, now_secs());
 }
 
 /// Whether `span` is, once normalized, at least twelve characters of one
 /// message the person typed in this tree in the last seven days.
 pub(crate) fn appears(root: &Path, span: &str) -> bool {
-    appears_at(&store_path(root), span, now_secs())
+    appears_at(&store_path(root, "said"), span, now_secs())
 }
 
 #[cfg(test)]

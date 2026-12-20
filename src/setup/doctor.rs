@@ -136,10 +136,16 @@ fn hooks(root: &Value, harness: &str, report: &mut Report) {
             Some("Enable hooks in the project's settings, then restart the harness."),
         );
     }
-    let tool_matcher = if harness == "codex" {
-        super::codex::TOOL_MATCHER
+    let (tool_matcher, previous_matchers) = if harness == "codex" {
+        (
+            super::codex::TOOL_MATCHER,
+            &super::codex::PREVIOUS_TOOL_MATCHERS,
+        )
     } else {
-        super::claude_code::TOOL_MATCHER
+        (
+            super::claude_code::TOOL_MATCHER,
+            &super::claude_code::PREVIOUS_TOOL_MATCHERS,
+        )
     };
     for (event, word) in [
         ("SessionStart", "start"),
@@ -283,6 +289,25 @@ fn hooks(root: &Value, harness: &str, report: &mut Report) {
             let text = serde_json::to_string(root).expect("JSON value");
             let parsed = super::json::parse(&text).expect("JSON value");
             let state = super::claude_code::hook_state(&parsed, event, word, &expected);
+            // The tool hook an earlier setup wrote, with the matcher it had
+            // then: it does not cover the tools that read files by their name.
+            let previous_entry = word == "tool"
+                && matches!(state, super::claude_code::HookState::Exact)
+                && entries.into_iter().flatten().any(|entry| {
+                    entry
+                        .get("matcher")
+                        .and_then(Value::as_str)
+                        .is_some_and(|matcher| previous_matchers.contains(&matcher))
+                });
+            if previous_entry {
+                report.add(
+                    &name,
+                    "warning",
+                    "the tool hook is the one an earlier setup wrote, with a matcher that leaves out the shell; setup replaces it",
+                    Some(&fix),
+                );
+                continue;
+            }
             match state {
                 // The hooks an earlier setup did not write: older installs
                 // are warned, and nothing else about them changes.
@@ -394,6 +419,60 @@ fn antigravity(here: &Path, fix: &str, report: &mut Report) {
             } else {
                 report.add(&name, "error", "expected hook is missing", Some(fix));
             }
+        }
+        // The tool hook is grouped: a matcher, and the hooks it runs.
+        let name = format!("antigravity {}", super::antigravity::TOOL_EVENT);
+        let groups = group
+            .and_then(|group| group.get(super::antigravity::TOOL_EVENT))
+            .and_then(Value::as_array);
+        let runs_tool = |entry: &Value, exact: bool| {
+            entry
+                .get("hooks")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|hook| {
+                    let command = hook.get("command").and_then(Value::as_str);
+                    if exact {
+                        hook.get("type").and_then(Value::as_str) == Some("command")
+                            && command == Some(super::antigravity::TOOL_COMMAND)
+                            && hook.get("timeout").and_then(Value::as_u64)
+                                == Some(super::antigravity::HOOK_TIMEOUT)
+                    } else {
+                        command.is_some_and(|command| {
+                            super::claude_code::is_session_command(command, "tool")
+                        })
+                    }
+                })
+        };
+        if groups.into_iter().flatten().any(|entry| {
+            entry.get("matcher").and_then(Value::as_str) == Some(super::antigravity::TOOL_MATCHER)
+                && runs_tool(entry, true)
+        }) {
+            report.add(
+                &name,
+                "ok",
+                "expected command is configured; execution is checked separately",
+                None,
+            );
+        } else if groups
+            .into_iter()
+            .flatten()
+            .any(|entry| runs_tool(entry, false))
+        {
+            report.add(
+                &name,
+                "warning",
+                "custom command, matcher or timeout; not verified",
+                Some(fix),
+            );
+        } else {
+            report.add(
+                &name,
+                "warning",
+                "expected hook is missing; an earlier setup did not write it",
+                Some(fix),
+            );
         }
     }
     if let Some(v) = read_json(

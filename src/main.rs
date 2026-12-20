@@ -1335,7 +1335,7 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
                 Some("prompt" | "end") => {
                     matches!(a.opt("context"), Some("antigravity" | "opencode"))
                 }
-                Some("tool") => a.opt("context") == Some("opencode"),
+                Some("tool") => matches!(a.opt("context"), Some("antigravity" | "opencode")),
                 Some("ended") => a.opt("context") == Some("opencode"),
                 _ => false,
             })
@@ -1363,6 +1363,12 @@ fn dispatch(cmd: &str, a: &Args) -> Result<i32, Failure> {
         && a.opt("context") == Some("antigravity")
         && session::antigravity_subagent()
     {
+        // Its tool calls still take the fingerprints of what it reads, since
+        // what it finds goes back to the conversation that started it
+        // (`d4600`). Nothing else of the hook runs, and no session is kept.
+        if a.positional(0) == Some("tool") {
+            session::keep_subagent_reads(&cwd);
+        }
         return Ok(0);
     }
     // `d935`: a rehearsal is a person looking at what the close hook

@@ -1045,9 +1045,11 @@ fn vivac(
     }
 }
 
-/// No text reaches the log without coming through here.
-fn guard_text(fields: &[(&str, &str)]) -> R {
-    match redact::check_fields(fields) {
+/// No text reaches the log without coming through here. `root` is the tree
+/// the text is written to: what an agent read in it is what the text may not
+/// repeat (`d4600`).
+fn guard_text(root: &Path, fields: &[(&str, &str)]) -> R {
+    match redact::check_fields(fields).or_else(|| crate::session::read_secret_in(root, fields)) {
         Some(h) => Err(Failure::Redaction(Box::new(h))),
         None => Ok(()),
     }
@@ -1057,8 +1059,10 @@ fn guard_text(fields: &[(&str, &str)]) -> R {
 /// write. What the guard objected to never gets in; what replaces it names
 /// the rule and nothing else, so the log shows that a refusal happened
 /// without repeating what caused it.
-fn guarded_or_refused(field: &str, text: &str) -> String {
-    match redact::check_field(field, text) {
+fn guarded_or_refused(root: &Path, field: &str, text: &str) -> String {
+    match redact::check_field(field, text)
+        .or_else(|| crate::session::read_secret_in(root, &[(field, text)]))
+    {
         Some(f) => format!("refused: {}", f.rule),
         None => text.to_string(),
     }
@@ -1291,7 +1295,7 @@ fn validate_arm_dir(raw: &str, tree_root: &Path) -> Result<String, Failure> {
         ));
     }
     let normalized = normalize_arm_dir(&slashed);
-    guard_text(&[("dir", &normalized)])?;
+    guard_text(tree_root, &[("dir", &normalized)])?;
     if !tree_root.join(&normalized).is_dir() {
         return Err(Failure::usage(format!(
             "There is no folder {normalized} inside the one that holds .vivac."
@@ -1454,7 +1458,7 @@ pub fn attest(ctx: &mut Ctx, p: params::Attest) -> Result<Outcome, Failure> {
                 Failure::Usage(m) => Failure::usage(format!("{m}{TERMINAL_HINT}")),
                 other => other,
             })?;
-            guard_text(&[("said", said)])?;
+            guard_text(&ctx.store.root, &[("said", said)])?;
         }
         None if crate::session::person_at_terminal(p.via_mcp) => {}
         None => {
@@ -1587,7 +1591,7 @@ fn born(ctx: &Ctx, b: Born) -> Result<(Body, u64, String, bool), Failure> {
     fields.extend(b.arms.iter().map(|a| ("arm", a.command.as_str())));
     fields.extend(b.against.iter().map(|a| ("against", a.why.as_str())));
     fields.extend(b.said.iter().map(|s| ("said", s.as_str())));
-    guard_text(&fields)?;
+    guard_text(&ctx.store.root, &fields)?;
 
     let node = id::ulid();
     let num = ctx.tree.next_num.max(1);
@@ -1910,7 +1914,10 @@ pub fn pop(ctx: &mut Ctx, p: params::Pop) -> Result<Outcome, Failure> {
     // Handed to the stop as its intent, the brief read it back as what was
     // about to happen (`f910`), so without `--next` there is none.
     let next = p.next.as_deref().unwrap_or("");
-    guard_text(&[("outcome", outcome_text), ("next", next)])?;
+    guard_text(
+        &ctx.store.root,
+        &[("outcome", outcome_text), ("next", next)],
+    )?;
     let left = left_open(
         &ctx.tree,
         Some(focus.num),
@@ -2100,7 +2107,7 @@ pub fn park(ctx: &mut Ctx, p: params::Park) -> Result<Outcome, Failure> {
         "usage: vivac park [<id>] [\"<reason>\"] [--until <date>]",
     )?;
     let reason = reason.as_str();
-    guard_text(&[("reason", reason)])?;
+    guard_text(&ctx.store.root, &[("reason", reason)])?;
     let mut evs = vec![vivac(
         ctx,
         VivacKind::Park,
@@ -2215,7 +2222,7 @@ fn close_node(
 /// closure condition to force past, only a state that never closes this way.
 pub fn done(ctx: &mut Ctx, p: params::Done) -> Result<Outcome, Failure> {
     let n = ctx.resolve(&p.id)?.clone();
-    guard_text(&[("outcome", &p.outcome)])?;
+    guard_text(&ctx.store.root, &[("outcome", &p.outcome)])?;
     if n.kind == Kind::Decision && n.state.is_open() {
         let alias = n.alias();
         return Err(Failure::Model(format!(
@@ -2348,7 +2355,7 @@ pub fn note(ctx: &mut Ctx, p: params::Note) -> Result<Outcome, Failure> {
         }
         _ => return Err(Failure::usage("usage: vivac note [<id>] \"<note>\"")),
     };
-    guard_text(&[("note", &note)])?;
+    guard_text(&ctx.store.root, &[("note", &note)])?;
     ctx.emit(vec![Body::NodeNoted {
         node: n.id.clone(),
         note,
@@ -2441,7 +2448,7 @@ pub fn abandon(ctx: &mut Ctx, p: params::Abandon) -> Result<Outcome, Failure> {
         "usage: vivac abandon [<id>] \"<reason>\"",
     )?;
     let reason = reason.as_str();
-    guard_text(&[("reason", reason)])?;
+    guard_text(&ctx.store.root, &[("reason", reason)])?;
 
     // Rescuing a node rescues its descendants. Saving the parent and letting
     // the children die would be a half rescue nobody asked for, and would
@@ -2651,7 +2658,7 @@ pub fn flag(ctx: &mut Ctx, p: params::Flag) -> Result<Outcome, Failure> {
              nobody will know what needed looking at, and they all get ignored.",
         )
     })?;
-    guard_text(&[("reason", &reason)])?;
+    guard_text(&ctx.store.root, &[("reason", &reason)])?;
     ctx.emit(vec![Body::FlagRaised {
         node: n.id.clone(),
         flag,
@@ -2716,7 +2723,7 @@ pub fn arm(ctx: &mut Ctx, p: params::Arm) -> Result<Outcome, Failure> {
         }
         return Err(Failure::usage(message));
     }
-    guard_text(&[("arm", &p.command)])?;
+    guard_text(&ctx.store.root, &[("arm", &p.command)])?;
     let body = if p.off {
         Body::ArmRemoved {
             node: n.id.clone(),
@@ -2852,6 +2859,7 @@ pub fn declare(ctx: &mut Ctx, p: params::Declare) -> Result<Outcome, Failure> {
         })
         .collect();
     guard_text(
+        &ctx.store.root,
         &entries
             .iter()
             .map(|a| ("against", a.why.as_str()))
@@ -2924,7 +2932,7 @@ fn stretch_label(tree: &Tree) -> String {
 
 /// `save [label]` — a safe stop on purpose.
 pub fn save(ctx: &mut Ctx, p: params::Save) -> Result<Outcome, Failure> {
-    guard_text(&[("label", &p.label), ("next", &p.next)])?;
+    guard_text(&ctx.store.root, &[("label", &p.label), ("next", &p.next)])?;
     // Read under the lock, after any reload `lock_for_write` did, and kept
     // in the event exactly as a given label would be.
     let label = if p.label.is_empty() {
@@ -3251,7 +3259,7 @@ pub fn auto_vivac(
     next: &str,
     label: &str,
 ) -> Result<Outcome, Failure> {
-    guard_text(&[("next", next), ("label", label)])?;
+    guard_text(&ctx.store.root, &[("next", next), ("label", label)])?;
     let v = vivac(ctx, kind, next, None, label);
     ctx.emit(vec![v])?;
     Ok(Outcome::AutoStopped)
@@ -3294,7 +3302,7 @@ pub fn session_started(
     focus: Option<String>,
     vivac: Option<String>,
 ) -> Result<Outcome, Failure> {
-    let source = guarded_or_refused("source", source);
+    let source = guarded_or_refused(&ctx.store.root, "source", source);
     let session = session.map(|s| match redact::check_field("session", &s) {
         Some(f) => format!("refused: {}", f.rule),
         None => session_digest(&s),
