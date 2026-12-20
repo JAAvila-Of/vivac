@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.7](https://github.com/JAAvila-Of/vivac/compare/v0.25.6...v0.25.7) - 2026-12-20
+
+### Added
+
+- hand the tree back to agents as data, in a random-id frame ([#432](https://github.com/JAAvila-Of/vivac/pull/432))
+- refuse writes holding secret values the agent read ([#430](https://github.com/JAAvila-Of/vivac/pull/430))
+- give a norm authority only in the person's own words ([#429](https://github.com/JAAvila-Of/vivac/pull/429))
+
 ## [0.25.6](https://github.com/JAAvila-Of/vivac/compare/v0.25.5...v0.25.6) - 2026-12-19
 
 ### Upgrading
