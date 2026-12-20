@@ -522,11 +522,19 @@ fn named_paths(input: &Value, context: Option<&str>, fallback: &Path) -> (Vec<St
 
 /// The files of this tool call whose name says they usually hold secrets, as
 /// absolute paths. Nothing is opened here.
+///
+/// PowerShell takes `\` as a separator on Linux and macOS too, where it is an
+/// ordinary character of a file name. There a path with one is also tried with
+/// `/` in its place; whichever does not exist is dropped when it is read.
 fn sensitive_paths(input: &Value, context: Option<&str>, fallback: &Path) -> Vec<PathBuf> {
     let (paths, base) = named_paths(input, context, fallback);
     paths
         .into_iter()
         .filter(|path| is_sensitive(file_name(path)))
+        .flat_map(|path| {
+            let slashed = (!cfg!(windows) && path.contains('\\')).then(|| path.replace('\\', "/"));
+            std::iter::once(path).chain(slashed)
+        })
         .map(|path| {
             let path = PathBuf::from(path);
             if path.is_absolute() {
