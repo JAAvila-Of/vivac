@@ -494,11 +494,11 @@ fn a_fresh_project_gets_the_three_harness_pieces() {
         settings["hooks"]["UserPromptSubmit"][1]["hooks"][0]["command"],
         SESSION_PROMPT
     );
-    // The tool hook covers the tools that name the file they act on, and
-    // only those.
+    // The tool hook covers the tools that name the file they act on, and the
+    // two that run a shell command, which can read a file by any name.
     assert_eq!(
         settings["hooks"]["PreToolUse"][0]["matcher"],
-        "Read|Write|Edit|MultiEdit|NotebookEdit"
+        "Read|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell|Grep"
     );
     assert_eq!(
         settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"],

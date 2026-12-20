@@ -140,7 +140,7 @@ const EXPECTED_HOOKS: &str = "{\n  \
     ],\n    \
     \"PreToolUse\": [\n      \
       {\n        \
-        \"matcher\": \"apply_patch\",\n        \
+        \"matcher\": \"apply_patch|Bash\",\n        \
         \"hooks\": [\n          \
           { \"type\": \"command\", \"command\": \"vivac session tool --hook\" }\n        \
         ]\n      \
@@ -499,7 +499,10 @@ fn a_hooks_json_with_the_two_older_hooks_gains_the_remaining_three() {
         after["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"],
         SESSION_PROMPT
     );
-    assert_eq!(after["hooks"]["PreToolUse"][0]["matcher"], "apply_patch");
+    assert_eq!(
+        after["hooks"]["PreToolUse"][0]["matcher"],
+        "apply_patch|Bash"
+    );
 }
 
 /// Test 9: `hooks.json` that does not parse refuses, and writes neither the

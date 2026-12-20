@@ -418,3 +418,27 @@ fn a_user_level_claude_setup_without_the_session_end_hook_is_listed_for_refresh(
         "{row}"
     );
 }
+
+#[test]
+fn a_claude_setup_with_the_earlier_tool_matcher_is_listed_for_refresh() {
+    let m = Machine::new("old-tool-matcher");
+    let dir = m.project("old-matcher");
+    m.ok(&dir, &["setup", "claude-code", "--yes"]);
+    let current = m.ok(&dir, &["setup", "--refresh"]);
+    assert!(current.contains("Setup is current"), "{current}");
+    let settings = dir.join(".claude").join("settings.json");
+    let mut root: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    root["hooks"]["PreToolUse"][0]["matcher"] =
+        serde_json::json!("Read|Write|Edit|MultiEdit|NotebookEdit");
+    std::fs::write(&settings, serde_json::to_string_pretty(&root).unwrap()).unwrap();
+    let out = m.ok(&dir, &["setup", "--refresh"]);
+    let row = out
+        .lines()
+        .find(|l| l.trim_start().starts_with("update"))
+        .unwrap_or_else(|| panic!("no update row:\n{out}"));
+    assert!(
+        row.contains("claude-code setup, written by an earlier vivac"),
+        "{row}"
+    );
+}

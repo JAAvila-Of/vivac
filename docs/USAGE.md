@@ -188,6 +188,32 @@ vivac push "Guard the start callback" --parent 12 --why "the finding it fixes"
 vivac push "Ship to a second team" --root --why "the first milestone is done"
 ```
 
+### Secrets the agent read
+
+When an agent reads a configuration file that usually holds secrets, vivac's
+tool hook reads the same file and keeps a fingerprint of each secret value in
+it: a value assigned to a credential name, such as `REDIS_PASSWORD=` or a
+`Password=` inside a connection string, and any value that looks generated.
+The files are `.env` and its variants, `appsettings*.json`,
+`application*.properties` and `.yml`, `secrets*`, anything named
+`*credentials*`, and Docker Compose files. From then on a write to the tree
+that contains one of those values, exactly, is refused with exit 3. The
+refusal names the file, never the value or its path. Before refusing, vivac
+reads the file again, so two fingerprints that match by chance do not stop a
+write. A fingerprint keeps 48 bits of the value and never the value, and the
+fingerprints stay in the system's temporary folder for seven days, never in
+the tree.
+
+It counts a file read by a tool or named in a shell command, such as
+`cat .env` or `Get-Content appsettings.json`, in Claude Code, Codex, OpenCode
+and Antigravity, subagents included. It misses a value written any other way
+(encoded, split, in another case), the output of `env` or `docker inspect`, a
+file attached with `@` in Claude Code, a `Grep` that names no path, and a
+value the agent wrote into the file and never read back. It is a second line
+behind the guard and not a wall: an agent that deletes the temporary file
+deletes the fingerprints with it. The hooks it needs arrive with
+`vivac update`, and Codex asks to approve its changed hook again.
+
 ### What governs the project
 
 The tree also holds the rules the project is judged against. A `pillar` is an

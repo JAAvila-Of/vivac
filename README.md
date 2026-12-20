@@ -458,7 +458,8 @@ A provenance tree is a map of where a system is weak and not yet fixed, which
 forces a few things that are not negotiable:
 
 - **No keys and no secrets.** A redaction guard at write time. In doubt it
-  refuses and says why; it never stores in silence.
+  refuses and says why; it never stores in silence. It also refuses the
+  secret values an agent read from a configuration file.
 - **No personal data.** No email, no name, no home path. The `actor` on every
   event is an opaque identifier.
 - **No file contents in the provenance log.** Only paths, references and prose

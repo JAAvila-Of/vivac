@@ -57,7 +57,7 @@ const PREFIXES: &[(&str, usize)] = &[
 /// AWS access keys: fixed prefix and an exact length of 20.
 const AWS: &[&str] = &["AKIA", "ASIA", "AIDA", "AROA", "AGPA", "ANPA", "ANVA"];
 
-const ADVICE_KEY: &str = "Write down which credential it was and where it lives, never \
+pub(crate) const ADVICE_KEY: &str = "Write down which credential it was and where it lives, never \
      its value. E.g.: rotate the CI token, it is in the SONAR_TOKEN secret.";
 const ADVICE_PII: &str = "Refer to the role, not to the person nor to their path. \
      E.g.: the PR reviewer, the user home directory.";
@@ -230,7 +230,7 @@ fn check_credentials(field: &str, text: &str) -> Option<Finding> {
         .map(|tok| finding(tok))
 }
 
-fn names_credential(word: &str) -> bool {
+pub(crate) fn names_credential(word: &str) -> bool {
     let name = word.split('=').next().unwrap_or(word).to_lowercase();
     CREDENTIAL_WORDS.iter().any(|w| name.ends_with(w))
 }
@@ -473,7 +473,7 @@ fn is_home_path(tok: &str) -> bool {
 ///   somebody wrote to be read, 35 % or more. It is the cheapest
 ///   discriminant that separates `MeetingV2PolicyMaskCalculator` from
 ///   `Xk7fQ2mZp9RtLw4sVb8N`.
-fn suspicious_entropy(tok: &str) -> bool {
+pub(crate) fn suspicious_entropy(tok: &str) -> bool {
     if !(24..=512).contains(&tok.len()) || known_shape(tok) || !credential_alphabet(tok) {
         return false;
     }
@@ -492,7 +492,7 @@ fn suspicious_entropy(tok: &str) -> bool {
 /// and a name written by somebody changes kind once per word. `runs` is the
 /// share of characters that start a new run of one kind; `entropy` is the
 /// share of the most a string of that length can have.
-struct Randomness {
+pub(crate) struct Randomness {
     runs: f64,
     vowels: f64,
     entropy: f64,
@@ -509,7 +509,7 @@ const ON_ITS_OWN: Randomness = Randomness {
 
 /// For a value close after a word naming a credential, which already says
 /// what kind of thing follows.
-const NEAR_A_NAME: Randomness = Randomness {
+pub(crate) const NEAR_A_NAME: Randomness = Randomness {
     runs: 0.4,
     vowels: 0.34,
     entropy: 0.85,
@@ -519,7 +519,7 @@ const NEAR_A_NAME: Randomness = Randomness {
 /// source mixes them. It catches most generated passwords and keys, not all:
 /// one that happens to come out with few changes of kind, or with no digit,
 /// gets through, and saying otherwise would be pretending.
-fn looks_generated(tok: &str, min: usize, bar: &Randomness) -> bool {
+pub(crate) fn looks_generated(tok: &str, min: usize, bar: &Randomness) -> bool {
     let n = tok.len();
     if !(min..=512).contains(&n) || known_shape(tok) || !credential_alphabet(tok) {
         return false;
@@ -617,7 +617,7 @@ fn shannon(s: &str) -> f64 {
 /// already less bad than storing it, but there is no need to show it whole.
 ///
 /// A short value shows less of itself: a quarter of it, never more than four.
-fn mask(tok: &str) -> String {
+pub(crate) fn mask(tok: &str) -> String {
     let n = tok.chars().count();
     let visible: String = tok.chars().take((n / 4).min(4)).collect();
     format!("{visible}******** ({n} characters)")

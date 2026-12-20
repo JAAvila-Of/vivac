@@ -91,6 +91,8 @@ const PREVIOUS_PLUGINS: &[u64] = &[
     0xecb40ff818d2ab19,
     // Before the plugin handed the files an agent reads or edits to the tool hook.
     0xa0364b9f2ad89843,
+    // Before the plugin handed a shell command, or a search, that names a file of secrets.
+    0xc3265b7881d6d24d,
 ];
 
 /// What a `vivac.ts` file holds, against what setup writes.

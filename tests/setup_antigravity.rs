@@ -11,6 +11,7 @@ use common::Sandbox;
 const SESSION_START: &str = "vivac session start --hook --context antigravity";
 const SESSION_PROMPT: &str = "vivac session prompt --hook --context antigravity";
 const SESSION_END: &str = "vivac session end --hook --context antigravity";
+const SESSION_TOOL: &str = "vivac session tool --hook --context antigravity";
 
 fn mcp_path(c: &Sandbox) -> std::path::PathBuf {
     c.0.join(".agents").join("mcp_config.json")
@@ -57,6 +58,10 @@ fn expected_group() -> serde_json::Value {
         "SessionStart": [{"type": "command", "command": SESSION_START, "timeout": 30}],
         "PreInvocation": [{"type": "command", "command": SESSION_PROMPT, "timeout": 30}],
         "Stop": [{"type": "command", "command": SESSION_END, "timeout": 30}],
+        "PreToolUse": [{
+            "matcher": "read_file|run_command",
+            "hooks": [{"type": "command", "command": SESSION_TOOL, "timeout": 30}],
+        }],
     })
 }
 

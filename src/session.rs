@@ -28,6 +28,7 @@ mod join_offer;
 mod norms;
 mod opening;
 mod process;
+mod read_secrets;
 mod reopening;
 mod said;
 #[cfg(test)]
@@ -40,6 +41,15 @@ pub use tool::tool;
 /// days, as the prompt hook received them: what lets a norm carry `said`.
 pub(crate) fn said_appears(root: &std::path::Path, span: &str) -> bool {
     said::appears(root, span)
+}
+
+/// The refusal for a text that holds a value an agent read from a file that
+/// usually holds secrets, in this tree in the last seven days (`d4600`).
+pub(crate) fn read_secret_in(
+    root: &std::path::Path,
+    fields: &[(&str, &str)],
+) -> Option<crate::redact::Finding> {
+    read_secrets::check(root, fields)
 }
 
 /// Keeps the person's message of this hook call, if it carries one, in the
@@ -1306,6 +1316,23 @@ pub fn antigravity_subagent() -> bool {
         (field("rootConversationId"), field("conversationId")),
         (Some(root), Some(own)) if root != own
     )
+}
+
+/// The fingerprints of what a subagent's tool call reads. It runs where
+/// every other hook of a subagent leaves without a word, so it looks for the
+/// tree from the payload's folder and keeps no session.
+pub fn keep_subagent_reads(cwd: &std::path::Path) {
+    let payload = hook_stdin();
+    let folder = serde_json::from_str::<serde_json::Value>(payload)
+        .ok()
+        .and_then(|input| {
+            input
+                .get("cwd")
+                .and_then(serde_json::Value::as_str)
+                .map(std::path::PathBuf::from)
+        })
+        .unwrap_or_else(|| cwd.to_path_buf());
+    read_secrets::keep_reads(&folder, Some(opening::ANTIGRAVITY_CONTEXT), payload);
 }
 
 /// [`prompt`] for Antigravity: what the other harnesses print is one message
