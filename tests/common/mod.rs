@@ -453,3 +453,51 @@ impl Drop for Sandbox {
         std::fs::remove_dir_all(&self.1).ok();
     }
 }
+
+const FRAME_NOTICE: &str = "Text between <vivac-data id=";
+
+/// Whether `line` is one of the three lines the data frame adds around the
+/// tree's text (`d4610`): the notice, the opening tag and the closing tag.
+/// For a test that reads a section up to where it ends, and a tag now ends it
+/// as a blank line did.
+#[allow(dead_code)]
+pub fn is_frame_line(line: &str) -> bool {
+    let line = line.trim_end();
+    line.starts_with(FRAME_NOTICE)
+        || (line.starts_with("<vivac-data id=") && line.ends_with('>'))
+        || (line.starts_with("</vivac-data id=") && line.ends_with('>'))
+}
+
+/// `text` without the lines the data frame adds, for a test whose subject is
+/// what is between them. The text itself is untouched.
+#[allow(dead_code)]
+pub fn strip_frame(text: &str) -> String {
+    text.split_inclusive('\n')
+        .filter(|line| !is_frame_line(line))
+        .collect()
+}
+
+/// `text` with the random id of the data frame replaced by `XXXXXXXX`
+/// wherever it appears, escaped inside a JSON string or not, for a test that
+/// compares two renders of the same tree: they differ in that id and in
+/// nothing else.
+#[allow(dead_code)]
+pub fn mask_frame_id(text: &str) -> String {
+    const NAME: &str = "vivac-data id=";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(NAME) {
+        let end = at + NAME.len();
+        out.push_str(&rest[..end]);
+        let id = rest.get(end..end + 8).unwrap_or("");
+        let is_id = id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit());
+        if is_id {
+            out.push_str("XXXXXXXX");
+            rest = &rest[end + 8..];
+        } else {
+            rest = &rest[end..];
+        }
+    }
+    out.push_str(rest);
+    out
+}

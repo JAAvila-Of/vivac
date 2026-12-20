@@ -514,13 +514,13 @@ fn deleting_the_index_does_not_change_rules_or_why_of_an_armed_rule() {
 
     let rules_before = c.ok(&["rules"]);
     let rules_json_before = c.ok(&["rules", "--json"]);
-    let why_before = c.ok(&["why", "r1"]);
+    let why_before = common::mask_frame_id(&c.ok(&["why", "r1"]));
 
     std::fs::remove_file(&index_path).unwrap();
 
     assert_eq!(rules_before, c.ok(&["rules"]));
     assert_eq!(rules_json_before, c.ok(&["rules", "--json"]));
-    assert_eq!(why_before, c.ok(&["why", "r1"]));
+    assert_eq!(why_before, common::mask_frame_id(&c.ok(&["why", "r1"])));
 }
 
 // ---------------------------------------------------------------------------

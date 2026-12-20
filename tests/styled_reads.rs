@@ -52,7 +52,13 @@ fn run_with_env(
     }
     let out = cmd.output().unwrap();
     (
-        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr),
+        // `CLICOLOR_FORCE` stands in for a terminal here, and no terminal gets
+        // the data frame (`d4610`), which the pipe under test does: the three
+        // lines it adds are taken out, leaving what a person would read.
+        common::strip_frame(
+            &(String::from_utf8_lossy(&out.stdout).into_owned()
+                + &String::from_utf8_lossy(&out.stderr)),
+        ),
         out.status.code().unwrap_or(-1),
     )
 }
@@ -386,7 +392,11 @@ fn session_start_hook_is_never_styled_even_when_forced() {
     );
     assert_eq!(code, 0, "{forced}");
     assert!(!forced.contains('\x1b'), "{forced:?}");
-    assert_eq!(forced, plain, "{forced}");
+    assert_eq!(
+        common::mask_frame_id(&forced),
+        common::mask_frame_id(&plain),
+        "{forced}"
+    );
 }
 
 /// `session end --hook` prints nothing at all on the ordinary path -- an
@@ -530,7 +540,11 @@ fn mcp_stdio_is_never_styled_even_when_forced() {
 
     let forced = ask(&c, &FORCE_ENV);
     assert!(!forced.contains('\x1b'), "{forced:?}");
-    assert_eq!(forced, plain, "{forced}");
+    assert_eq!(
+        common::mask_frame_id(&forced),
+        common::mask_frame_id(&plain),
+        "{forced}"
+    );
 }
 
 // (h): the redaction refusal on stderr is styled under `CLICOLOR_FORCE`
@@ -555,7 +569,11 @@ fn the_redaction_refusal_is_styled_with_clicolor_force_and_plain_without() {
     );
     assert_eq!(code, 3, "{styled}");
     assert!(styled.contains('\x1b'), "{styled:?}");
-    assert_eq!(strip_codes(&styled), plain, "{styled}");
+    assert_eq!(
+        strip_codes(&styled),
+        common::strip_frame(&plain),
+        "{styled}"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -582,7 +600,11 @@ fn find_is_styled_and_wraps_with_no_line_over_the_terminal_width() {
     let (forced, code) = run_with_env(&c.0, c.global_home(), &["find", "testing"], &force_only);
     assert_eq!(code, 0, "{forced}");
     assert!(forced.contains('\x1b'), "{forced:?}");
-    assert_eq!(strip_codes(&forced), plain, "{forced}");
+    assert_eq!(
+        strip_codes(&forced),
+        common::strip_frame(&plain),
+        "{forced}"
+    );
     assert!(forced.contains("\x1b[35m"), "g1 is a goal: {forced}");
     assert!(forced.contains("\x1b[36m"), "t2 is a task: {forced}");
 
@@ -618,7 +640,11 @@ fn find_everywhere_is_styled_and_bolds_the_project_name() {
     );
     assert_eq!(code, 0, "{forced}");
     assert!(forced.contains('\x1b'), "{forced:?}");
-    assert_eq!(strip_codes(&forced), plain, "{forced}");
+    assert_eq!(
+        strip_codes(&forced),
+        common::strip_frame(&plain),
+        "{forced}"
+    );
     assert!(forced.contains("\x1b[1m"), "no bold at all: {forced}");
 }
 
@@ -640,7 +666,11 @@ fn parked_is_styled_and_wraps_with_no_line_over_the_terminal_width() {
     let (forced, code) = run_with_env(&c.0, c.global_home(), &["parked"], &force_only);
     assert_eq!(code, 0, "{forced}");
     assert!(forced.contains('\x1b'), "{forced:?}");
-    assert_eq!(strip_codes(&forced), plain, "{forced}");
+    assert_eq!(
+        strip_codes(&forced),
+        common::strip_frame(&plain),
+        "{forced}"
+    );
     assert!(forced.contains("\x1b[36m"), "t2 is a task: {forced}");
     assert!(forced.contains("\x1b[1m"), "no bold heading: {forced}");
 
@@ -668,7 +698,11 @@ fn stack_is_styled_and_marks_the_focus() {
     let (forced, code) = run_with_env(&c.0, c.global_home(), &["stack"], &force_only);
     assert_eq!(code, 0, "{forced}");
     assert!(forced.contains('\x1b'), "{forced:?}");
-    assert_eq!(strip_codes(&forced), plain, "{forced}");
+    assert_eq!(
+        strip_codes(&forced),
+        common::strip_frame(&plain),
+        "{forced}"
+    );
     assert!(forced.contains("\x1b[35m"), "g1 is a goal: {forced}");
     assert!(forced.contains("\x1b[36m"), "t2 is a task: {forced}");
 
@@ -694,7 +728,11 @@ fn stack_lanes_is_styled_on_the_alias_and_plain_without_force() {
     let (forced, code) = run_with_env(&c.0, c.global_home(), &["stack", "--lanes"], &env);
     assert_eq!(code, 0, "{forced}");
     assert!(forced.contains('\x1b'), "{forced:?}");
-    assert_eq!(strip_codes(&forced), plain, "{forced}");
+    assert_eq!(
+        strip_codes(&forced),
+        common::strip_frame(&plain),
+        "{forced}"
+    );
 
     let (json, code) = run_with_env(&c.0, c.global_home(), &["stack", "--lanes", "--json"], &env);
     assert_eq!(code, 0, "{json}");
@@ -736,7 +774,11 @@ fn rules_is_styled_red_on_governance_ids_and_dims_the_arms() {
     let (forced, code) = run_with_env(&c.0, c.global_home(), &["rules"], &env);
     assert_eq!(code, 0, "{forced}");
     assert!(forced.contains('\x1b'), "{forced:?}");
-    assert_eq!(strip_codes(&forced), plain, "{forced}");
+    assert_eq!(
+        strip_codes(&forced),
+        common::strip_frame(&plain),
+        "{forced}"
+    );
     assert!(
         forced.contains("\x1b[31m"),
         "a pillar and a rule are both red: {forced}"
@@ -770,7 +812,11 @@ fn changes_is_styled_on_its_headings_and_ids() {
     let (forced, code) = run_with_env(&c.0, c.global_home(), &["changes", "--since", "v1"], &env);
     assert_eq!(code, 0, "{forced}");
     assert!(forced.contains('\x1b'), "{forced:?}");
-    assert_eq!(strip_codes(&forced), plain, "{forced}");
+    assert_eq!(
+        strip_codes(&forced),
+        common::strip_frame(&plain),
+        "{forced}"
+    );
     assert!(forced.contains("\x1b[1m"), "no bold heading: {forced}");
     // A parentless push with an empty stack is born a goal (`ops.rs`),
     // not a task.
@@ -800,7 +846,11 @@ fn vivacs_is_styled_bold_on_the_v_id_and_dim_on_the_intent() {
     let (forced, code) = run_with_env(&c.0, c.global_home(), &["vivacs"], &env);
     assert_eq!(code, 0, "{forced}");
     assert!(forced.contains('\x1b'), "{forced:?}");
-    assert_eq!(strip_codes(&forced), plain, "{forced}");
+    assert_eq!(
+        strip_codes(&forced),
+        common::strip_frame(&plain),
+        "{forced}"
+    );
     assert!(forced.contains("\x1b[1mv1"), "the v id is bold: {forced}");
     // The prefix and the (unwrapped, one-chunk) intent are each their own
     // dim span, back to back -- the same shape a wrapped intent's own
@@ -863,7 +913,11 @@ fn triage_is_styled_bold_on_the_heading_dim_on_the_hint() {
     let (forced, code) = run_with_env(&c.0, c.global_home(), &["triage"], &force_only);
     assert_eq!(code, 0, "{forced}");
     assert!(forced.contains('\x1b'), "{forced:?}");
-    assert_eq!(strip_codes(&forced), plain, "{forced}");
+    assert_eq!(
+        strip_codes(&forced),
+        common::strip_frame(&plain),
+        "{forced}"
+    );
     assert!(forced.contains("\x1b[1m"), "no bold heading: {forced}");
     assert!(forced.contains("\x1b[2m"), "no dim hint: {forced}");
 
@@ -890,7 +944,11 @@ fn stats_is_styled_bold_on_the_numbers() {
     let (forced, code) = run_with_env(&c.0, c.global_home(), &["stats"], &env);
     assert_eq!(code, 0, "{forced}");
     assert!(forced.contains('\x1b'), "{forced:?}");
-    assert_eq!(strip_codes(&forced), plain, "{forced}");
+    assert_eq!(
+        strip_codes(&forced),
+        common::strip_frame(&plain),
+        "{forced}"
+    );
     assert!(forced.contains("\x1b[1m"), "no bold number: {forced}");
 
     let (json, code) = run_with_env(&c.0, c.global_home(), &["stats", "--json"], &env);
@@ -911,7 +969,11 @@ fn check_is_styled_green_when_clean_and_yellow_on_a_project_finding() {
     let (forced, code) = run_with_env(&clean.0, clean.global_home(), &["check"], &env);
     assert_eq!(code, 0, "{forced}");
     assert!(forced.contains('\x1b'), "{forced:?}");
-    assert_eq!(strip_codes(&forced), plain, "{forced}");
+    assert_eq!(
+        strip_codes(&forced),
+        common::strip_frame(&plain),
+        "{forced}"
+    );
     assert!(
         forced.contains("\x1b[32m"),
         "a clean result is not green: {forced}"
@@ -965,7 +1027,11 @@ fn check_is_styled_red_on_a_store_finding() {
     let (forced, code) = run_with_env(&c.0, c.global_home(), &["check"], &env);
     assert_eq!(code, 1, "{forced}");
     assert!(forced.contains('\x1b'), "{forced:?}");
-    assert_eq!(strip_codes(&forced), plain, "{forced}");
+    assert_eq!(
+        strip_codes(&forced),
+        common::strip_frame(&plain),
+        "{forced}"
+    );
     assert!(
         forced.contains("\x1b[31m"),
         "a store finding is not red: {forced}"
@@ -1046,7 +1112,11 @@ fn brief_is_styled_on_a_terminal_and_never_wrapped() {
     let (forced, code) = run_with_env(&c.0, c.global_home(), &["brief", "--now", now], &env);
     assert_eq!(code, 0, "{forced}");
     assert!(forced.contains('\x1b'), "{forced:?}");
-    assert_eq!(strip_codes(&forced), plain, "{forced}");
+    assert_eq!(
+        strip_codes(&forced),
+        common::strip_frame(&plain),
+        "{forced}"
+    );
 
     assert!(
         forced.contains("\x1b[1m INVARIANTS\x1b[0m"),
@@ -1110,7 +1180,11 @@ fn help_headings_are_bold_on_a_terminal_and_plain_otherwise() {
     let (forced, code) = run_with_env(&c.0, c.global_home(), &["--help"], &env);
     assert_eq!(code, 0, "{forced}");
     assert!(forced.contains('\x1b'), "{forced:?}");
-    assert_eq!(strip_codes(&forced), plain, "{forced}");
+    assert_eq!(
+        strip_codes(&forced),
+        common::strip_frame(&plain),
+        "{forced}"
+    );
 
     for heading in [
         "  The agent writes (the stack carries the tree on its own)",

@@ -99,7 +99,7 @@ fn reading_a_governed_file_brings_its_work_norms() {
         "{text}"
     );
     assert!(
-        text.contains("  c3     «Never touch the generated folder»   (under t2 Build)"),
+        text.contains("  c3     «Never touch the generated folder»   (under t2)"),
         "{text}"
     );
     // The norms of the whole branch come, `c4` hanging from the root goal.

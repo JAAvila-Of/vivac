@@ -608,15 +608,21 @@ fn deleting_the_index_does_not_change_rules_or_why_of_a_pillar_and_a_rule() {
 
     let rules_before = c.ok(&["rules"]);
     let rules_json_before = c.ok(&["rules", "--json"]);
-    let why_pillar_before = c.ok(&["why", "p2"]);
-    let why_rule_before = c.ok(&["why", "r3"]);
+    let why_pillar_before = common::mask_frame_id(&c.ok(&["why", "p2"]));
+    let why_rule_before = common::mask_frame_id(&c.ok(&["why", "r3"]));
 
     std::fs::remove_file(&index_path).unwrap();
 
     assert_eq!(rules_before, c.ok(&["rules"]));
     assert_eq!(rules_json_before, c.ok(&["rules", "--json"]));
-    assert_eq!(why_pillar_before, c.ok(&["why", "p2"]));
-    assert_eq!(why_rule_before, c.ok(&["why", "r3"]));
+    assert_eq!(
+        why_pillar_before,
+        common::mask_frame_id(&c.ok(&["why", "p2"]))
+    );
+    assert_eq!(
+        why_rule_before,
+        common::mask_frame_id(&c.ok(&["why", "r3"]))
+    );
 }
 
 // ---------------------------------------------------------------------------

@@ -218,7 +218,11 @@ fn start_hands_over_the_brief_as_one_system_message() {
     let text = injected(&stdout);
     assert!(text.contains(title), "{text}");
     assert!(text.contains("WRITE AT THESE SEAMS"), "{text}");
-    assert_eq!(text, expected, "the transport changed the opening text");
+    assert_eq!(
+        common::mask_frame_id(&text),
+        common::mask_frame_id(&expected),
+        "the transport changed the opening text"
+    );
     assert_eq!(w.log().matches("session.started").count(), before + 1);
 }
 

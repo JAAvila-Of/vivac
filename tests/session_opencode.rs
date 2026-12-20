@@ -187,8 +187,8 @@ fn start_hands_over_the_brief_as_plain_text() {
         "the plugin pushes the text as it is, so it is no envelope: {stdout}"
     );
     assert_eq!(
-        stdout.trim_end(),
-        expected.trim_end(),
+        common::mask_frame_id(stdout.trim_end()),
+        common::mask_frame_id(expected.trim_end()),
         "the transport changed the opening text"
     );
     assert_eq!(w.log().matches("session.started").count(), before + 1);

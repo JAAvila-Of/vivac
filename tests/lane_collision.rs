@@ -359,7 +359,7 @@ fn a_message_naming_work_brings_its_norms_in_the_context_the_notice_travels_in()
     assert!(
         model.contains(
             "vivac: norms of the work this message names:
-  c3     «Norm of branch»   (under g2 Branch)"
+  c3     «Norm of branch»   (under g2)"
         ),
         "{out}"
     );

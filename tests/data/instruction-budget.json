@@ -555,9 +555,9 @@
       "utf8_bytes": 125
     },
     "mcp.vivac_find.description": {
-      "estimated_tokens_chars_div_4": 56,
-      "unicode_chars": 224,
-      "utf8_bytes": 224
+      "estimated_tokens_chars_div_4": 66,
+      "unicode_chars": 262,
+      "utf8_bytes": 262
     },
     "mcp.vivac_find.schema_json": {
       "estimated_tokens_chars_div_4": 68,
@@ -585,9 +585,9 @@
       "utf8_bytes": 52
     },
     "mcp.vivac_open.description": {
-      "estimated_tokens_chars_div_4": 49,
-      "unicode_chars": 195,
-      "utf8_bytes": 195
+      "estimated_tokens_chars_div_4": 58,
+      "unicode_chars": 231,
+      "utf8_bytes": 231
     },
     "mcp.vivac_open.schema_json": {
       "estimated_tokens_chars_div_4": 35,
@@ -675,9 +675,9 @@
       "utf8_bytes": 229
     },
     "mcp.vivac_why.description": {
-      "estimated_tokens_chars_div_4": 77,
-      "unicode_chars": 308,
-      "utf8_bytes": 308
+      "estimated_tokens_chars_div_4": 87,
+      "unicode_chars": 346,
+      "utf8_bytes": 346
     },
     "mcp.vivac_why.schema_json": {
       "estimated_tokens_chars_div_4": 113,

@@ -27,9 +27,57 @@
 use std::io::{self, BufWriter, Write};
 use std::sync::{Mutex, OnceLock};
 
-fn handle() -> &'static Mutex<BufWriter<io::Stdout>> {
-    static HANDLE: OnceLock<Mutex<BufWriter<io::Stdout>>> = OnceLock::new();
-    HANDLE.get_or_init(|| Mutex::new(BufWriter::new(io::stdout())))
+/// How much of what a command prints goes inside the data frame (`d4610`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Framing {
+    /// Every line of the output is data.
+    Whole,
+    /// Only the lines written inside [`data`] are.
+    Marked,
+}
+
+struct Out {
+    stream: BufWriter<io::Stdout>,
+    /// `Some` while the output is being held to go inside a frame at [`flush`].
+    framing: Option<Framing>,
+    /// Whether the lines being written now are data.
+    inside: bool,
+    /// What is held: each run of lines, and whether it is data.
+    held: Vec<(bool, String)>,
+}
+
+fn handle() -> &'static Mutex<Out> {
+    static HANDLE: OnceLock<Mutex<Out>> = OnceLock::new();
+    HANDLE.get_or_init(|| {
+        Mutex::new(Out {
+            stream: BufWriter::new(io::stdout()),
+            framing: None,
+            inside: false,
+            held: Vec::new(),
+        })
+    })
+}
+
+/// Holds the output back until [`flush`], so that what is data goes out
+/// between the tags of one frame. Called once, before anything is written,
+/// and only when [`crate::frame::decide`] said the output goes in a frame.
+pub fn frame(how: Framing) {
+    let mut w = handle().lock().unwrap_or_else(|e| e.into_inner());
+    w.framing = Some(how);
+    w.inside = how == Framing::Whole;
+}
+
+/// Runs `write`, and the lines it writes are data. Without a frame to put
+/// them in it only runs.
+pub fn data<T>(write: impl FnOnce() -> T) -> T {
+    let before = {
+        let mut w = handle().lock().unwrap_or_else(|e| e.into_inner());
+        let framed = w.framing.is_some();
+        std::mem::replace(&mut w.inside, framed)
+    };
+    let out = write();
+    handle().lock().unwrap_or_else(|e| e.into_inner()).inside = before;
+    out
 }
 
 /// Writes one line into the buffer. Nothing reaches the terminal until
@@ -41,8 +89,18 @@ fn handle() -> &'static Mutex<BufWriter<io::Stdout>> {
 /// with a panic message on a pipe that already closed.
 pub fn write_line(args: std::fmt::Arguments) {
     let mut w = handle().lock().unwrap_or_else(|e| e.into_inner());
-    let _ = w.write_fmt(args);
-    let _ = w.write_all(b"\n");
+    if w.framing.is_some() {
+        let inside = w.inside;
+        if w.held.last().is_none_or(|(is_data, _)| *is_data != inside) {
+            w.held.push((inside, String::new()));
+        }
+        let run = &mut w.held.last_mut().expect("a run was just pushed").1;
+        let _ = std::fmt::Write::write_fmt(run, args);
+        run.push('\n');
+        return;
+    }
+    let _ = w.stream.write_fmt(args);
+    let _ = w.stream.write_all(b"\n");
 }
 
 /// Empties the buffer onto the real stream.
@@ -52,7 +110,13 @@ pub fn write_line(args: std::fmt::Arguments) {
 /// output that came before it.
 pub fn flush() {
     let mut w = handle().lock().unwrap_or_else(|e| e.into_inner());
-    let _ = w.flush();
+    if !w.held.is_empty() {
+        let held = std::mem::take(&mut w.held);
+        let parts: Vec<(bool, &str)> = held.iter().map(|(d, t)| (*d, t.as_str())).collect();
+        let text = crate::frame::render(&parts);
+        let _ = w.stream.write_all(text.as_bytes());
+    }
+    let _ = w.stream.flush();
 }
 
 /// Writes one line through the sole owner of standard output, in place of

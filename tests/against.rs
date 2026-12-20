@@ -787,17 +787,17 @@ fn deleting_the_index_does_not_change_why_or_check_with_declarations() {
     let index_path = c.0.join(".vivac").join("index");
     assert!(index_path.exists(), "no index to delete");
 
-    let why3_before = c.ok(&["why", "3"]);
+    let why3_before = common::mask_frame_id(&c.ok(&["why", "3"]));
     let why3_json_before = c.ok(&["why", "3", "--json"]);
-    let why4_before = c.ok(&["why", "4"]);
+    let why4_before = common::mask_frame_id(&c.ok(&["why", "4"]));
     let why4_json_before = c.ok(&["why", "4", "--json"]);
     let check_before = c.ok(&["check"]);
 
     std::fs::remove_file(&index_path).unwrap();
 
-    assert_eq!(why3_before, c.ok(&["why", "3"]));
+    assert_eq!(why3_before, common::mask_frame_id(&c.ok(&["why", "3"])));
     assert_eq!(why3_json_before, c.ok(&["why", "3", "--json"]));
-    assert_eq!(why4_before, c.ok(&["why", "4"]));
+    assert_eq!(why4_before, common::mask_frame_id(&c.ok(&["why", "4"])));
     assert_eq!(why4_json_before, c.ok(&["why", "4", "--json"]));
     assert_eq!(check_before, c.ok(&["check"]));
 }

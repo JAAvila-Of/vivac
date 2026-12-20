@@ -85,8 +85,8 @@ fn the_tree_moves_and_the_old_folder_stays_a_lane() {
     assert!(c.0.join(".vivac").join("events.relocated").is_file());
     assert!(c.0.join(".vivac").join("lane").is_file());
     assert_eq!(
-        c.ok(&["stack"]),
-        before,
+        common::mask_frame_id(&c.ok(&["stack"])),
+        common::mask_frame_id(&before),
         "the old folder keeps its own thread"
     );
 
@@ -1195,7 +1195,10 @@ fn a_blocked_rename_at_the_origin_still_leaves_it_a_working_tree() {
     );
     // `already_planted` is still true here, so the folder still answers
     // from its own real tree without ever having to ask the registry.
-    assert_eq!(c.ok(&["find", "distinctive"]), before);
+    assert_eq!(
+        common::mask_frame_id(&c.ok(&["find", "distinctive"])),
+        common::mask_frame_id(&before)
+    );
 
     std::fs::remove_dir_all(&dest).ok();
 }

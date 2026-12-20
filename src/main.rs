@@ -36,6 +36,7 @@ mod creation_input;
 mod device_keys;
 mod event;
 mod failure;
+mod frame;
 mod glob;
 mod id;
 mod import;
@@ -895,6 +896,23 @@ fn note_late() {
     }
 }
 
+/// `d4610`: the reads that print the tree's text go out inside the data
+/// frame when they are text and not on a terminal. `rules` and the listing
+/// of `lane finish` frame only the part that is not a norm in force.
+fn frame_reads(cmd: &str, a: &Args) {
+    if a.has("json") || !frame::stdout_is_framed() {
+        return;
+    }
+    let how = match cmd {
+        "why" | "find" | "open" | "tree" | "parked" | "flagged" | "triage" | "stack" | "vivacs"
+        | "changes" => output::Framing::Whole,
+        "rules" => output::Framing::Marked,
+        "lane" if a.positional(0) == Some("finish") => output::Framing::Marked,
+        _ => return,
+    };
+    output::frame(how);
+}
+
 fn run() -> i32 {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = argv.first().cloned() else {
@@ -924,6 +942,7 @@ fn run() -> i32 {
         }
     };
 
+    frame_reads(&cmd, &a);
     match dispatch(&cmd, &a) {
         Ok(code) => code,
         Err(e) => {

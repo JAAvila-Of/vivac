@@ -125,7 +125,8 @@ fn section(text: &str, heading: &str) -> String {
         return String::new();
     };
     let rest = &text[at + marker.len()..];
-    rest.split("\n\n").next().unwrap_or("").to_string()
+    let rows = rest.split("\n\n").next().unwrap_or("");
+    common::strip_frame(rows).trim_end_matches('\n').to_string()
 }
 
 /// The one per-tree store of the person's messages, if the hook wrote it.

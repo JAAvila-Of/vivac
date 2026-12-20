@@ -376,7 +376,8 @@ fn stack_without_the_flag_prints_exactly_what_it_did() {
 
     let out = c.ok(&["stack"]);
     assert_eq!(
-        out, "\n  g1     Base goal\n    t2     Task two   <- focus\n\n",
+        common::strip_frame(&out),
+        "\n  g1     Base goal\n    t2     Task two   <- focus\n\n",
         "a single-lane tree's stack must read exactly as it did before this tranche"
     );
 

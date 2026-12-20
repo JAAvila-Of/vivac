@@ -857,15 +857,18 @@ fn find_lists_the_norms_of_the_branches_it_found() {
     let out = c.ok(&["find", "apparatus"]);
     assert!(out.contains("NORMS ON THESE BRANCHES"), "{out}");
     assert!(
-        out.contains("  c3     «Never ship by hand»   (under t2 Release apparatus)"),
+        out.contains("  c3     «Never ship by hand»   (under t2)"),
         "{out}"
     );
     assert!(
-        out.contains("  c5     «Keep the root clean»   (under g1 Root goal)"),
+        out.contains("  c5     «Keep the root clean»   (under g1)"),
         "{out}"
     );
-    // The block closes the answer.
-    assert!(out.trim_end().ends_with("(under g1 Root goal)"), "{out}");
+    // The block closes the answer, inside the frame.
+    assert!(
+        common::strip_frame(&out).trim_end().ends_with("(under g1)"),
+        "{out}"
+    );
 }
 
 #[test]
